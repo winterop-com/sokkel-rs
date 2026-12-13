@@ -1,0 +1,21 @@
+{
+    "name": "app-name-web",
+    "private": true,
+    "type": "module",
+    "workspaces": [
+        "packages/*",
+        "apps/*"
+    ],
+    "scripts": {
+        "api": "openapi-typescript packages/api/openapi.json -o packages/api/src/schema.d.ts",
+        "api-check": "openapi-typescript packages/api/openapi.json -o packages/api/src/schema.d.ts --check",
+        "check": "bun run --filter '*' check",
+        "build": "bun run --filter './apps/*' build",
+        "dev": "bun run --filter @app-name/app dev"
+    },
+    "devDependencies": {
+        "openapi-typescript": "7.13.0",
+        "oxlint": "1.97.0",
+        "typescript": "5.9.3"
+    }
+}

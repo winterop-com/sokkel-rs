@@ -1,0 +1,11 @@
+/target
+node_modules
+dist
+.env
+# Local settings; app-name.example.toml and app-name.example.yaml are the committed examples.
+/app-name.toml
+/app-name.yaml
+*.local
+.DS_Store
+.playwright-mcp
+/data

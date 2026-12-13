@@ -1,0 +1,680 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "App Name",
+    "description": "The App Name API. Everything is JSON under `/api`; this reference is served at `/api/docs`, and\nthe document it is drawn from at `/api/openapi.json`.\n\n## Signing in\n\nSign up or in (`POST /api/auth/sign-up`, `POST /api/auth/sign-in`) to get a session's token, and\nsend it with each request as `Authorization: Bearer <token>`. A session ends when signed out\n(`POST /api/auth/sign-out`) or after 30 days unused.\n\n## The live feed\n\n`GET /api/live` is a WebSocket that tells an app of changes as they happen. Browsers cannot set\nheaders on one, so the token comes in the first message, `{\"type\":\"auth\",\"token\":\"...\"}`; the\nserver answers `{\"type\":\"ready\",...}`, then a `note` message for each note of yours written from\nthen on. A refused token gets an `error` message with the code `unauthorized`, and the socket\ncloses. Nothing is replayed: after a reconnect, fetch what is current. The messages are the\n`ServerMessage` and `ClientMessage` schemas.\n\n## Errors\n\nEvery error is an RFC 9457 problem, sent as `application/problem+json`: `type`, `title`,\n`status`, `detail` (words for people, which may change) and `code` (stable: what an app branches\non). Each code has one status.\n\n| Code | Status | Meaning |\n|---|---|---|\n| `bad_request` | 400 | The body, query or path does not read |\n| `bad_title` | 400 | A note's title is empty or longer than 120 characters |\n| `too_long` | 400 | A note's text is longer than 2000 characters |\n| `bad_email` | 400 | Not an email address |\n| `weak_password` | 400 | A new password is under 10 characters |\n| `unauthorized` | 401 | No session, or one that has ended |\n| `bad_credentials` | 401 | The email or the password is wrong |\n| `forbidden` | 403 | The account's roles do not allow it |\n| `not_found` | 404 | No such thing |\n| `email_taken` | 409 | The email has an account already |\n| `locked_out` | 429 | Too many wrong passwords lately; `Retry-After` says how long |\n| `internal` | 500 | Something failed on the server; nothing was saved |\n",
+    "license": {
+      "name": "UNLICENSED",
+      "identifier": "UNLICENSED"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/auth/sign-in": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign in",
+        "description": "Opens a session for the account with this email and password. Five\nwrong passwords within 15 minutes lock the email for a while.\n\n**Who:** anyone.",
+        "operationId": "sign_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The email or the password is wrong (`bad_credentials`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords lately (`locked_out`); `Retry-After` says how long",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/sign-out": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign out",
+        "description": "Ends this session: its token no longer works.\n\n**Who:** a signed-in account.",
+        "operationId": "sign_out",
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          },
+          "401": {
+            "description": "No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/auth/sign-up": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Make an account",
+        "description": "Makes an account with this email and password, as a member, and signs\nit in on this device.\n\n**Who:** anyone.",
+        "operationId": "sign_up",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The account, signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an email address (`bad_email`), or a password under 10 characters (`weak_password`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The email has an account already (`email_taken`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "tags": [
+          "service"
+        ],
+        "summary": "Whether the server answers",
+        "description": "Says whether the server and its database answer, and the server's\nversion. It answers 200 while the server runs; a database that does not\nanswer makes `status` `degraded`.\n\n**Who:** anyone, signed in or not.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "The server answers; `status` says how it is",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/live": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Open the live feed",
+        "description": "A WebSocket that brings changes as they happen, so the app need not\npoll. Send an `auth` message with the session's token within ten\nseconds; the server answers `ready`, then a `note` message for each\nnote of yours written from then on. A wrong or missing token gets an\n`error` with the code `unauthorized`, and the socket closes (1008). The\nmessages are the `ClientMessage` and `ServerMessage` schemas.\n\n**Who:** a signed-in account, with the token in the first message.",
+        "operationId": "live",
+        "responses": {
+          "101": {
+            "description": "The live feed, as a WebSocket"
+          },
+          "400": {
+            "description": "The request is not a WebSocket upgrade (`bad_request`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Who is signed in",
+        "description": "The signed-in account: its email and roles.\n\n**Who:** a signed-in account.",
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "description": "The signed-in account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/notes": {
+      "get": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "List your notes",
+        "description": "Your notes, newest first.\n\n**Who:** a signed-in account, for its own notes.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many, newest first: 1 to 100, 50 when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Your notes, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Note"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query does not read (`bad_request`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Write a note",
+        "description": "Writes a note of yours. Your open live feeds hear of it as a `note`\nmessage.\n\n**Who:** a signed-in account.",
+        "operationId": "write",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The note, written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An empty or too long title (`bad_title`), too long a text (`too_long`), or a body that does not read (`bad_request`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ClientMessage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The first message: the session's token.",
+            "required": [
+              "token",
+              "type"
+            ],
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "The bearer token from signing up or in."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "auth"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What an app sends on the live feed."
+      },
+      "Credentials": {
+        "type": "object",
+        "description": "An email and a password, to sign up or in with.",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The account's email address."
+          },
+          "label": {
+            "type": "string",
+            "description": "What the device calls itself, to tell sessions apart."
+          },
+          "password": {
+            "type": "string",
+            "description": "The password: at least 10 characters for a new account."
+          }
+        }
+      },
+      "FieldError": {
+        "type": "object",
+        "description": "What is wrong with one field of the request.",
+        "required": [
+          "pointer",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "A stable code for what is wrong, such as `bad_email`, when there is one."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What is wrong with it, in words for people."
+          },
+          "pointer": {
+            "type": "string",
+            "description": "Where the field is: a JSON Pointer into the request body, such as `#/email`."
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "description": "Whether the server and its database answer.",
+        "required": [
+          "status",
+          "version",
+          "database"
+        ],
+        "properties": {
+          "database": {
+            "type": "boolean",
+            "description": "Whether the database answered."
+          },
+          "status": {
+            "type": "string",
+            "description": "`ok`, or `degraded` when the database does not answer."
+          },
+          "version": {
+            "type": "string",
+            "description": "The server's version, as built."
+          }
+        }
+      },
+      "Me": {
+        "type": "object",
+        "description": "The signed-in account.",
+        "required": [
+          "id",
+          "email",
+          "roles"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The email address, as it was typed."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The account's id."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the account may do: `member`, `admin`."
+          }
+        }
+      },
+      "NewNote": {
+        "type": "object",
+        "description": "A note to write.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Its text: at most 2000 characters; none when left out."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its title: 1 to 120 characters."
+          }
+        }
+      },
+      "Note": {
+        "type": "object",
+        "description": "A note.",
+        "required": [
+          "id",
+          "title",
+          "text",
+          "written_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The note's id."
+          },
+          "text": {
+            "type": "string",
+            "description": "Its text: at most 2000 characters, perhaps none."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its title: 1 to 120 characters."
+          },
+          "written_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was written."
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "The body of every error response: a problem, as RFC 9457 describes.",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Stable and machine-readable, such as `not_found`: what a client branches on."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What went wrong, in words for people. Show it; do not parse it."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "description": "What is wrong with each field of the request, when the problem is in fields."
+          },
+          "instance": {
+            "type": "string",
+            "description": "A URI naming this occurrence of the problem."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The HTTP status, repeated.",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "description": "A short summary of the kind of problem; the status's reason phrase for `about:blank`."
+          },
+          "type": {
+            "type": "string",
+            "description": "A URI naming the kind of problem; `about:blank` when the status and `code` say it all."
+          }
+        }
+      },
+      "ServerMessage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The token was taken: changes follow from here. Sent again after\neach reconnect, when the app should fetch what is current.",
+            "required": [
+              "account_id",
+              "type"
+            ],
+            "properties": {
+              "account_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The signed-in account."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "ready"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A note of yours was written, here or on another device.",
+            "required": [
+              "note",
+              "type"
+            ],
+            "properties": {
+              "note": {
+                "$ref": "#/components/schemas/Note",
+                "description": "The note."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "note"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The token was refused (`unauthorized`); the socket closes.",
+            "required": [
+              "code",
+              "message",
+              "type"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "What went wrong: `unauthorized`."
+              },
+              "message": {
+                "type": "string",
+                "description": "The same, in words for people."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "error"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What the server sends on the live feed."
+      },
+      "Signed": {
+        "type": "object",
+        "description": "A session just opened.",
+        "required": [
+          "token",
+          "me"
+        ],
+        "properties": {
+          "me": {
+            "$ref": "#/components/schemas/Me",
+            "description": "The account signed in."
+          },
+          "token": {
+            "type": "string",
+            "description": "The session's bearer token, sent this once: keep it."
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A session's token, from signing up or in. It ends when signed out, or after 30 days unused."
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "account",
+      "description": "Signing up, in and out, and who is signed in."
+    },
+    {
+      "name": "notes",
+      "description": "Notes, the example resource: each account's own."
+    },
+    {
+      "name": "live",
+      "description": "The live feed: changes as they happen, over a WebSocket."
+    },
+    {
+      "name": "service",
+      "description": "The server itself."
+    }
+  ]
+}

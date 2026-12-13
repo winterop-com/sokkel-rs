@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+app-name-domain = { path = "crates/app-name-domain" }
+
+# The sokkel crates, by path from a checkout of the repository that holds
+# them, beside this one. scripts/new-project.sh wrote the path; how it
+# changes once the crates are published is in docs/development.md.
+sokkel-accounts = { path = "@SOKKEL_CRATES@/sokkel-accounts" }
+sokkel-live = { path = "@SOKKEL_CRATES@/sokkel-live" }
+sokkel-problems = { path = "@SOKKEL_CRATES@/sokkel-problems", features = ["utoipa"] }
+sokkel-settings = { path = "@SOKKEL_CRATES@/sokkel-settings" }
+sokkel-telemetry = { path = "@SOKKEL_CRATES@/sokkel-telemetry" }
+
+anyhow = "1"
+axum = { version = "0.8", features = ["macros", "ws"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = "0.3"
+http-body-util = "0.1"
+opentelemetry = "0.33"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate", "uuid", "chrono"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tokio-tungstenite = "0.29"
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+utoipa = { version = "6", features = ["uuid", "chrono"] }
+utoipa-axum = "0.3"
+utoipa-scalar = { version = "0.4", features = ["axum"] }
+uuid = { version = "1", features = ["v7", "serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# No panicking shortcuts outside tests: a refusal is a value, and a broken
+# invariant is a bug to fix, not a crash to ship. Tests opt out at their top.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[profile.dev.package."*"]
+opt-level = 2

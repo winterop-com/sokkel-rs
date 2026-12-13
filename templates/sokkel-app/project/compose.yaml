@@ -1,0 +1,35 @@
+# Development services. `make db` starts Postgres; the server and the tests
+# reach it on 127.0.0.1:54330. `make observe` starts the local telemetry
+# stack (the `observability` profile).
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: app_name
+      POSTGRES_PASSWORD: app_name
+      POSTGRES_DB: app_name
+    ports:
+      - "127.0.0.1:54330:5432"
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_name"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  lgtm:
+    # Grafana's all-in-one OpenTelemetry stack: an OTLP collector feeding
+    # Tempo (traces), Prometheus (metrics) and Loki (logs), and Grafana over
+    # them with anonymous admin access. Local only: every port is bound to
+    # 127.0.0.1.
+    image: grafana/otel-lgtm:0.43.0
+    profiles: [observability]
+    ports:
+      - "127.0.0.1:3000:3000" # Grafana
+      - "127.0.0.1:4317:4317" # OTLP over gRPC
+      - "127.0.0.1:4318:4318" # OTLP over HTTP, where the server sends
+    volumes:
+      - lgtm:/data
+volumes:
+  db:
+  lgtm:

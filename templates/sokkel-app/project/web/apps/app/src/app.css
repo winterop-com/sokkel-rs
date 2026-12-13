@@ -1,0 +1,4 @@
+@import '@winterop-com/sokkel-ui/styles.css';
+
+/* The shared client, which Tailwind would not find on its own; it draws no classes yet. */
+@source '../../../packages/api/src';

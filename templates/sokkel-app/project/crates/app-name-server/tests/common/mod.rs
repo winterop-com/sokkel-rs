@@ -1,0 +1,88 @@
+//! A test client over the whole app, on a fresh database per test.
+
+#![allow(dead_code)]
+
+use app_name_server::{AppState, app, migrate};
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+/// An answer: its status, headers and JSON body (`Null` when it has none).
+pub struct Answer {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Value,
+}
+
+pub struct Client {
+    pub app: Router,
+    pub db: PgPool,
+}
+
+impl Client {
+    /// The app over `db`, migrated.
+    pub async fn new(db: PgPool) -> Client {
+        migrate(&db).await.expect("the migrations run");
+        Client {
+            app: app(AppState::new(db.clone())),
+            db,
+        }
+    }
+
+    pub async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> Answer {
+        let mut req = Request::builder().method(method).uri(path);
+        if let Some(t) = token {
+            req = req.header("authorization", format!("Bearer {t}"));
+        }
+        let req = match body {
+            Some(b) => req
+                .header("content-type", "application/json")
+                .body(Body::from(b.to_string())),
+            None => req.body(Body::empty()),
+        }
+        .expect("a request");
+        let res = self.app.clone().oneshot(req).await.expect("a response");
+        let status = res.status();
+        let headers = res.headers().clone();
+        let bytes = res.into_body().collect().await.expect("a body").to_bytes();
+        Answer {
+            status,
+            headers,
+            body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        }
+    }
+
+    pub async fn get(&self, path: &str, token: Option<&str>) -> Answer {
+        self.call(Method::GET, path, token, None).await
+    }
+
+    pub async fn post(&self, path: &str, token: Option<&str>, body: Value) -> Answer {
+        self.call(Method::POST, path, token, Some(body)).await
+    }
+
+    /// Sign up `name`@example.org and return the session's token.
+    pub async fn sign_up(&self, name: &str) -> String {
+        let answer = self
+            .post(
+                "/api/auth/sign-up",
+                None,
+                json!({ "email": format!("{name}@example.org"), "password": "a long enough password" }),
+            )
+            .await;
+        assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
+        answer.body["token"]
+            .as_str()
+            .expect("a token")
+            .to_owned()
+    }
+}

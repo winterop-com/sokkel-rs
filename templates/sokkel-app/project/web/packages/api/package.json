@@ -1,0 +1,21 @@
+{
+    "name": "@app-name/api",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": "./src/index.ts"
+    },
+    "scripts": {
+        "check": "tsc -p tsconfig.json && oxlint --deny-warnings src"
+    },
+    "dependencies": {
+        "@winterop-com/sokkel-api": "file:@SOKKEL_API@"
+    },
+    "peerDependencies": {
+        "react": "^19"
+    },
+    "devDependencies": {
+        "@types/react": "19.3.3",
+        "typescript": "7.0.2"
+    }
+}

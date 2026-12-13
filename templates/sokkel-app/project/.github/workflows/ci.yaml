@@ -1,0 +1,81 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: app_name
+          POSTGRES_PASSWORD: app_name
+          POSTGRES_DB: app_name
+        ports: ["54330:5432"]
+        options: >-
+          --health-cmd "pg_isready -U app_name" --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      DATABASE_URL: postgres://app_name:app_name@127.0.0.1:54330/app_name
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v5
+      # Cargo.toml reads the sokkel crates by path from a checkout beside
+      # this one, until they are published (docs/development.md). The
+      # SOKKEL_TOKEN secret is a token that may read their repository.
+      - name: The sokkel crates, where Cargo.toml looks for them
+        env:
+          GH_TOKEN: ${{ secrets.SOKKEL_TOKEN }}
+        run: gh repo clone @SOKKEL_REPOSITORY@ "@SOKKEL_DIR@" -- --depth 1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: The documentation builds without warnings
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo test --workspace
+      - name: The OpenAPI document is current
+        run: |
+          cargo run -q -p app-name-server --bin app-name -- openapi > /tmp/openapi.json
+          diff -q /tmp/openapi.json web/packages/api/openapi.json || (echo "run make api" && exit 1)
+
+  web:
+    # The sokkel-ui packages are read with the workflow's token once the
+    # packages grant this repository access; until then the job stays off.
+    if: vars.SOKKEL_PACKAGES == 'granted'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v5
+      # web/packages/api reads @winterop-com/sokkel-api by path from the
+      # same checkout as the crates, until it is published.
+      - name: The sokkel packages, where package.json looks for them
+        env:
+          GH_TOKEN: ${{ secrets.SOKKEL_TOKEN }}
+        run: gh repo clone @SOKKEL_REPOSITORY@ "@SOKKEL_DIR@" -- --depth 1
+      - uses: oven-sh/setup-bun@v2
+      - name: Install
+        working-directory: web
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bun install --frozen-lockfile
+      - name: The generated types are current
+        working-directory: web
+        run: bun run api-check || (echo "run make api" && exit 1)
+      - working-directory: web
+        run: bun run check
+      - working-directory: web
+        run: bun run build
