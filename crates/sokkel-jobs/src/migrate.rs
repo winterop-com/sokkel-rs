@@ -1,0 +1,60 @@
+//! The tables, as sqlx migrations with their own history.
+
+use std::sync::LazyLock;
+
+use sqlx::SqlSafeStr;
+use sqlx::migrate::{Migration, MigrationType, Migrator};
+
+/// The table that records which of this crate's migrations ran, apart
+/// from the application's own `_sqlx_migrations`.
+pub const MIGRATIONS_TABLE: &str = "_sokkel_jobs_migrations";
+
+/// The migrations that make the job tables, in order. Each is applied
+/// once, in its own transaction; new versions of the crate only add to
+/// the list.
+const MIGRATIONS: &[(i64, &str, &str)] =
+    &[(1, "jobs", include_str!("../migrations/0001_jobs.sql"))];
+
+/// The job tables as a sqlx [`Migrator`], recording what ran in its own
+/// table ([`MIGRATIONS_TABLE`]) so its versions never collide with the
+/// application's migrations. Run it beside the application's own:
+///
+/// ```no_run
+/// # async fn start(pool: sqlx::PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+/// // sqlx::migrate!().run(&pool).await?; // the application's tables
+/// sokkel_jobs::MIGRATOR.run(&pool).await?;
+/// # Ok(()) }
+/// ```
+///
+/// In tests with `#[sqlx::test]`, pass it as the migrator, or run it at the
+/// top of a test that uses the application's migrator:
+///
+/// ```no_run
+/// # mod app { pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate::Migrator::DEFAULT; }
+/// #[sqlx::test(migrator = "sokkel_jobs::MIGRATOR")]
+/// async fn jobs_only(pool: sqlx::PgPool) { /* ... */ }
+///
+/// #[sqlx::test(migrator = "app::MIGRATOR")]
+/// async fn with_the_app(pool: sqlx::PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+///     sokkel_jobs::MIGRATOR.run(&pool).await?;
+///     Ok(())
+/// }
+/// ```
+pub static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| {
+    let mut migrator = Migrator::with_migrations(
+        MIGRATIONS
+            .iter()
+            .map(|(version, description, sql)| {
+                Migration::new(
+                    *version,
+                    (*description).into(),
+                    MigrationType::Simple,
+                    sql.into_sql_str(),
+                    false,
+                )
+            })
+            .collect(),
+    );
+    migrator.dangerous_set_table_name(MIGRATIONS_TABLE);
+    migrator
+});
