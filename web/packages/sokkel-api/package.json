@@ -1,0 +1,32 @@
+{
+    "name": "@winterop-com/sokkel-api",
+    "version": "0.1.0",
+    "description": "The client half of a sokkel server's API: a typed fetch client, problem+json errors, sessions, the live feed, languages and word catalogs, money.",
+    "private": true,
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": "./src/index.ts",
+        "./react": "./src/react.ts"
+    },
+    "scripts": {
+        "check": "tsc -p tsconfig.json && oxlint --deny-warnings src && bun test"
+    },
+    "dependencies": {
+        "openapi-fetch": "0.17.0"
+    },
+    "peerDependencies": {
+        "react": "^19"
+    },
+    "peerDependenciesMeta": {
+        "react": {
+            "optional": true
+        }
+    },
+    "devDependencies": {
+        "@types/bun": "1.4.5",
+        "@types/react": "19.3.3",
+        "react": "19.3.1",
+        "typescript": "7.0.2"
+    }
+}

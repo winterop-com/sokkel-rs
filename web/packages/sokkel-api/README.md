@@ -1,0 +1,237 @@
+# @winterop-com/sokkel-api
+
+The client half of a sokkel server's API, for apps on sokkel-ui: a typed fetch client, errors as
+RFC 9457 problems, the signed-in session, the live feed, the reader's language and sokkel-ui's word
+catalogs, and money in minor units. It knows nothing of any one product: the app brings its
+generated types, its codes, its languages and its words.
+
+- [Install](#install)
+- [The client](#the-client)
+- [Problems](#problems)
+- [The session](#the-session)
+- [The live feed](#the-live-feed)
+- [Language](#language)
+- [Word catalogs](#word-catalogs)
+- [Money](#money)
+- [What is not here](#what-is-not-here)
+
+TypeScript source, ESM. The main entry has no React in it; the hooks are in
+`@winterop-com/sokkel-api/react`, with React 19 as an optional peer.
+
+## Install
+
+It is a workspace package for now, unpublished (`"private": true`):
+
+```json
+{ "dependencies": { "@winterop-com/sokkel-api": "workspace:*" } }
+```
+
+It is TypeScript, read by the app's bundler (Vite) and type checker as it is.
+
+## The client
+
+`createApiClient` is an [openapi-fetch](https://openapi-ts.dev/openapi-fetch/) client typed by the
+`paths` that `openapi-typescript` generates from the server's OpenAPI document. Every request carries
+the session's bearer token (read at each request) and a request id, and a 401 to a request that
+carried a token is reported, so the app can sign out.
+
+```ts
+import { createApiClient, unwrap } from '@winterop-com/sokkel-api'
+
+import type { paths } from './schema'
+
+export const api = createApiClient<paths>({
+    token: () => sessions.get()?.token, // none: no Authorization header
+    onUnauthorized: () => sessions.set(null), // the session has ended
+    // baseUrl: '' (the page's origin), credentials: 'same-origin', requestId: a random UUID,
+    // requestIdHeader: 'X-Request-Id'; requestId: false sends none
+})
+
+const order = unwrap(await api.GET('/api/orders/{id}', { params: { path: { id } } }))
+```
+
+`unwrap` gives a result's data, or throws a `ProblemError` (below). Give it a function to choose the
+error's message, such as the code's words in the reader's language. `sessionMiddleware` is the same
+signing as a middleware, for an app that makes its own openapi-fetch client.
+
+## Problems
+
+A sokkel server (`sokkel-problems`) answers a failure as `application/problem+json`:
+
+```json
+{ "type": "about:blank", "title": "Not Found", "status": 404, "detail": "No such order.", "code": "not_found" }
+```
+
+with `instance` and field `errors` (`{ pointer, detail, code? }`) when there are some. The `code` is
+the contract an app branches on; `detail` is words for people.
+
+```ts
+import { isProblem, type Problem, ProblemError, problemOf, problemWords } from '@winterop-com/sokkel-api'
+
+type Code = 'not_found' | 'email_taken' // the codes the app's API documents
+
+isProblem(body) // the shape, checked
+const problem = await problemOf<Code>(response) // null for a success or a body that is not a problem
+
+try {
+    unwrap(await api.POST('/api/accounts', { body }))
+} catch (error) {
+    if (error instanceof ProblemError && error.code === 'email_taken') markEmail(error.message)
+}
+
+// The code's words in the reader's language, or the server's detail when there are none.
+const say = problemWords<'en' | 'nb', Code>(language, { nb: { not_found: 'Fant det ikke.' } })
+unwrap(result, say)
+```
+
+`ProblemError<Code>` has `status`, `code`, `message`, `fieldErrors` and the whole `problem`. A
+failure whose body is not a problem (a proxy's error page) becomes one with the code `unknown` and a
+detail naming the status (`unknownProblem`). To type the codes, subclass it in the app
+(`class ApiError extends ProblemError<Code> {}`) and throw that.
+
+## The session
+
+A session is the bearer token and who it belongs to (`{ token, me }`), kept in `localStorage` under
+the app's own key, so two apps on one origin keep their own.
+
+```ts
+import { createSessionStore, deviceLabel } from '@winterop-com/sokkel-api'
+import { useStoredSession } from '@winterop-com/sokkel-api/react'
+
+export const sessions = createSessionStore<Me>({ key: 'shop.admin.session' }) // idOf: me => me.id by default
+
+sessions.set({ token, me }) // after signing in; set(null) signs out
+sessions.onAccountChange(() => queries.clear()) // signing in, out, or in as someone else
+sessions.keep(freshMe) // keeps a newer `me` only if it is still the account signed in
+const asked = sessions.accountNow() // compare when the answer comes back
+
+function Header() {
+    const session = useStoredSession(sessions) // re-renders on change
+}
+```
+
+`setKey` moves the store to another key, for an app that learns its name after the store is made.
+`deviceLabel()` is the browser's user agent, cut to 120 characters, as a label for a new session.
+
+## The live feed
+
+One WebSocket per app. The wire format is `sokkel-live`'s, each message a JSON object with a `type`:
+
+1. The client sends `{"type":"auth","token":"..."}` first.
+2. The server answers `{"type":"ready",...}`, then what is current, then every change.
+3. A refused token is answered `{"type":"error","code":"unauthorized",...}`, and the feed closes for good.
+4. A dropped connection opens again after a pause that starts at `minDelay` (500 ms) and doubles up
+   to `maxDelay` (15 s), with a quarter of jitter either way; the pause starts over once the server
+   is ready again. The server sends what is current on each connect, so nothing is replayed.
+
+```ts
+import { connectLive, liveUrl } from '@winterop-com/sokkel-api'
+
+const live = connectLive<ServerMessage, ClientMessage>({
+    url: () => liveUrl('/api/live'), // wss:// on an https page
+    token: () => sessions.get()?.token, // none closes the feed
+    onMessage: (message) => {
+        if (message.type === 'order') keepOrder(message.order)
+    },
+    onStatus: (status) => show(status), // 'connecting' | 'open' | 'closed'
+})
+live.send({ type: 'position', position }) // false when not open
+live.close()
+```
+
+`ServerMessage` and `ClientMessage` are the app's unions, usually generated from the OpenAPI document.
+The rest is optional:
+
+- `heartbeat: { every, message }` sends a message every `every` ms while open, for proxies that close
+  idle sockets.
+- `silence: ms` reconnects when nothing has come for that long; only for a server that sends
+  something at least that often.
+- `topics: { subscribe, unsubscribe }` gives the messages for a server with topics;
+  `live.subscribe(topic)` then subscribes now and after every reconnect.
+- `auth`, `isReady` and `isRefused` change the first message and how the answers are read.
+- `socket: (url) => LiveSocket` opens the socket; tests hand it a fake.
+
+In React, `useLive(token, onMessage, options)` from `/react` keeps the feed open while mounted and
+`token` is set, and gives `{ status, send }`.
+
+## Language
+
+The language is chosen once, when the page loads: the one the reader picked (kept in storage), or
+the first of the browser's languages the app speaks, or the fallback. Picking another reloads the
+page, so every word is in the new language, those read at module load included.
+
+```ts
+import { chooseLanguage, type Translation } from '@winterop-com/sokkel-api'
+
+type Language = 'en' | 'nb'
+
+export const { language, locale, inLanguage, choose } = chooseLanguage<Language>({
+    languages: ['en', 'nb'],
+    fallback: 'en',
+    aliases: { no: 'nb', nn: 'nb' }, // other tags that mean a language
+    regions: { en: 'en-US', nb: 'nb-NO' }, // for numbers and dates when the browser names no region
+    storageKey: 'shop.language',
+})
+
+const en = { hello: 'Hello', items: (n: number) => `${n} items` }
+const nb: Translation<typeof en> = { hello: 'Hei', items: (n) => `${n} varer` } // must match en's shape
+export const WORDS = inLanguage({ en, nb })
+```
+
+`locale` is the browser's own tag for the language when it has one (`en-GB`), so its region's habits
+hold. `detectLanguage` and `localeFor` are the same choice as pure functions.
+
+## Word catalogs
+
+sokkel-ui and its parts ship their words as JSON catalogs per language (`messages/nb.json`).
+`loadMessages` fetches those of the chosen language and merges them, a later catalog winning, into
+what `LocaleProvider` takes. Write each import out, so the bundler makes a chunk per language:
+
+```tsx
+import { type Catalog, loadMessages } from '@winterop-com/sokkel-api'
+
+const core: Catalog<Language> = {
+    nb: () => import('@winterop-com/sokkel-ui/messages/nb.json'),
+}
+const maps: Catalog<Language> = {
+    nb: () => import('@winterop-com/sokkel-ui-maps/messages/nb.json'),
+}
+const charts: Catalog<Language> = {
+    nb: () => import('@winterop-com/sokkel-ui-charts/messages/nb.json'),
+}
+
+const messages = await loadMessages(language, [core, maps, charts]) // undefined for English
+root.render(<LocaleProvider locale={locale} messages={messages}>...</LocaleProvider>)
+```
+
+## Money
+
+Money on the wire is `{ minor, currency }`: whole minor units of an ISO 4217 currency, as
+`sokkel-money` sends it.
+
+```ts
+import { formatMoney, money, sumMoney, toMajor, toMinor } from '@winterop-com/sokkel-api'
+
+formatMoney(money(12950, 'EUR'), { locale: 'en-US' }) // '€129.50'
+formatMoney(money(12900, 'EUR'), { locale: 'en-US' }) // '€129', whole amounts drop the decimals
+formatMoney(amount, { locale, decimals: 3, keepDecimals: true })
+sumMoney(amounts, 'EUR') // throws on another currency
+toMinor(12.5, 2) // 1250, for a typed amount
+```
+
+`decimals` defaults to the browser's (`browserDecimals`). Where the server lists its currencies'
+decimals, pass those: browsers differ from ISO 4217 for a few currencies, and a typed price must
+never be turned into minor units with the browser's guess.
+
+## What is not here
+
+- Endpoints, generated types and codes: each app's own.
+- Loading a server's currency list: its endpoint is the app's; pass the decimals to `formatMoney`.
+- Translations of problem codes: the app's table, given to `problemWords`.
+- Retrying requests, caching and query state: the app's query layer (TanStack Query, for one).
+
+## Development
+
+```sh
+bun run check   # tsc, oxlint, and the tests (bun test)
+```
