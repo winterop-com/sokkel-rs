@@ -1,0 +1,56 @@
+[package]
+name = "sokkel-problems"
+version = "0.1.0"
+description = "HTTP API errors as RFC 9457 problem details: a status, a stable code to branch on, a message, field errors; axum responses and an OpenAPI schema"
+keywords = ["rfc9457", "problem-details", "axum", "error", "http"]
+categories = ["web-programming::http-server"]
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["axum"]
+# `IntoResponse`, and problems from axum's extractor rejections.
+axum = ["dep:axum", "dep:serde_json"]
+# An OpenAPI schema for the problem body, and a helper that marks error
+# responses as `application/problem+json`.
+utoipa = ["dep:utoipa"]
+
+[dependencies]
+# `StatusCode`: the type every Rust HTTP stack shares.
+http = "1"
+serde = { version = "1", features = ["derive"] }
+# `IntoResponse`, and the rejections of `Json`, `Query` and `Path`.
+axum = { version = "0.8", default-features = false, features = ["json", "query"], optional = true }
+serde_json = { version = "1", optional = true }
+# Server errors are logged through it.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+utoipa = { version = "6", default-features = false, features = ["macros"], optional = true }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["json", "query", "macros", "tokio", "http1"] }
+http-body-util = "0.1"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }
+# To read what a server error logs.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+
+[lints]
+workspace = true
+
+[[example]]
+name = "service"
+required-features = ["axum"]
+
+[[example]]
+name = "openapi"
+required-features = ["axum", "utoipa"]
+
+[[test]]
+name = "responses"
+required-features = ["axum"]
+
+[package.metadata.docs.rs]
+all-features = true

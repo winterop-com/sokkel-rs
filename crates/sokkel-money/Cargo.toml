@@ -1,0 +1,30 @@
+[package]
+name = "sokkel-money"
+version = "0.1.0"
+description = "Money as integer minor units of an ISO 4217 currency: arithmetic that refuses mixed currencies, splits that add up, basis points, formatting"
+keywords = ["money", "currency", "iso4217", "decimal", "finance"]
+categories = ["finance", "value-formatting"]
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# An OpenAPI schema for `Money` and `Currency`, through utoipa.
+utoipa = ["dep:utoipa"]
+
+[dependencies]
+# The ISO 4217 table: codes, names, minor-unit digits. `iterator` lists
+# every currency, for `Currency::all`.
+iso_currency = { version = "0.7", default-features = false, features = ["iterator"] }
+serde = { version = "1", features = ["derive"] }
+utoipa = { version = "6", default-features = false, features = ["macros"], optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
