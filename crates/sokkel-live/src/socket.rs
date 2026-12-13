@@ -1,0 +1,758 @@
+//! The WebSocket side (feature `axum`): one connection driven from its
+//! hello to its close, through the [`Feed`] the application implements.
+
+use std::borrow::Cow;
+use std::future::{Future, pending, ready};
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::response::Response;
+use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout, timeout_at};
+
+use crate::envelope::Outgoing;
+use crate::hub::{Hub, RecvError, Subscription, Topic};
+
+/// The application's side of a live feed: who may connect, which topics
+/// they read, what is current when they connect, what to do with what
+/// they send, and how a message is written on the wire.
+///
+/// Only [`authenticate`](Feed::authenticate), [`topics`](Feed::topics)
+/// and [`encode`](Feed::encode) must be written; a feed that sends nothing
+/// on connecting and ignores what clients send needs no more.
+///
+/// ```
+/// use sokkel_live::socket::{Feed, Refusal};
+/// use sokkel_live::Outgoing;
+///
+/// /// Prices of shares, for anyone holding the demo key.
+/// struct Prices;
+///
+/// impl Feed for Prices {
+///     type Topic = String; // a share's symbol
+///     type Message = u64;  // its price in cents
+///     type Caller = ();
+///
+///     async fn authenticate(&self, hello: Option<&str>) -> Result<(), Refusal<u64>> {
+///         if hello == Some("demo-key") { Ok(()) } else { Err(Refusal::new()) }
+///     }
+///
+///     async fn topics(&self, _caller: &()) -> Vec<String> {
+///         vec!["ACME".into(), "INITECH".into()]
+///     }
+///
+///     fn encode(&self, out: Outgoing<'_, String, u64>) -> Option<String> {
+///         Some(format!("{} {}", out.topic()?, out.message()))
+///     }
+/// }
+/// ```
+pub trait Feed: Send + Sync + 'static {
+    /// What a client reads: a key of the hub.
+    type Topic: Topic;
+    /// What is published to clients and sent to them.
+    type Message: Clone + Send + Sync + 'static;
+    /// Who is connected, as `authenticate` found: an account, a session,
+    /// its roles. Handed to every later call for this connection.
+    type Caller: Send + Sync + 'static;
+
+    /// Who is calling, from the first text message the client sends (its
+    /// hello: a token, say). `None` when no text message came within the
+    /// time allowed ([`Socket::hello_within`]) or a binary one came first.
+    /// A refusal is sent to the client and the socket closes.
+    fn authenticate(
+        &self,
+        hello: Option<&str>,
+    ) -> impl Future<Output = Result<Self::Caller, Refusal<Self::Message>>> + Send;
+
+    /// The topics `caller` reads, decided by the application: it is the
+    /// authorization of the feed. The connection subscribes to them before
+    /// [`snapshot`](Feed::snapshot) is called, so nothing published while
+    /// the snapshot is made is missed.
+    fn topics(&self, caller: &Self::Caller) -> impl Future<Output = Vec<Self::Topic>> + Send;
+
+    /// What is current for `caller`, sent to them alone, in order, before
+    /// anything published. A client that reconnects gets it again, so
+    /// nothing needs replaying. Nothing by default.
+    fn snapshot(&self, caller: &Self::Caller) -> impl Future<Output = Vec<Self::Message>> + Send {
+        let _ = caller;
+        ready(Vec::new())
+    }
+
+    /// A text message `caller` sent after the hello, and what to do about
+    /// it: messages back to this client, topics to join or leave (the
+    /// application decides whether the caller may), or a close. Ignored by
+    /// default. Binary messages are always ignored.
+    fn receive(
+        &self,
+        caller: &Self::Caller,
+        text: &str,
+    ) -> impl Future<Output = Reply<Self::Topic, Self::Message>> + Send {
+        let _ = (caller, text);
+        ready(Reply::none())
+    }
+
+    /// The text frame for a message, published or sent to this client
+    /// alone; `None` skips it. [`Outgoing::to_json`] writes the crate's
+    /// [envelope](crate::Envelope).
+    fn encode(&self, out: Outgoing<'_, Self::Topic, Self::Message>) -> Option<String>;
+}
+
+/// A WebSocket close: its code and a short reason (at most 123 bytes; a
+/// longer one is cut).
+///
+/// ```
+/// use sokkel_live::socket::Close;
+///
+/// assert_eq!(Close::BEHIND.code, 1013);
+/// let custom = Close::new(4001, "room closed");
+/// assert_eq!(custom.reason, "room closed");
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Close {
+    /// The close code: 1000 to 1015 are the protocol's (RFC 6455), 4000 to
+    /// 4999 are for applications.
+    pub code: u16,
+    /// Why, for people and logs.
+    pub reason: Cow<'static, str>,
+}
+
+impl Close {
+    /// 1000: done, nothing wrong.
+    pub const NORMAL: Close = Close::fixed(1000, "");
+    /// 1001: the server is shutting down (the hub was closed).
+    pub const CLOSING: Close = Close::fixed(1001, "closing");
+    /// 1001: the client answered no ping for two intervals, so it is taken
+    /// to be gone.
+    pub const SILENT: Close = Close::fixed(1001, "silent");
+    /// 1008: the hello was refused. The default of [`Refusal::new`].
+    pub const UNAUTHORIZED: Close = Close::fixed(1008, "unauthorized");
+    /// 1013: the client fell behind and messages were dropped; reconnect
+    /// for what is current. See [`Behind`].
+    pub const BEHIND: Close = Close::fixed(1013, "behind");
+
+    const fn fixed(code: u16, reason: &'static str) -> Close {
+        Close {
+            code,
+            reason: Cow::Borrowed(reason),
+        }
+    }
+
+    /// A close with `code` and `reason`.
+    ///
+    /// ```
+    /// let close = sokkel_live::socket::Close::new(4000, format!("moved to {}", "room 2"));
+    /// assert_eq!((close.code, close.reason.as_ref()), (4000, "moved to room 2"));
+    /// ```
+    pub fn new(code: u16, reason: impl Into<Cow<'static, str>>) -> Close {
+        Close {
+            code,
+            reason: reason.into(),
+        }
+    }
+
+    fn frame(&self) -> CloseFrame {
+        let mut end = self.reason.len().min(123);
+        while !self.reason.is_char_boundary(end) {
+            end -= 1;
+        }
+        CloseFrame {
+            code: self.code,
+            reason: self.reason[..end].into(),
+        }
+    }
+}
+
+/// Why a hello was refused: an optional message for the client, sent
+/// before the close, and the close.
+///
+/// ```
+/// use sokkel_live::socket::{Close, Refusal};
+///
+/// let refusal = Refusal::new().with_message("sign in first");
+/// assert_eq!(refusal.close, Close::UNAUTHORIZED);
+/// assert_eq!(refusal.message, Some("sign in first"));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal<M> {
+    /// Sent to the client, encoded as a direct message, before the close.
+    pub message: Option<M>,
+    /// The close: [`Close::UNAUTHORIZED`] unless changed.
+    pub close: Close,
+}
+
+impl<M> Refusal<M> {
+    /// A refusal with no message, closing with [`Close::UNAUTHORIZED`].
+    ///
+    /// ```
+    /// let r = sokkel_live::socket::Refusal::<()>::new();
+    /// assert!(r.message.is_none());
+    /// ```
+    pub fn new() -> Self {
+        Refusal {
+            message: None,
+            close: Close::UNAUTHORIZED,
+        }
+    }
+
+    /// Send `message` before closing.
+    ///
+    /// ```
+    /// let r = sokkel_live::socket::Refusal::new().with_message(42);
+    /// assert_eq!(r.message, Some(42));
+    /// ```
+    pub fn with_message(mut self, message: M) -> Self {
+        self.message = Some(message);
+        self
+    }
+
+    /// Close with `close` instead.
+    ///
+    /// ```
+    /// use sokkel_live::socket::{Close, Refusal};
+    /// let r = Refusal::<()>::new().with_close(Close::new(4003, "banned"));
+    /// assert_eq!(r.close.code, 4003);
+    /// ```
+    pub fn with_close(mut self, close: Close) -> Self {
+        self.close = close;
+        self
+    }
+}
+
+impl<M> Default for Refusal<M> {
+    fn default() -> Self {
+        Refusal::new()
+    }
+}
+
+/// What to do about a message a client sent ([`Feed::receive`]): messages
+/// back to it, topics to join and leave, and whether to close. Applied in
+/// that order.
+///
+/// ```
+/// use sokkel_live::socket::Reply;
+///
+/// // A client asked to move from one room to another.
+/// let reply: Reply<String, String> = Reply::none()
+///     .leave("room:1".into())
+///     .join("room:2".into())
+///     .send("you are in room 2".into());
+/// # let _ = reply;
+/// ```
+#[derive(Clone, Debug)]
+pub struct Reply<T, M> {
+    send: Vec<M>,
+    join: Vec<T>,
+    leave: Vec<T>,
+    close: Option<Close>,
+}
+
+impl<T, M> Reply<T, M> {
+    /// Nothing to do.
+    ///
+    /// ```
+    /// let _ = sokkel_live::socket::Reply::<u8, u8>::none();
+    /// ```
+    pub fn none() -> Self {
+        Reply {
+            send: Vec::new(),
+            join: Vec::new(),
+            leave: Vec::new(),
+            close: None,
+        }
+    }
+
+    /// Send `message` to this client alone.
+    ///
+    /// ```
+    /// let _ = sokkel_live::socket::Reply::<u8, &str>::none().send("noted");
+    /// ```
+    pub fn send(mut self, message: M) -> Self {
+        self.send.push(message);
+        self
+    }
+
+    /// Subscribe this connection to `topic` as well. The application has
+    /// decided the caller may read it.
+    ///
+    /// ```
+    /// let _ = sokkel_live::socket::Reply::<&str, ()>::none().join("news");
+    /// ```
+    pub fn join(mut self, topic: T) -> Self {
+        self.join.push(topic);
+        self
+    }
+
+    /// Unsubscribe this connection from `topic`.
+    ///
+    /// ```
+    /// let _ = sokkel_live::socket::Reply::<&str, ()>::none().leave("news");
+    /// ```
+    pub fn leave(mut self, topic: T) -> Self {
+        self.leave.push(topic);
+        self
+    }
+
+    /// Close the connection, after sending what the reply sends.
+    ///
+    /// ```
+    /// use sokkel_live::socket::{Close, Reply};
+    /// let _ = Reply::<u8, &str>::none().send("bye").close(Close::NORMAL);
+    /// ```
+    pub fn close(mut self, close: Close) -> Self {
+        self.close = Some(close);
+        self
+    }
+}
+
+impl<T, M> Default for Reply<T, M> {
+    fn default() -> Self {
+        Reply::none()
+    }
+}
+
+/// What a connection does when its client falls behind: when its buffer
+/// in the hub filled up and the oldest messages were dropped
+/// ([`RecvError::Missed`]).
+///
+/// ```
+/// assert_eq!(sokkel_live::socket::Behind::default(), sokkel_live::socket::Behind::Close);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Behind {
+    /// Close with [`Close::BEHIND`] (1013), the default. A client that
+    /// keeps its state from a snapshot and the changes after it cannot
+    /// repair a gap, and would show a wrong state without knowing; closed,
+    /// it reconnects and gets what is current.
+    #[default]
+    Close,
+    /// Carry on with the messages still held, the gap unmended. For feeds
+    /// where each message stands alone (the latest price, a position), or
+    /// clients that refresh by other means.
+    Skip,
+}
+
+/// Why a connection ended, as [`Socket::serve`] returns it.
+///
+/// ```
+/// let why = sokkel_live::socket::Ended::Behind { missed: 3 };
+/// assert_ne!(why, sokkel_live::socket::Ended::Gone);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Ended {
+    /// The client closed, or the connection was lost.
+    Gone,
+    /// [`Feed::authenticate`] refused the hello.
+    Refused,
+    /// The client fell behind and [`Behind::Close`] closed it.
+    Behind {
+        /// How many messages were dropped.
+        missed: u64,
+    },
+    /// The client answered no ping for two intervals.
+    Silent,
+    /// A write did not finish in time ([`Socket::write_within`]): the
+    /// client stopped reading and its connection is full.
+    Stalled,
+    /// The hub was closed.
+    HubClosed,
+    /// A [`Reply`] closed it.
+    ByFeed,
+}
+
+/// One WebSocket connection to a feed: the hello, the snapshot, then what
+/// is published on the caller's topics until either side closes.
+///
+/// In order, a connection:
+///
+/// 1. waits for the client's first text message, for 10 seconds by
+///    default ([`hello_within`](Socket::hello_within)), and hands it to
+///    [`Feed::authenticate`]; a [`Refusal`] sends its message, closes with
+///    its code (1008 by default) and ends;
+/// 2. subscribes to [`Feed::topics`] in the hub;
+/// 3. sends [`Feed::snapshot`], each message encoded as
+///    [`Outgoing::Direct`];
+/// 4. then sends each message published on its topics
+///    ([`Outgoing::Published`]), hands each text message the client sends
+///    to [`Feed::receive`] and applies its [`Reply`], pings the client
+///    every 30 seconds by default ([`ping_every`](Socket::ping_every)),
+///    and closes with [`Close::SILENT`] when two intervals pass without a
+///    word from it (browsers answer pings on their own);
+/// 5. closes with [`Close::BEHIND`] when the client falls behind (or
+///    carries on, with [`Behind::Skip`]), and with [`Close::CLOSING`] when
+///    the hub closes.
+///
+/// Every write has a deadline, 10 seconds by default
+/// ([`write_within`](Socket::write_within)): a client that stops reading
+/// fills its connection and would hold a write, and with it the heartbeat
+/// and the subscription, forever. A write that misses it drops the
+/// connection ([`Ended::Stalled`]).
+///
+/// ```no_run
+/// use axum::{Router, extract::{State, WebSocketUpgrade}, response::Response, routing::get};
+/// use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
+///
+/// #[derive(Clone)]
+/// struct Board { hub: Hub<String, String> }
+///
+/// impl Feed for Board {
+///     type Topic = String;
+///     type Message = String;
+///     type Caller = String;
+///
+///     async fn authenticate(&self, hello: Option<&str>) -> Result<String, Refusal<String>> {
+///         match hello {
+///             Some(name) if !name.is_empty() => Ok(name.to_owned()),
+///             _ => Err(Refusal::new()),
+///         }
+///     }
+///     async fn topics(&self, _name: &String) -> Vec<String> { vec!["board".into()] }
+///     fn encode(&self, out: Outgoing<'_, String, String>) -> Option<String> {
+///         Some(out.message().clone())
+///     }
+/// }
+///
+/// async fn live(State(board): State<Board>, ws: WebSocketUpgrade) -> Response {
+///     Socket::new(board.hub.clone(), board).upgrade(ws)
+/// }
+///
+/// # async fn run() {
+/// let board = Board { hub: Hub::default() };
+/// let app: Router = Router::new().route("/live", get(live)).with_state(board);
+/// # }
+/// ```
+#[must_use = "a socket does nothing until upgraded or served"]
+pub struct Socket<F: Feed> {
+    feed: F,
+    hub: Hub<F::Topic, F::Message>,
+    hello_within: Duration,
+    write_within: Duration,
+    ping_every: Option<Duration>,
+    behind: Behind,
+}
+
+impl<F: Feed> Socket<F> {
+    /// A connection to `feed`, receiving from `hub`, with the defaults: 10
+    /// seconds for the hello and for each write, a ping every 30 seconds,
+    /// and a client that falls behind closed.
+    ///
+    /// ```
+    /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
+    /// # struct Quiet;
+    /// # impl Feed for Quiet {
+    /// #     type Topic = u8; type Message = u8; type Caller = ();
+    /// #     async fn authenticate(&self, _: Option<&str>) -> Result<(), Refusal<u8>> { Ok(()) }
+    /// #     async fn topics(&self, _: &()) -> Vec<u8> { vec![] }
+    /// #     fn encode(&self, _: Outgoing<'_, u8, u8>) -> Option<String> { None }
+    /// # }
+    /// let socket = Socket::new(Hub::default(), Quiet);
+    /// # let _ = socket;
+    /// ```
+    pub fn new(hub: Hub<F::Topic, F::Message>, feed: F) -> Self {
+        Socket {
+            feed,
+            hub,
+            hello_within: Duration::from_secs(10),
+            write_within: Duration::from_secs(10),
+            ping_every: Some(Duration::from_secs(30)),
+            behind: Behind::Close,
+        }
+    }
+
+    /// How long the client has to send its hello after the upgrade.
+    ///
+    /// ```
+    /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
+    /// # struct Quiet;
+    /// # impl Feed for Quiet {
+    /// #     type Topic = u8; type Message = u8; type Caller = ();
+    /// #     async fn authenticate(&self, _: Option<&str>) -> Result<(), Refusal<u8>> { Ok(()) }
+    /// #     async fn topics(&self, _: &()) -> Vec<u8> { vec![] }
+    /// #     fn encode(&self, _: Outgoing<'_, u8, u8>) -> Option<String> { None }
+    /// # }
+    /// let socket = Socket::new(Hub::default(), Quiet).hello_within(std::time::Duration::from_secs(5));
+    /// # let _ = socket;
+    /// ```
+    pub fn hello_within(mut self, within: Duration) -> Self {
+        self.hello_within = within;
+        self
+    }
+
+    /// How long a write to the client may take before the connection is
+    /// dropped as stalled ([`Ended::Stalled`]).
+    ///
+    /// ```
+    /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
+    /// # struct Quiet;
+    /// # impl Feed for Quiet {
+    /// #     type Topic = u8; type Message = u8; type Caller = ();
+    /// #     async fn authenticate(&self, _: Option<&str>) -> Result<(), Refusal<u8>> { Ok(()) }
+    /// #     async fn topics(&self, _: &()) -> Vec<u8> { vec![] }
+    /// #     fn encode(&self, _: Outgoing<'_, u8, u8>) -> Option<String> { None }
+    /// # }
+    /// let socket = Socket::new(Hub::default(), Quiet).write_within(std::time::Duration::from_secs(3));
+    /// # let _ = socket;
+    /// ```
+    pub fn write_within(mut self, within: Duration) -> Self {
+        self.write_within = within;
+        self
+    }
+
+    /// How often to ping the client; `None` for never, and then a silent
+    /// client is never closed for it.
+    ///
+    /// ```
+    /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
+    /// # struct Quiet;
+    /// # impl Feed for Quiet {
+    /// #     type Topic = u8; type Message = u8; type Caller = ();
+    /// #     async fn authenticate(&self, _: Option<&str>) -> Result<(), Refusal<u8>> { Ok(()) }
+    /// #     async fn topics(&self, _: &()) -> Vec<u8> { vec![] }
+    /// #     fn encode(&self, _: Outgoing<'_, u8, u8>) -> Option<String> { None }
+    /// # }
+    /// let socket = Socket::new(Hub::default(), Quiet).ping_every(Some(std::time::Duration::from_secs(15)));
+    /// # let _ = socket;
+    /// ```
+    pub fn ping_every(mut self, every: Option<Duration>) -> Self {
+        self.ping_every = every.filter(|d| !d.is_zero());
+        self
+    }
+
+    /// What to do when the client falls behind; see [`Behind`].
+    ///
+    /// ```
+    /// # use sokkel_live::{Hub, Outgoing, socket::{Behind, Feed, Refusal, Socket}};
+    /// # struct Quiet;
+    /// # impl Feed for Quiet {
+    /// #     type Topic = u8; type Message = u8; type Caller = ();
+    /// #     async fn authenticate(&self, _: Option<&str>) -> Result<(), Refusal<u8>> { Ok(()) }
+    /// #     async fn topics(&self, _: &()) -> Vec<u8> { vec![] }
+    /// #     fn encode(&self, _: Outgoing<'_, u8, u8>) -> Option<String> { None }
+    /// # }
+    /// let socket = Socket::new(Hub::default(), Quiet).when_behind(Behind::Skip);
+    /// # let _ = socket;
+    /// ```
+    pub fn when_behind(mut self, behind: Behind) -> Self {
+        self.behind = behind;
+        self
+    }
+
+    /// Answer a WebSocket upgrade request, then [`serve`](Socket::serve)
+    /// the socket. The usual end of an axum handler.
+    ///
+    /// ```
+    /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
+    /// # #[derive(Clone)]
+    /// # struct Quiet;
+    /// # impl Feed for Quiet {
+    /// #     type Topic = u8; type Message = u8; type Caller = ();
+    /// #     async fn authenticate(&self, _: Option<&str>) -> Result<(), Refusal<u8>> { Ok(()) }
+    /// #     async fn topics(&self, _: &()) -> Vec<u8> { vec![] }
+    /// #     fn encode(&self, _: Outgoing<'_, u8, u8>) -> Option<String> { None }
+    /// # }
+    /// use axum::{extract::{State, WebSocketUpgrade}, response::Response};
+    ///
+    /// async fn live(State(hub): State<Hub<u8, u8>>, ws: WebSocketUpgrade) -> Response {
+    ///     Socket::new(hub, Quiet).upgrade(ws)
+    /// }
+    /// ```
+    pub fn upgrade(self, ws: WebSocketUpgrade) -> Response {
+        ws.on_upgrade(move |socket| async move {
+            self.serve(socket).await;
+        })
+    }
+
+    /// Drive an upgraded socket until it ends, and say why. For a handler
+    /// that wants to log or count how connections end; otherwise use
+    /// [`upgrade`](Socket::upgrade).
+    ///
+    /// ```
+    /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
+    /// # #[derive(Clone)]
+    /// # struct Quiet;
+    /// # impl Feed for Quiet {
+    /// #     type Topic = u8; type Message = u8; type Caller = ();
+    /// #     async fn authenticate(&self, _: Option<&str>) -> Result<(), Refusal<u8>> { Ok(()) }
+    /// #     async fn topics(&self, _: &()) -> Vec<u8> { vec![] }
+    /// #     fn encode(&self, _: Outgoing<'_, u8, u8>) -> Option<String> { None }
+    /// # }
+    /// use axum::{extract::{State, WebSocketUpgrade}, response::Response};
+    /// use sokkel_live::socket::Ended;
+    ///
+    /// async fn live(State(hub): State<Hub<u8, u8>>, ws: WebSocketUpgrade) -> Response {
+    ///     let socket = Socket::new(hub, Quiet);
+    ///     ws.on_upgrade(|s| async move {
+    ///         if let Ended::Behind { missed } = socket.serve(s).await {
+    ///             eprintln!("a client fell {missed} messages behind");
+    ///         }
+    ///     })
+    /// }
+    /// ```
+    pub async fn serve(self, mut socket: WebSocket) -> Ended {
+        let hello = match hello(&mut socket, self.hello_within).await {
+            Hello::Text(text) => Some(text),
+            Hello::Nothing => None,
+            Hello::Gone => return Ended::Gone,
+        };
+        let caller = match self.feed.authenticate(hello.as_deref()).await {
+            Ok(caller) => caller,
+            Err(refusal) => {
+                if let Some(m) = &refusal.message
+                    && self.send(&mut socket, Outgoing::Direct(m)).await.is_err()
+                {
+                    return Ended::Refused;
+                }
+                self.close(&mut socket, &refusal.close).await;
+                return Ended::Refused;
+            }
+        };
+        let mut sub = self.hub.subscribe(self.feed.topics(&caller).await);
+        for m in self.feed.snapshot(&caller).await {
+            if let Err(ended) = self.send(&mut socket, Outgoing::Direct(&m)).await {
+                return ended;
+            }
+        }
+        match self.run(&mut socket, caller, &mut sub).await {
+            Ok(never) => match never {},
+            Err(ended) => ended,
+        }
+    }
+
+    /// The connection after the snapshot, until it ends: the end is the
+    /// error, so `?` ends it.
+    async fn run(
+        &self,
+        socket: &mut WebSocket,
+        caller: F::Caller,
+        sub: &mut Subscription<F::Topic, F::Message>,
+    ) -> Result<std::convert::Infallible, Ended> {
+        let mut heard = Instant::now();
+        let mut pings = self.ping_every.map(|every| {
+            let mut ticks = interval_at(Instant::now() + every, every);
+            ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            (every, ticks)
+        });
+        loop {
+            tokio::select! {
+                out = sub.recv() => match out {
+                    Ok(d) => self.send(socket, Outgoing::Published(&d)).await?,
+                    Err(RecvError::Missed(missed)) => match self.behind {
+                        Behind::Skip => {}
+                        Behind::Close => {
+                            self.close(socket, &Close::BEHIND).await;
+                            return Err(Ended::Behind { missed });
+                        }
+                    },
+                    Err(RecvError::Closed) => {
+                        self.close(socket, &Close::CLOSING).await;
+                        return Err(Ended::HubClosed);
+                    }
+                },
+                inbound = socket.recv() => {
+                    heard = Instant::now();
+                    match inbound {
+                        Some(Ok(Message::Text(text))) => {
+                            let reply = self.feed.receive(&caller, text.as_str()).await;
+                            self.apply(socket, sub, reply).await?;
+                        }
+                        Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return Err(Ended::Gone),
+                        // Binary is ignored; pings are answered by axum,
+                        // and a pong only shows the client is there.
+                        Some(Ok(_)) => {}
+                    }
+                },
+                () = tick(&mut pings) => {
+                    let Some((every, _)) = &pings else { continue };
+                    if heard.elapsed() >= *every * 2 {
+                        self.close(socket, &Close::SILENT).await;
+                        return Err(Ended::Silent);
+                    }
+                    self.write(socket, Message::Ping(Bytes::new())).await?;
+                },
+            }
+        }
+    }
+
+    /// Apply a reply; the end, if it ended the connection.
+    async fn apply(
+        &self,
+        socket: &mut WebSocket,
+        sub: &mut Subscription<F::Topic, F::Message>,
+        reply: Reply<F::Topic, F::Message>,
+    ) -> Result<(), Ended> {
+        for m in &reply.send {
+            self.send(socket, Outgoing::Direct(m)).await?;
+        }
+        for topic in reply.join {
+            sub.join(topic);
+        }
+        for topic in &reply.leave {
+            sub.leave(topic);
+        }
+        if let Some(c) = &reply.close {
+            self.close(socket, c).await;
+            return Err(Ended::ByFeed);
+        }
+        Ok(())
+    }
+
+    /// Send a message. A message the feed does not encode is skipped.
+    async fn send(
+        &self,
+        socket: &mut WebSocket,
+        out: Outgoing<'_, F::Topic, F::Message>,
+    ) -> Result<(), Ended> {
+        match self.feed.encode(out) {
+            Some(text) => self.write(socket, Message::Text(text.into())).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Write a frame within the deadline: [`Ended::Gone`] when the
+    /// connection failed, [`Ended::Stalled`] when the write did not finish.
+    async fn write(&self, socket: &mut WebSocket, frame: Message) -> Result<(), Ended> {
+        match timeout(self.write_within, socket.send(frame)).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(Ended::Gone),
+            Err(_) => Err(Ended::Stalled),
+        }
+    }
+
+    async fn close(&self, socket: &mut WebSocket, close: &Close) {
+        // The client may be gone already, or not reading; there is no one
+        // to tell then.
+        let _ = self
+            .write(socket, Message::Close(Some(close.frame())))
+            .await;
+    }
+}
+
+enum Hello {
+    Text(String),
+    Nothing,
+    Gone,
+}
+
+/// The first text message, within `within`. Pings and pongs before it are
+/// passed over; a binary message counts as no hello.
+async fn hello(socket: &mut WebSocket, within: Duration) -> Hello {
+    let deadline = Instant::now() + within;
+    loop {
+        match timeout_at(deadline, socket.recv()).await {
+            Err(_) => return Hello::Nothing,
+            Ok(Some(Ok(Message::Text(text)))) => return Hello::Text(text.to_string()),
+            Ok(Some(Ok(Message::Binary(_)))) => return Hello::Nothing,
+            Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {}
+            Ok(Some(Ok(Message::Close(_))) | Some(Err(_)) | None) => return Hello::Gone,
+        }
+    }
+}
+
+async fn tick(pings: &mut Option<(Duration, tokio::time::Interval)>) {
+    match pings {
+        Some((_, ticks)) => {
+            ticks.tick().await;
+        }
+        None => pending().await,
+    }
+}

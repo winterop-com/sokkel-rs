@@ -1,0 +1,344 @@
+//! Live updates for web clients: messages pushed to the clients that read
+//! a topic, as they happen, so the clients need not poll.
+//!
+//! The crate's core is a [`Hub`]: topics a subscriber reads, and the
+//! fan-out of each message published on a topic to its subscribers, each
+//! through a buffer of a fixed size. A subscriber that falls behind loses
+//! its oldest messages and is told so; a publisher never waits. The wire
+//! format is a JSON [`Envelope`] with the topic, a sequence number, a kind
+//! and a payload. With the `axum` feature, [`socket::Socket`] serves one
+//! WebSocket connection: a hello the application authenticates, the
+//! topics it decides the caller may read, what is current, then each
+//! change, with heartbeats and close codes.
+//!
+//! - [Quick start](#quick-start)
+//! - [Topics and the hub](#topics-and-the-hub)
+//! - [Falling behind](#falling-behind)
+//! - [The wire format](#the-wire-format)
+//! - [WebSockets](#websockets)
+//! - [Snapshot, then changes](#snapshot-then-changes)
+//! - [Heartbeats and close codes](#heartbeats-and-close-codes)
+//! - [More than one server](#more-than-one-server)
+//! - [Features](#features)
+//! - [Not included](#not-included)
+//!
+//! Runnable programs are in the crate's `examples/` directory: `cargo run
+//! --example ticker` (prices fanned out to watchers, one of them slow, in
+//! one process) and `cargo run --example chat` (a chat server on axum with
+//! rooms, at `ws://127.0.0.1:8096/live`). Both take `-- check` to run
+//! once in-process and exit.
+//!
+//! # Quick start
+//!
+//! ```
+//! use sokkel_live::Hub;
+//!
+//! # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+//! // One hub for the server, cloned into whatever publishes.
+//! let hub: Hub<String, String> = Hub::new(64);
+//!
+//! // A client reads the topics it may: here, one room.
+//! let mut ada = hub.subscribe(["room:lobby".to_owned()]);
+//!
+//! // Anything that changes publishes, without waiting for anyone.
+//! hub.publish(&"room:lobby".to_owned(), "the kettle is on".to_owned());
+//!
+//! let delivery = ada.recv().await.unwrap();
+//! assert_eq!(delivery.topic, "room:lobby");
+//! assert_eq!(delivery.seq, 1);
+//! assert_eq!(delivery.message, "the kettle is on");
+//! # });
+//! ```
+//!
+//! # Topics and the hub
+//!
+//! A topic is any key the application chooses ([`Topic`]: `Eq + Hash +
+//! Clone`): a string such as `"room:lobby"`, an account's id, an enum of
+//! its own. A [`Subscription`] reads one or more topics, and can
+//! [join](Subscription::join) and [leave](Subscription::leave) them
+//! later; it receives what is published on any of them, in the order it
+//! was published, and dropping it unsubscribes. A topic exists while it
+//! has subscribers: publishing to one with none sends nothing.
+//!
+//! Each message published is numbered on its topic, starting at 1 when
+//! the topic gets its first subscriber ([`Delivery::seq`]). Every
+//! subscriber sees the same number for the same message, so a client
+//! that sees a number skipped knows it missed something. The numbers
+//! start again when a topic is made again, so they compare only within
+//! one connection.
+//!
+//! [`Hub`] is a handle, cheap to clone, and every clone is the same hub.
+//! [`Hub::close`] (or dropping the last handle) ends every subscription
+//! once it has received what it holds, for a server shutting down.
+//!
+//! # Falling behind
+//!
+//! Each subscriber holds up to the hub's capacity of messages (64 by
+//! default) until it receives them. When a message is published to a
+//! subscriber whose buffer is full, the **oldest** held message is
+//! dropped to make room, and the subscriber's next [`recv`] is
+//! [`RecvError::Missed`] with how many were dropped; the call after
+//! continues with the oldest message still held.
+//!
+//! Dropping rather than waiting is the point: a publisher is usually a
+//! request that changed something, and it must not wait on a phone on a
+//! slow network, nor make the other clients wait, nor make the server
+//! hold an unbounded backlog for a client that may never catch up.
+//!
+//! What a client then does about the gap is the connection's policy, not
+//! the hub's. The WebSocket side closes a client that fell behind
+//! ([`socket::Behind::Close`], code 1013), so it reconnects and gets what
+//! is current; a feed of messages that stand alone, such as the latest
+//! price, can carry on instead ([`socket::Behind::Skip`]).
+//!
+//! ```
+//! use sokkel_live::{Hub, RecvError};
+//!
+//! # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+//! let hub = Hub::<&str, u32>::new(2);
+//! let mut slow = hub.subscribe(["n"]);
+//! for n in 1..=5 {
+//!     hub.publish(&"n", n);
+//! }
+//! assert_eq!(slow.recv().await, Err(RecvError::Missed(3)));
+//! assert_eq!(slow.recv().await.map(|d| (d.seq, d.message)), Ok((4, 4)));
+//! # });
+//! ```
+//!
+//! [`recv`]: Subscription::recv
+//!
+//! # The wire format
+//!
+//! Each message goes to a client as one WebSocket text frame. The crate's
+//! format is a JSON object, the [`Envelope`]:
+//!
+//! | Field | Type | What |
+//! |---|---|---|
+//! | `topic` | string or `null` | The topic it was published on (written with `Display`); `null` for a message sent to this client alone |
+//! | `seq` | integer or `null` | Its number on the topic: one more than the previous message there; `null` with no topic |
+//! | `kind` | string | What sort of message it is |
+//! | `payload` | any JSON, or absent | The message's content, shaped by its kind |
+//!
+//! ```json
+//! {"topic":"room:lobby","seq":12,"kind":"said","payload":{"by":"ada","text":"hello"}}
+//! {"topic":null,"seq":null,"kind":"welcome","payload":{"name":"ada"}}
+//! ```
+//!
+//! The application's message type writes `kind` and `payload`: an enum
+//! with `#[serde(tag = "kind", content = "payload")]`, one variant per
+//! kind. [`Outgoing::to_json`] writes the envelope.
+//!
+//! ```
+//! use serde::Serialize;
+//! use sokkel_live::{Delivery, Outgoing};
+//!
+//! #[derive(Clone, Serialize)]
+//! #[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
+//! enum Chat {
+//!     Said { by: String, text: String },
+//!     Welcome { name: String },
+//! }
+//!
+//! let said = Delivery {
+//!     topic: "room:lobby",
+//!     seq: 12,
+//!     message: Chat::Said { by: "ada".into(), text: "hello".into() },
+//! };
+//! assert_eq!(
+//!     Outgoing::Published(&said).to_json()?,
+//!     r#"{"topic":"room:lobby","seq":12,"kind":"said","payload":{"by":"ada","text":"hello"}}"#,
+//! );
+//! let welcome = Chat::Welcome { name: "ada".into() };
+//! assert_eq!(
+//!     Outgoing::<&str, Chat>::Direct(&welcome).to_json()?,
+//!     r#"{"topic":null,"seq":null,"kind":"welcome","payload":{"name":"ada"}}"#,
+//! );
+//! # Ok::<(), serde_json::Error>(())
+//! ```
+//!
+//! A client in TypeScript follows it with a union over the kinds:
+//!
+//! ```ts
+//! type Envelope<K extends string, P> = { topic: string | null; seq: number | null; kind: K; payload: P }
+//! type ChatMessage =
+//!     | Envelope<'said', { by: string; text: string }>
+//!     | Envelope<'welcome', { name: string }>
+//! ```
+//!
+//! and keeps, per topic, the last `seq` it saw: a number that is not one
+//! more means it missed messages, and should reconnect for what is
+//! current. What a client sends is the application's own; the crate's
+//! examples send `{"kind": ..., "payload": ...}` too.
+//!
+//! The format is the crate's recommendation, not a requirement:
+//! [`socket::Feed::encode`] writes each frame, so an application with a
+//! wire format of its own keeps it, and moves to the envelope when its
+//! clients do.
+//!
+//! # WebSockets
+//!
+//! With the `axum` feature, the application implements [`socket::Feed`]:
+//!
+//! - [`authenticate`](socket::Feed::authenticate) reads the client's
+//!   first text message, its hello (browsers cannot set headers on a
+//!   WebSocket, so a token comes in the first message), and says who is
+//!   calling, or refuses;
+//! - [`topics`](socket::Feed::topics) says which topics that caller
+//!   reads: the authorization is the application's;
+//! - [`snapshot`](socket::Feed::snapshot) gives what is current for the
+//!   caller;
+//! - [`receive`](socket::Feed::receive) answers what the client sends
+//!   later, and may join or leave topics (again, as the application
+//!   allows) or close;
+//! - [`encode`](socket::Feed::encode) writes a message as a text frame.
+//!
+//! [`socket::Socket`] drives one connection through it, and
+//! [`upgrade`](socket::Socket::upgrade) answers axum's
+//! `WebSocketUpgrade`:
+//!
+//! ```
+//! # #[cfg(feature = "axum")] {
+//! use axum::{Router, extract::{State, WebSocketUpgrade}, response::Response, routing::get};
+//! use serde::{Deserialize, Serialize};
+//! use sokkel_live::socket::{Feed, Refusal, Reply, Socket};
+//! use sokkel_live::{Hub, Outgoing};
+//!
+//! #[derive(Clone, Serialize)]
+//! #[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
+//! enum Out {
+//!     Welcome { name: String },
+//!     Said { by: String, text: String },
+//! }
+//!
+//! #[derive(Deserialize)]
+//! #[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
+//! enum In {
+//!     Hello { name: String },
+//!     Say { text: String },
+//! }
+//!
+//! #[derive(Clone)]
+//! struct Lobby {
+//!     hub: Hub<String, Out>,
+//! }
+//!
+//! impl Feed for Lobby {
+//!     type Topic = String;
+//!     type Message = Out;
+//!     type Caller = String; // the name given in the hello
+//!
+//!     async fn authenticate(&self, hello: Option<&str>) -> Result<String, Refusal<Out>> {
+//!         match hello.and_then(|h| serde_json::from_str(h).ok()) {
+//!             Some(In::Hello { name }) if !name.is_empty() => Ok(name),
+//!             _ => Err(Refusal::new()),
+//!         }
+//!     }
+//!
+//!     async fn topics(&self, _name: &String) -> Vec<String> {
+//!         vec!["lobby".into()]
+//!     }
+//!
+//!     async fn snapshot(&self, name: &String) -> Vec<Out> {
+//!         vec![Out::Welcome { name: name.clone() }]
+//!     }
+//!
+//!     async fn receive(&self, name: &String, text: &str) -> Reply<String, Out> {
+//!         if let Ok(In::Say { text }) = serde_json::from_str(text) {
+//!             self.hub.publish(&"lobby".into(), Out::Said { by: name.clone(), text });
+//!         }
+//!         Reply::none()
+//!     }
+//!
+//!     fn encode(&self, out: Outgoing<'_, String, Out>) -> Option<String> {
+//!         out.to_json().ok()
+//!     }
+//! }
+//!
+//! async fn live(State(lobby): State<Lobby>, ws: WebSocketUpgrade) -> Response {
+//!     Socket::new(lobby.hub.clone(), lobby).upgrade(ws)
+//! }
+//!
+//! let lobby = Lobby { hub: Hub::default() };
+//! let app: Router = Router::new().route("/live", get(live)).with_state(lobby);
+//! # let _ = app;
+//! # }
+//! ```
+//!
+//! # Snapshot, then changes
+//!
+//! A client that holds state (the open orders, the people in a room)
+//! needs it whole before the changes to it mean anything. A connection
+//! therefore subscribes to its topics first, then sends the
+//! [snapshot](socket::Feed::snapshot), then what was published since.
+//! Subscribing first means nothing published while the snapshot is read
+//! is lost; a change may then arrive that the snapshot already shows, so
+//! changes should be applied in a way that tolerates seeing one twice
+//! (replace a record by its id, rather than add to a count).
+//!
+//! Nothing is replayed: a client that reconnects gets the snapshot again,
+//! which is also how it recovers from falling behind.
+//!
+//! # Heartbeats and close codes
+//!
+//! A connection pings its client every 30 seconds
+//! ([`ping_every`](socket::Socket::ping_every)); browsers answer pings
+//! themselves, unseen by the page. A client from which nothing, not even a
+//! pong, has come for two intervals is taken to be gone and closed, so a
+//! phone that lost its network does not keep a subscription open. Each
+//! write has a deadline too, 10 seconds by default
+//! ([`write_within`](socket::Socket::write_within)): a client that stops
+//! reading fills its connection, and a write that cannot finish drops it
+//! ([`socket::Ended::Stalled`]) rather than holding its subscription
+//! forever. The closes the crate sends:
+//!
+//! | Code | Reason | When |
+//! |---|---|---|
+//! | 1008 | `unauthorized` | The hello was refused ([`socket::Close::UNAUTHORIZED`], the default of a [`socket::Refusal`]) |
+//! | 1013 | `behind` | The client fell behind ([`socket::Close::BEHIND`]); reconnect for what is current |
+//! | 1001 | `silent` | No answer to pings for two intervals ([`socket::Close::SILENT`]) |
+//! | 1001 | `closing` | The hub was closed: the server is shutting down ([`socket::Close::CLOSING`]) |
+//!
+//! A [`socket::Refusal`] or a [`socket::Reply`] can close with any other
+//! code; 4000 to 4999 are the application's.
+//!
+//! # More than one server
+//!
+//! A hub lives in one process: a message published on one server reaches
+//! the clients connected to that server. An application on several
+//! servers relays what it publishes between them (Postgres
+//! `LISTEN`/`NOTIFY`, a message broker) and publishes what it hears into
+//! its own hub. The crate does not do this yet; see
+//! [Not included](#not-included).
+//!
+//! # Features
+//!
+//! | Feature | Default | What it adds |
+//! |---|---|---|
+//! | `axum` | yes | The [`socket`] module: [`socket::Feed`] and [`socket::Socket`] on axum's WebSocket |
+//!
+//! Without features the crate is the hub and the envelope, on `tokio`'s
+//! `sync` alone, `serde` and `serde_json`.
+//!
+//! # Not included
+//!
+//! - **Fan-out across servers.** No relay between processes (Postgres
+//!   `LISTEN`/`NOTIFY` behind a `postgres` feature is the likely first);
+//!   the first application runs one server.
+//! - **Replay.** Messages are not kept after they are received, and a
+//!   client cannot ask for those after a sequence number; a reconnect
+//!   gets the snapshot.
+//! - **Server-sent events and long polling.** WebSockets only.
+//! - **Binary frames.** Text only; binary messages from clients are
+//!   ignored.
+//! - **A client.** The wire format above is what a client follows; the
+//!   crate has no client of its own.
+
+#![warn(missing_docs)]
+
+mod envelope;
+mod hub;
+#[cfg(feature = "axum")]
+pub mod socket;
+
+pub use envelope::{Envelope, Outgoing};
+pub use hub::{DEFAULT_CAPACITY, Delivery, Hub, RecvError, Subscription, Topic, TryRecvError};
