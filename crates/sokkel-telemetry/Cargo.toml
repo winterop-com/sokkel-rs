@@ -1,0 +1,55 @@
+[package]
+name = "sokkel-telemetry"
+version = "0.1.0"
+description = "Logs, traces and metrics set up once: a log on stderr, and OpenTelemetry over OTLP when an endpoint is set"
+keywords = ["telemetry", "opentelemetry", "tracing", "metrics", "otlp"]
+categories = ["development-tools::debugging"]
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["axum", "tokio"]
+# The HTTP server layer (`http`), for axum.
+axum = ["dep:axum", "dep:tower"]
+# `spawn_linked`, which spawns on the Tokio runtime.
+tokio = ["dep:tokio"]
+
+[dependencies]
+# The API instruments and spans are made with, and the SDK that exports
+# them.
+opentelemetry.workspace = true
+opentelemetry_sdk.workspace = true
+# OTLP over HTTP with protobuf only.
+opentelemetry-otlp.workspace = true
+# Not used directly: the OTLP exporter's HTTP client, given TLS so an
+# https endpoint works.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# `tracing` events as OpenTelemetry logs, and spans as OpenTelemetry spans.
+opentelemetry-appender-tracing.workspace = true
+tracing.workspace = true
+tracing-opentelemetry.workspace = true
+# The log on stderr and the filters.
+tracing-subscriber.workspace = true
+axum = { workspace = true, optional = true }
+tower = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The in-memory exporters tests read what was recorded from.
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+tokio.workspace = true
+tower.workspace = true
+axum.workspace = true
+
+[lints]
+workspace = true
+
+[[example]]
+name = "server"
+required-features = ["axum", "tokio"]
+
+[[test]]
+name = "http"
+required-features = ["axum"]

@@ -1,0 +1,57 @@
+[package]
+name = "sokkel-settings"
+version = "0.1.0"
+description = "Typed settings from defaults, TOML or YAML files, .env files and environment variables, with provenance"
+keywords = ["settings", "configuration", "config", "env", "dotenv"]
+categories = ["config"]
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["toml", "yaml"]
+# Read TOML config files.
+toml = ["dep:toml"]
+# Read YAML config files.
+yaml = ["dep:saphyr"]
+
+[dependencies]
+sokkel-settings-derive.workspace = true
+serde = "1"
+# Only the parsers: they turn text into a tree with positions, which this
+# crate converts into its own value tree.
+toml = { version = "1.2", default-features = false, features = ["std", "parse"], optional = true }
+saphyr = { version = "0.4", default-features = false, optional = true }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true
+
+# These read TOML and YAML files.
+[[test]]
+name = "sources"
+required-features = ["toml", "yaml"]
+
+[[test]]
+name = "errors"
+required-features = ["toml", "yaml"]
+
+[[test]]
+name = "explain"
+required-features = ["toml", "yaml"]
+
+# The examples that read files need their format's feature.
+[[example]]
+name = "yaml"
+required-features = ["yaml"]
+
+[[example]]
+name = "layered"
+required-features = ["toml"]
+
+[[example]]
+name = "testing"
+test = true

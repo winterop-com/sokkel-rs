@@ -1,0 +1,27 @@
+[package]
+name = "sokkel-settings-derive"
+version = "0.1.0"
+description = "The derive macro for sokkel-settings"
+keywords = ["settings", "configuration", "derive"]
+categories = ["config"]
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+# full: a default may be any expression.
+syn = { version = "3", features = ["full"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# Only for the doc examples, which show the macro through the crate that
+# re-exports it.
+sokkel-settings = { path = "../sokkel-settings", default-features = false }
+serde = { version = "1", features = ["derive"] }
