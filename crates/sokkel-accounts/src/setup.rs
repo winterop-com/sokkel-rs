@@ -1,0 +1,151 @@
+//! The first-run claim's setup code.
+
+use std::fmt;
+
+use rand::Rng;
+use subtle::ConstantTimeEq;
+
+/// The one-time code that claiming a fresh installation needs.
+///
+/// A fresh installation has no accounts, so no one can be asked to sign
+/// in before making the first administrator. Whoever finishes setup first
+/// would get it, which is safe on a laptop but not on a server reachable
+/// from the internet. So the server makes a code at start-up (or takes one
+/// from its settings), prints it where only its operator can read it, such
+/// as its log, and claiming needs it.
+///
+/// Typed codes are compared without case, spaces or dashes
+/// (`k7qm 2xpa 9trd` is `K7QM-2XPA-9TRD`), and in constant time. Its
+/// `Debug` does not show it; [`as_str`](SetupCode::as_str) is for printing
+/// it on purpose. Pair it with a [`Lockout`](crate::Lockout) on one key, so
+/// it cannot be guessed.
+///
+/// ```
+/// use sokkel_accounts::SetupCode;
+///
+/// let code = SetupCode::generate();
+/// println!("Claim this installation with the setup code {}", code.as_str());
+/// assert!(code.matches(&code.as_str().to_lowercase()));
+/// assert!(!code.matches("guess"));
+/// assert_eq!(format!("{code:?}"), "SetupCode(hidden)");
+/// ```
+#[derive(Clone, PartialEq, Eq)]
+pub struct SetupCode(String);
+
+impl SetupCode {
+    /// The letters and digits of generated codes: no `0`, `O`, `1` or
+    /// `I`, which are mistaken for each other.
+    const ALPHABET: &'static [u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+    /// A code as given, such as from the settings, trimmed.
+    ///
+    /// ```
+    /// use sokkel_accounts::SetupCode;
+    ///
+    /// assert_eq!(SetupCode::new(" K7QM-2XPA-9TRD ").as_str(), "K7QM-2XPA-9TRD");
+    /// ```
+    pub fn new(code: &str) -> SetupCode {
+        SetupCode(code.trim().to_owned())
+    }
+
+    /// A random code of three groups of four, such as `K7QM-2XPA-9TRD`:
+    /// 60 bits from the operating system's randomness, through a
+    /// cryptographic generator.
+    ///
+    /// ```
+    /// use sokkel_accounts::SetupCode;
+    ///
+    /// let code = SetupCode::generate();
+    /// assert_eq!(code.as_str().len(), 14);
+    /// assert_eq!(code.as_str().split('-').count(), 3);
+    /// ```
+    pub fn generate() -> SetupCode {
+        let mut rng = rand::rng();
+        let groups: Vec<String> = (0..3)
+            .map(|_| {
+                (0..4)
+                    .map(|_| {
+                        char::from(
+                            SetupCode::ALPHABET[rng.random_range(0..SetupCode::ALPHABET.len())],
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        SetupCode(groups.join("-"))
+    }
+
+    /// The code as given or made, to print for the operator.
+    ///
+    /// ```
+    /// use sokkel_accounts::SetupCode;
+    ///
+    /// assert_eq!(SetupCode::new("abc").as_str(), "abc");
+    /// ```
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether `typed` is this code, ignoring case and everything but
+    /// letters and digits. Compared in constant time, so how long the
+    /// answer takes says nothing about how much of a guess was right.
+    ///
+    /// ```
+    /// use sokkel_accounts::SetupCode;
+    ///
+    /// let code = SetupCode::new("K7QM-2XPA-9TRD");
+    /// assert!(code.matches("k7qm 2xpa 9trd"));
+    /// assert!(code.matches("K7QM2XPA9TRD"));
+    /// assert!(!code.matches("K7QM-2XPA-9TRE"));
+    /// assert!(!code.matches(""));
+    /// ```
+    pub fn matches(&self, typed: &str) -> bool {
+        let given = comparable(typed);
+        let wanted = comparable(&self.0);
+        !wanted.is_empty() && bool::from(given.as_bytes().ct_eq(wanted.as_bytes()))
+    }
+}
+
+impl fmt::Debug for SetupCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SetupCode(hidden)")
+    }
+}
+
+/// A code made comparable: upper case, letters and digits only.
+fn comparable(code: &str) -> String {
+    code.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setup_code_matches_without_case_spaces_or_dashes() {
+        let code = SetupCode::new("K7QM-2XPA-9TRD");
+        assert!(code.matches("k7qm 2xpa 9trd"));
+        assert!(code.matches("K7QM2XPA9TRD"));
+        assert!(!code.matches("K7QM-2XPA-9TRE"));
+        assert!(!code.matches(""));
+        assert_eq!(format!("{code:?}"), "SetupCode(hidden)");
+    }
+
+    #[test]
+    fn an_empty_code_matches_nothing() {
+        assert!(!SetupCode::new(" - ").matches(""));
+    }
+
+    #[test]
+    fn generated_codes_use_the_alphabet() {
+        let code = SetupCode::generate();
+        for group in code.as_str().split('-') {
+            assert_eq!(group.len(), 4);
+            assert!(group.bytes().all(|b| SetupCode::ALPHABET.contains(&b)));
+        }
+        assert_ne!(SetupCode::generate(), code);
+    }
+}

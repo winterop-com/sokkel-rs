@@ -1,0 +1,76 @@
+[package]
+name = "sokkel-accounts"
+version = "0.1.0"
+description = "Accounts for HTTP services: normalized emails, password rules and argon2id hashing, opaque sessions stored hashed, sign-in lockout, app-defined roles and a first-run claim, with Postgres storage and an axum extractor"
+keywords = ["accounts", "authentication", "sessions", "argon2", "axum"]
+categories = ["authentication", "web-programming::http-server", "database"]
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["postgres", "axum"]
+# Storage in Postgres: the tables and their migrations, and the flows
+# (sign up, sign in, sessions, roles, the first-run claim) on them.
+# Without it the crate is the rules alone, with no I/O.
+postgres = ["dep:sqlx", "dep:tokio", "dep:uuid", "chrono/clock"]
+# An extractor for the signed-in account (a bearer token or a cookie),
+# refusing with sokkel-problems' `Problem`.
+axum = ["dep:axum", "dep:sokkel-problems"]
+
+[dependencies]
+# Password hashing: argon2id in the PHC string format, which records its
+# own parameters, so hashes made with other parameters still verify.
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
+# When a session was opened and last used.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# Salts, session tokens and setup codes, from the operating system's
+# randomness through a cryptographic generator.
+rand = "0.9"
+# Emails and role sets to and from JSON and settings files.
+serde = { version = "1", features = ["derive"] }
+# What is kept of a session token: its SHA-256.
+sha2 = "0.10"
+# Comparisons that take as long whatever the input (setup codes).
+subtle = "2"
+# The error types' messages.
+thiserror = "2"
+
+# With `axum`: the extractor and its rejections.
+axum = { version = "0.8", default-features = false, optional = true }
+sokkel-problems = { path = "../sokkel-problems", optional = true }
+
+# With `postgres`: queries and the migrations, without TLS or macros of its
+# own (the application chooses its TLS); hashing off the async threads;
+# account ids (v7, ordered by time).
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "uuid", "chrono"], optional = true }
+tokio = { version = "1", features = ["rt"], optional = true }
+uuid = { version = "1", features = ["v7", "serde"], optional = true }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1"] }
+http-body-util = "0.1"
+serde_json = "1"
+# `#[sqlx::test]`: a fresh database per test.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+tower = { version = "0.5", features = ["util"] }
+
+[[example]]
+name = "server"
+required-features = ["postgres", "axum"]
+
+[[test]]
+name = "postgres"
+required-features = ["postgres"]
+
+[[test]]
+name = "extractor"
+required-features = ["axum"]
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

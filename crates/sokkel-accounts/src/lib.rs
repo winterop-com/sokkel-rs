@@ -1,0 +1,394 @@
+//! Accounts for HTTP services: who someone is, how they prove it, how long
+//! they stay signed in, and what they may do.
+//!
+//! The rules are in the crate's core, with no I/O: email addresses
+//! checked and normalized, password rules and argon2id hashing, opaque
+//! session tokens of which only a hash is stored, how long a session
+//! lasts, a lockout for repeated wrong passwords, role sets over the
+//! application's own role type, and the setup code of a first-run claim.
+//! With the `postgres` feature the crate keeps accounts and sessions in
+//! its own tables and runs the flows on them; with the `axum` feature a
+//! handler takes the signed-in account as an extractor.
+//!
+//! - [Quick start](#quick-start)
+//! - [Emails](#emails)
+//! - [Passwords](#passwords)
+//! - [Sessions](#sessions)
+//! - [Sign-in lockout](#sign-in-lockout)
+//! - [Roles](#roles)
+//! - [The first-run claim](#the-first-run-claim)
+//! - [Storage in Postgres](#storage-in-postgres)
+//! - [Axum](#axum)
+//! - [Security notes](#security-notes)
+//! - [Features](#features)
+//! - [Not included](#not-included)
+//!
+//! Runnable programs are in the crate's `examples/` directory:
+//! `cargo run --example rules` (no database) and `cargo run --example
+//! server` (an axum server with sign-up, sign-in, a protected route and
+//! the lockout, with `DATABASE_URL` pointing at a database it may create
+//! tables in).
+//!
+//! # Quick start
+//!
+//! ```
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+//! # sokkel_accounts::doc_support::with_database(|pool| async move {
+//! use sokkel_accounts::postgres::{Accounts, Error, MIGRATOR};
+//! use sokkel_accounts::{Role, RoleSet};
+//!
+//! /// What an account may do: the application's own roles.
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+//! enum Access {
+//!     Member,
+//!     Admin,
+//! }
+//!
+//! impl Role for Access {
+//!     const ALL: &'static [Access] = &[Access::Member, Access::Admin];
+//!
+//!     fn name(self) -> &'static str {
+//!         match self {
+//!             Access::Member => "member",
+//!             Access::Admin => "admin",
+//!         }
+//!     }
+//!
+//!     // An admin may do what a member may.
+//!     fn implies(self, other: Access) -> bool {
+//!         self == other || self == Access::Admin
+//!     }
+//! }
+//!
+//! // Once, at start-up: the tables.
+//! MIGRATOR.run(&pool).await?;
+//! let accounts = Accounts::<Access>::new(pool);
+//!
+//! // Sign up: an account, and a session on this device.
+//! let new = accounts
+//!     .sign_up("ada@example.org", "correct horse battery", RoleSet::new([Access::Member]), "Firefox on a Mac")
+//!     .await?;
+//! let token = new.token; // send it to the client, once
+//!
+//! // Each request: the token back to who is asking.
+//! let caller = accounts.authenticate(token.as_str()).await?.expect("a live session");
+//! assert!(caller.may(Access::Member));
+//! assert!(!caller.may(Access::Admin));
+//!
+//! // Sign in elsewhere; a wrong password says nothing about which part was wrong.
+//! let wrong = accounts.sign_in("ada@example.org", "wrong", "Phone").await;
+//! assert!(matches!(wrong, Err(Error::BadCredentials)));
+//! let phone = accounts.sign_in("ADA@example.org", "correct horse battery", "Phone").await?;
+//!
+//! // Sign out, here or everywhere.
+//! accounts.sign_out(phone.token.as_str()).await?;
+//! accounts.sign_out_everywhere(caller.account).await?;
+//! assert!(accounts.authenticate(token.as_str()).await?.is_none());
+//! # Ok(()) }).await }
+//! ```
+//!
+//! # Emails
+//!
+//! [`Email::parse`] trims an address and checks its shape: a name, an `@`
+//! and a domain with a dot, at most 254 bytes. Whether mail reaches it is
+//! for mail to find out. The address is kept as typed, to show back to its
+//! owner, beside its [normalized](Email::normalized) form (lower case),
+//! which equality uses and storage keeps unique: `Ada@Example.org` and
+//! `ada@example.org` are one account.
+//!
+//! ```
+//! use sokkel_accounts::Email;
+//!
+//! let email = Email::parse(" Ada@Example.org ")?;
+//! assert_eq!((email.as_str(), email.normalized()), ("Ada@Example.org", "ada@example.org"));
+//! assert!(Email::parse("not an address").is_err());
+//! # Ok::<(), sokkel_accounts::EmailError>(())
+//! ```
+//!
+//! # Passwords
+//!
+//! A new password keeps the [`PasswordRules`]: at least so many characters
+//! (10 by default) and at most so many bytes (1024), and nothing about
+//! kinds of characters, as NIST SP 800-63B advises. The rules make a
+//! [`Password`], whose `Debug` hides it. [`hash_password`] hashes it with
+//! argon2id and a random salt, as a PHC string that records its own
+//! parameters; [`verify_password`] checks a candidate against such a
+//! string with the parameters it records, so hashes made with other
+//! parameters keep verifying, and [`needs_rehash`] says when one is worth
+//! hashing again after it verifies.
+//!
+//! ```
+//! use sokkel_accounts::{PasswordRules, hash_password, verify_password};
+//!
+//! let rules = PasswordRules::default();
+//! assert!(rules.check("hunter2").is_err());
+//! let password = rules.check("correct horse battery")?;
+//! let stored = hash_password(password.reveal())?; // "$argon2id$v=19$m=19456,t=2,p=1$..."
+//! assert!(verify_password("correct horse battery", &stored));
+//! assert!(!verify_password("correct horse", &stored));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! Hashing and verifying take tens of milliseconds on purpose; an async
+//! server runs them off its request threads (`spawn_blocking`), as the
+//! `postgres` flows do.
+//!
+//! # Sessions
+//!
+//! A session is a random [`SessionToken`] (256 bits, as 64 hexadecimal
+//! characters) that the client sends with each request, as `Authorization:
+//! Bearer <token>` or in a cookie. The client gets it once; storage keeps
+//! only its [`TokenHash`] (SHA-256), and finds the session by it. Signing
+//! out deletes the session, at once: there is no signed token to wait out,
+//! as there would be with a JWT.
+//!
+//! A [`SessionPolicy`] says how long a session lasts: it lapses after an
+//! idle time unused (30 days by default), each use renewing it (sliding
+//! expiry), and optionally at a maximum age however much it is used. To
+//! save a write per request, it can record a use only when the last
+//! recorded one is older than an interval.
+//!
+//! ```
+//! use std::time::Duration;
+//! use chrono::{TimeDelta, Utc};
+//! use sokkel_accounts::{SessionPolicy, SessionToken, TokenHash};
+//!
+//! let token = SessionToken::generate();
+//! let stored: TokenHash = token.hash(); // keep this, send `token.as_str()`
+//! assert_eq!(SessionToken::from(token.as_str()).hash(), stored);
+//!
+//! let policy = SessionPolicy::default(); // 30 days idle
+//! let opened = Utc::now();
+//! assert!(!policy.lapsed(opened, opened, opened + TimeDelta::days(30)));
+//! assert!(policy.lapsed(opened, opened, opened + TimeDelta::days(31)));
+//! ```
+//!
+//! # Sign-in lockout
+//!
+//! A [`Lockout`] counts failures per key in memory. Under its
+//! [`LockoutPolicy`] (5 within 15 minutes by default), a key with that
+//! many failures within the window is locked until the oldest of them is
+//! a window old; a success clears it. Signing in keys it by the
+//! normalized email, not by the address the request came from, because
+//! guessing from many addresses is cheap. The price, paid knowingly: anyone
+//! can keep an account's owner out for a while by sending wrong passwords
+//! on purpose.
+//!
+//! ```
+//! use std::time::{Duration, Instant};
+//! use sokkel_accounts::{Email, Lockout, LockoutPolicy};
+//!
+//! let lockout = Lockout::new(LockoutPolicy::new(3, Duration::from_secs(600)));
+//! let key = Email::normalize("Ada@Example.org");
+//! let start = Instant::now();
+//! for _ in 0..3 {
+//!     lockout.record_failure_at(&key, start);
+//! }
+//! assert_eq!(lockout.retry_after_at(&key, start), Some(Duration::from_secs(600)));
+//! assert!(!lockout.is_locked_at(&key, start + Duration::from_secs(600)));
+//! ```
+//!
+//! # Roles
+//!
+//! The application defines its roles as a type implementing [`Role`]: each
+//! with a stable name, and which roles imply which (an administrator that
+//! may act as anyone). A [`RoleSet`] holds an account's roles, each once,
+//! in order; granting and revoking change it, and
+//! [`allows`](RoleSet::allows) is the one question an ability check asks
+//! of it. What each role may do stays in the application's own checks.
+//!
+//! ```
+//! use sokkel_accounts::{Role, RoleSet};
+//!
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+//! enum Access { Reader, Writer, Owner }
+//!
+//! impl Role for Access {
+//!     const ALL: &'static [Access] = &[Access::Reader, Access::Writer, Access::Owner];
+//!     fn name(self) -> &'static str {
+//!         match self { Access::Reader => "reader", Access::Writer => "writer", Access::Owner => "owner" }
+//!     }
+//!     fn implies(self, other: Access) -> bool {
+//!         self == other || self == Access::Owner || (self == Access::Writer && other == Access::Reader)
+//!     }
+//! }
+//!
+//! let mut roles = RoleSet::new([Access::Reader]);
+//! assert!(!roles.allows(Access::Writer));
+//! roles.grant(Access::Writer);
+//! assert!(roles.allows(Access::Writer));
+//! roles.revoke(Access::Reader);
+//! assert!(roles.allows(Access::Reader), "a writer may read");
+//! assert_eq!(roles.names(), ["writer"]);
+//! ```
+//!
+//! # The first-run claim
+//!
+//! A fresh installation has no accounts, so no one can be asked to sign in
+//! before the first administrator exists. A [`SetupCode`], made at
+//! start-up and printed where only the operator can read it (the log),
+//! lets whoever has it claim the installation once: a stranger who
+//! reaches the server first cannot. Typed codes are compared without case,
+//! spaces or dashes, in constant time; wrong codes count against one
+//! lockout key for the whole server.
+//!
+//! ```
+//! use sokkel_accounts::SetupCode;
+//!
+//! let code = SetupCode::generate(); // such as K7QM-2XPA-9TRD
+//! assert!(code.matches(&code.as_str().to_lowercase().replace('-', " ")));
+//! ```
+//!
+//! # Storage in Postgres
+//!
+//! The `postgres` feature (on by default) adds [`postgres::Accounts`]:
+//! the pool, the policies and the lockouts, and the flows on three tables.
+//! [`postgres::MIGRATOR`] makes them and records what it ran in its own
+//! history table, `_sokkel_accounts_migrations`, so it runs beside the
+//! application's migrations without colliding:
+//!
+//! - `sokkel_accounts`: id (UUID v7), the email as typed and its unique
+//!   normalized key, the password's argon2id hash, the role names, when it
+//!   was made.
+//! - `sokkel_account_sessions`: the token's SHA-256, the account, the
+//!   device's label, when the session opened and was last used.
+//! - `sokkel_accounts_claim`: one row once the installation is claimed.
+//!
+//! An application keeps what else it knows of an account (a name, a
+//! profile) in its own tables, referencing `sokkel_accounts (id)`; with
+//! [`sign_up_in`](postgres::Accounts::sign_up_in) the account and those
+//! rows are written in one transaction.
+//!
+//! The flows: [`sign_up`](postgres::Accounts::sign_up),
+//! [`sign_in`](postgres::Accounts::sign_in) (with the lockout),
+//! [`authenticate`](postgres::Accounts::authenticate) (a token to a
+//! [`Caller`](postgres::Caller), renewing the session),
+//! [`sign_out`](postgres::Accounts::sign_out),
+//! [`sign_out_everywhere`](postgres::Accounts::sign_out_everywhere),
+//! [`grant`](postgres::Accounts::grant),
+//! [`revoke`](postgres::Accounts::revoke) and
+//! [`set_roles`](postgres::Accounts::set_roles),
+//! [`claim`](postgres::Accounts::claim), and
+//! [`sweep_sessions`](postgres::Accounts::sweep_sessions) to delete lapsed
+//! sessions now and then. Refusals are [`postgres::Error`]s with stable
+//! meanings.
+//!
+//! # Axum
+//!
+//! The `axum` feature (on by default) adds [`axum::SignedIn`], an
+//! extractor for the signed-in account: it reads a bearer token, or a
+//! cookie the state names, and asks the state's
+//! [`Authenticator`](axum::Authenticator), which
+//! [`postgres::Accounts`] is. A request without a live session gets `401
+//! unauthorized` as an RFC 9457 problem (`sokkel-problems`). Every
+//! [`postgres::Error`] converts to a problem with a stable code
+//! (`bad_email`, `weak_password`, `email_taken`, `bad_credentials`,
+//! `locked_out`, `bad_setup_code`, `too_many_tries`, `claimed`), and
+//! [`Caller::require`](postgres::Caller::require) answers `403
+//! forbidden` for a role the caller lacks.
+//!
+//! ```
+//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+//! # enum Access { Member, Admin }
+//! # impl sokkel_accounts::Role for Access {
+//! #     const ALL: &'static [Access] = &[Access::Member, Access::Admin];
+//! #     fn name(self) -> &'static str { match self { Access::Member => "member", Access::Admin => "admin" } }
+//! # }
+//! use axum::{Router, routing::get};
+//! use sokkel_accounts::axum::SignedIn;
+//! use sokkel_accounts::postgres::{Accounts, Caller};
+//! use sokkel_problems::Problem;
+//!
+//! async fn admin_only(signed_in: SignedIn<Caller<Access>>) -> Result<&'static str, Problem> {
+//!     signed_in.account.require(Access::Admin)?;
+//!     Ok("welcome")
+//! }
+//!
+//! fn router(accounts: Accounts<Access>) -> Router {
+//!     Router::new().route("/admin", get(admin_only)).with_state(accounts)
+//! }
+//! ```
+//!
+//! An application with its own storage implements
+//! [`Authenticator`](axum::Authenticator) for its state and uses the same
+//! extractor.
+//!
+//! # Security notes
+//!
+//! - **Passwords** are hashed with argon2id (19 MiB, two passes, one lane:
+//!   OWASP's minimum) and a random 16-byte salt per hash. Only the hash is
+//!   stored. Verification compares in constant time (the `argon2` crate's).
+//!   An email with no account is refused after the same argon2 work as a
+//!   wrong password ([`verify_password_or_dummy`]), so timing does not
+//!   tell which emails have accounts; the refusal itself never says which
+//!   part was wrong.
+//! - **Session tokens** are 256 bits from the operating system's
+//!   randomness through a cryptographic generator. Only their SHA-256 is
+//!   stored, so a copy of the database holds no working token. A session
+//!   is found by looking up its hash, so no secret is compared byte by
+//!   byte; a fast hash is enough because a 256-bit random token cannot be
+//!   guessed from it.
+//! - **Setup codes** (60 bits) are compared in constant time and are
+//!   guarded by the lockout.
+//! - **What is hashed:** passwords (argon2id) and session tokens
+//!   (SHA-256). **What is stored in the clear:** emails, role names,
+//!   session labels and times.
+//! - **What is logged:** nothing by this crate. [`Password`],
+//!   [`SessionToken`] and [`SetupCode`] print as `hidden` with `Debug` and
+//!   have no `Display`, so they do not reach a log by accident. A server
+//!   error converted to a problem logs its cause (a database error), which
+//!   holds no password or token: queries bind them as parameters, which
+//!   sqlx does not put in its errors. Never log a request's
+//!   `Authorization` or `Cookie` header, or a sign-in's body.
+//! - **Lockout counts are per process**: with several instances, a
+//!   guesser spread across them gets that many more tries; they are lost
+//!   on a restart.
+//! - **Cookies**, if used, are the application's to set: `HttpOnly`,
+//!   `Secure`, `SameSite=Lax` or stricter, and no state-changing `GET`s.
+//!
+//! # Features
+//!
+//! | Feature | Default | What it adds |
+//! |---|---|---|
+//! | `postgres` | yes | [`postgres`]: the tables, their migrations and the flows on them (sqlx, tokio, uuid) |
+//! | `axum` | yes | [`axum`]: the [`SignedIn`](axum::SignedIn) extractor, and problems for the flows' errors (axum, sokkel-problems) |
+//!
+//! Without either, the crate is the rules alone, with no I/O.
+//!
+//! # Not included
+//!
+//! - **Changing or resetting a password**, and **verifying an email**:
+//!   they need mail, and a token flow of their own.
+//! - **Disabling an account** other than ending its sessions and taking
+//!   its roles.
+//! - **A list of an account's sessions** to end one by one.
+//! - **Multi-factor sign-in**, passkeys and sign-in with other providers.
+//! - **A lockout shared between processes** (in the database or a cache).
+
+#![warn(missing_docs)]
+
+#[cfg(feature = "axum")]
+pub mod axum;
+mod email;
+mod lockout;
+pub mod password;
+#[cfg(feature = "postgres")]
+pub mod postgres;
+mod role;
+pub mod session;
+mod setup;
+
+#[cfg(feature = "postgres")]
+#[doc(hidden)]
+pub mod doc_support;
+
+pub use email::{Email, EmailError};
+pub use lockout::{Lockout, LockoutPolicy};
+pub use password::{
+    HashError, Password, PasswordError, PasswordRules, hash_password, needs_rehash,
+    verify_password, verify_password_or_dummy,
+};
+pub use role::{Role, RoleSet, UnknownRole};
+pub use session::{SessionPolicy, SessionToken, TokenHash};
+pub use setup::SetupCode;

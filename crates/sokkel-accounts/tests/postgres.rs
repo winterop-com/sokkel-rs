@@ -1,0 +1,570 @@
+//! The flows on Postgres: signing up and in, sessions, the lockout, roles
+//! and the first-run claim, each on a fresh database.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+use sokkel_accounts::postgres::{AccountId, Accounts, Error, MIGRATIONS_TABLE, MIGRATOR};
+use sokkel_accounts::{LockoutPolicy, PasswordError, Role, RoleSet, SessionPolicy, SetupCode};
+use sqlx::PgPool;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Access {
+    Member,
+    Editor,
+    Admin,
+}
+
+impl Role for Access {
+    const ALL: &'static [Access] = &[Access::Member, Access::Editor, Access::Admin];
+
+    fn name(self) -> &'static str {
+        match self {
+            Access::Member => "member",
+            Access::Editor => "editor",
+            Access::Admin => "admin",
+        }
+    }
+
+    fn implies(self, other: Access) -> bool {
+        self == other || self == Access::Admin
+    }
+}
+
+const PASSWORD: &str = "correct horse battery";
+
+fn member() -> RoleSet<Access> {
+    RoleSet::new([Access::Member])
+}
+
+async fn ada(accounts: &Accounts<Access>) -> sokkel_accounts::postgres::NewSession<Access> {
+    accounts
+        .sign_up("Ada@Example.org", PASSWORD, member(), "Laptop")
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn signing_up_signs_in(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool);
+    let new = ada(&accounts).await;
+    assert_eq!(new.account.email().as_str(), "Ada@Example.org");
+    assert_eq!(new.account.roles(), &member());
+    let caller = accounts
+        .authenticate(new.token.as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(caller.account, new.account.id());
+    assert!(caller.may(Access::Member));
+    assert!(!caller.may(Access::Editor));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn one_account_per_email_whatever_its_case(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool);
+    ada(&accounts).await;
+    let again = accounts
+        .sign_up(" ada@example.ORG ", PASSWORD, member(), "")
+        .await;
+    assert!(matches!(again, Err(Error::EmailTaken)), "{again:?}");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn emails_and_passwords_are_checked(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool)
+        .with_password_rules(sokkel_accounts::PasswordRules::new(12, 64));
+    let bad = accounts.sign_up("nobody", PASSWORD, member(), "").await;
+    assert!(matches!(bad, Err(Error::BadEmail)));
+    let weak = accounts
+        .sign_up("a@example.org", "too short", member(), "")
+        .await;
+    assert!(matches!(
+        weak,
+        Err(Error::WeakPassword(PasswordError::TooShort {
+            min_chars: 12
+        }))
+    ));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn only_hashes_are_stored(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone());
+    let new = ada(&accounts).await;
+
+    let hash: String = sqlx::query_scalar("select password_hash from sokkel_accounts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(hash.starts_with("$argon2id$"));
+    assert!(!hash.contains(PASSWORD));
+
+    let (token_hash, label): (Vec<u8>, String) =
+        sqlx::query_as("select token_hash, label from sokkel_account_sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        token_hash,
+        Sha256::digest(new.token.as_str().as_bytes()).to_vec()
+    );
+    assert_eq!(label, "Laptop");
+    assert_eq!(format!("{:?}", new.token), "SessionToken(hidden)");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_wrong_password_and_an_unknown_email_are_the_same_refusal(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool);
+    ada(&accounts).await;
+    let wrong = accounts
+        .sign_in("ada@example.org", "wrong horse battery", "")
+        .await;
+    assert!(matches!(wrong, Err(Error::BadCredentials)));
+    let unknown = accounts.sign_in("eve@example.org", PASSWORD, "").await;
+    assert!(matches!(unknown, Err(Error::BadCredentials)));
+    let nonsense = accounts.sign_in("nonsense", PASSWORD, "").await;
+    assert!(matches!(nonsense, Err(Error::BadCredentials)));
+    let right = accounts
+        .sign_in(" ADA@example.org", PASSWORD, "Phone")
+        .await
+        .unwrap();
+    assert_eq!(right.account.email().as_str(), "Ada@Example.org");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn five_wrong_passwords_lock_the_email(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool);
+    ada(&accounts).await;
+    accounts
+        .sign_up("grace@example.org", PASSWORD, member(), "")
+        .await
+        .unwrap();
+    for _ in 0..5 {
+        let wrong = accounts.sign_in("ada@example.org", "wrong", "").await;
+        assert!(matches!(wrong, Err(Error::BadCredentials)));
+    }
+    // Locked, whatever the case, even with the right password.
+    let locked = accounts.sign_in("ADA@example.org", PASSWORD, "").await;
+    let Err(Error::LockedOut { retry_after }) = locked else {
+        panic!("not locked: {locked:?}")
+    };
+    assert!(retry_after <= Duration::from_secs(15 * 60));
+    assert!(retry_after > Duration::from_secs(14 * 60));
+    // Another email is not.
+    accounts
+        .sign_in("grace@example.org", PASSWORD, "")
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_success_clears_the_count(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool)
+        .with_lockout_policy(LockoutPolicy::new(2, Duration::from_secs(60)));
+    ada(&accounts).await;
+    let _ = accounts.sign_in("ada@example.org", "wrong", "").await;
+    accounts
+        .sign_in("ada@example.org", PASSWORD, "")
+        .await
+        .unwrap();
+    let _ = accounts.sign_in("ada@example.org", "wrong", "").await;
+    accounts
+        .sign_in("ada@example.org", PASSWORD, "")
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_session_unused_for_the_idle_time_ends(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone());
+    let new = ada(&accounts).await;
+    sqlx::query("update sokkel_account_sessions set last_used_at = now() - interval '29 days'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Still alive, and the use renews it.
+    assert!(
+        accounts
+            .authenticate(new.token.as_str())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let renewed: bool = sqlx::query_scalar(
+        "select last_used_at > now() - interval '1 minute' from sokkel_account_sessions",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(renewed);
+
+    sqlx::query("update sokkel_account_sessions set last_used_at = now() - interval '31 days'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        accounts
+            .authenticate(new.token.as_str())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let left: i64 = sqlx::query_scalar("select count(*) from sokkel_account_sessions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "a lapsed session is deleted");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_maximum_age_ends_a_session_in_use(pool: PgPool) {
+    let day = Duration::from_secs(24 * 3600);
+    let accounts = Accounts::<Access>::new(pool.clone())
+        .with_session_policy(SessionPolicy::new(day).with_max_age(7 * day));
+    let new = ada(&accounts).await;
+    sqlx::query("update sokkel_account_sessions set created_at = now() - interval '8 days'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        accounts
+            .authenticate(new.token.as_str())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_renewal_interval_saves_writes(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone())
+        .with_session_policy(SessionPolicy::default().with_renew_after(Duration::from_secs(3600)));
+    let new = ada(&accounts).await;
+    sqlx::query("update sokkel_account_sessions set last_used_at = now() - interval '10 minutes'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        accounts
+            .authenticate(new.token.as_str())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let untouched: bool = sqlx::query_scalar(
+        "select last_used_at < now() - interval '9 minutes' from sokkel_account_sessions",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(untouched);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn signing_out_ends_one_session_and_everywhere_ends_all(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool);
+    let laptop = ada(&accounts).await;
+    let phone = accounts
+        .sign_in("ada@example.org", PASSWORD, "Phone")
+        .await
+        .unwrap();
+    let tablet = accounts
+        .sign_in("ada@example.org", PASSWORD, "Tablet")
+        .await
+        .unwrap();
+
+    accounts.sign_out(laptop.token.as_str()).await.unwrap();
+    accounts.sign_out(laptop.token.as_str()).await.unwrap();
+    assert!(
+        accounts
+            .authenticate(laptop.token.as_str())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        accounts
+            .authenticate(phone.token.as_str())
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    let ended = accounts
+        .sign_out_everywhere(laptop.account.id())
+        .await
+        .unwrap();
+    assert_eq!(ended, 2);
+    assert!(
+        accounts
+            .authenticate(phone.token.as_str())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        accounts
+            .authenticate(tablet.token.as_str())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn roles_are_granted_and_revoked_and_seen_at_once(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool);
+    let new = ada(&accounts).await;
+    let id = new.account.id();
+
+    let roles = accounts.grant(id, Access::Admin).await.unwrap();
+    assert_eq!(roles.as_slice(), [Access::Member, Access::Admin]);
+    let caller = accounts
+        .authenticate(new.token.as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(caller.may(Access::Editor), "admin implies editor");
+
+    let roles = accounts.revoke(id, Access::Admin).await.unwrap();
+    assert_eq!(roles, member());
+    let caller = accounts
+        .authenticate(new.token.as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!caller.may(Access::Editor));
+
+    accounts
+        .set_roles(id, RoleSet::new([Access::Editor]))
+        .await
+        .unwrap();
+    let account = accounts.account(id).await.unwrap().unwrap();
+    assert_eq!(account.roles().names(), ["editor"]);
+
+    let nobody = AccountId::new(uuid::Uuid::nil());
+    assert!(matches!(
+        accounts.grant(nobody, Access::Admin).await,
+        Err(Error::NoSuchAccount)
+    ));
+    assert!(matches!(
+        accounts.set_roles(nobody, member()).await,
+        Err(Error::NoSuchAccount)
+    ));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_unknown_stored_role_is_a_failure_not_a_guess(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone());
+    let new = ada(&accounts).await;
+    sqlx::query("update sokkel_accounts set roles = '{pilot}'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let read = accounts.authenticate(new.token.as_str()).await;
+    let Err(error @ Error::Corrupt(_)) = read else {
+        panic!("not corrupt: {read:?}")
+    };
+    assert!(error.is_failure());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn signing_up_in_a_transaction_rolls_back_with_it(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone());
+    {
+        let mut tx = pool.begin().await.unwrap();
+        accounts
+            .sign_up_in(&mut tx, "ada@example.org", PASSWORD, member(), "")
+            .await
+            .unwrap();
+        // A taken email inside the transaction leaves it usable.
+        let again = accounts
+            .sign_up_in(&mut tx, "ADA@example.org", PASSWORD, member(), "")
+            .await;
+        assert!(matches!(again, Err(Error::EmailTaken)));
+        sqlx::query("select 1").execute(&mut *tx).await.unwrap();
+        tx.rollback().await.unwrap();
+    }
+    let email = sokkel_accounts::Email::parse("ada@example.org").unwrap();
+    assert!(accounts.account_by_email(&email).await.unwrap().is_none());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_installation_is_claimed_once_with_the_code(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool);
+    let code = SetupCode::new("K7QM-2XPA-9TRD");
+    let admin = RoleSet::new([Access::Admin]);
+    assert!(!accounts.is_claimed().await.unwrap());
+
+    let wrong = accounts
+        .claim(
+            &code,
+            "K7QM-2XPA-9TRE",
+            "ada@example.org",
+            PASSWORD,
+            admin.clone(),
+            "",
+        )
+        .await;
+    assert!(matches!(wrong, Err(Error::BadSetupCode)));
+    let weak = accounts
+        .claim(
+            &code,
+            "k7qm2xpa9trd",
+            "ada@example.org",
+            "short",
+            admin.clone(),
+            "",
+        )
+        .await;
+    assert!(matches!(weak, Err(Error::WeakPassword(_))));
+
+    let first = accounts
+        .claim(
+            &code,
+            "k7qm 2xpa 9trd",
+            "ada@example.org",
+            PASSWORD,
+            admin.clone(),
+            "Laptop",
+        )
+        .await
+        .unwrap();
+    assert!(first.account.roles().contains(Access::Admin));
+    assert!(
+        accounts
+            .authenticate(first.token.as_str())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(accounts.is_claimed().await.unwrap());
+
+    let second = accounts
+        .claim(
+            &code,
+            "K7QM-2XPA-9TRD",
+            "eve@example.org",
+            PASSWORD,
+            admin,
+            "",
+        )
+        .await;
+    assert!(matches!(second, Err(Error::Claimed)));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn wrong_setup_codes_lock_claiming(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool);
+    let code = SetupCode::new("K7QM-2XPA-9TRD");
+    let admin = RoleSet::new([Access::Admin]);
+    for _ in 0..5 {
+        let wrong = accounts
+            .claim(
+                &code,
+                "guess",
+                "ada@example.org",
+                PASSWORD,
+                admin.clone(),
+                "",
+            )
+            .await;
+        assert!(matches!(wrong, Err(Error::BadSetupCode)));
+    }
+    let locked = accounts
+        .claim(
+            &code,
+            "K7QM-2XPA-9TRD",
+            "ada@example.org",
+            PASSWORD,
+            admin,
+            "",
+        )
+        .await;
+    assert!(
+        matches!(locked, Err(Error::TooManyTries { .. })),
+        "{locked:?}"
+    );
+    // Signing in is counted apart.
+    assert!(matches!(
+        accounts.sign_in("ada@example.org", PASSWORD, "").await,
+        Err(Error::BadCredentials)
+    ));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn two_claims_at_once_make_one_admin(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone());
+    let code = SetupCode::new("K7QM-2XPA-9TRD");
+    let claim = |email: &'static str| {
+        let accounts = accounts.clone();
+        let code = code.clone();
+        tokio::spawn(async move {
+            accounts
+                .claim(
+                    &code,
+                    "K7QM-2XPA-9TRD",
+                    email,
+                    PASSWORD,
+                    RoleSet::new([Access::Admin]),
+                    "",
+                )
+                .await
+        })
+    };
+    let (a, b) = (claim("ada@example.org"), claim("grace@example.org"));
+    let results = [a.await.unwrap(), b.await.unwrap()];
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    assert!(results.iter().any(|r| matches!(r, Err(Error::Claimed))));
+    let admins: i64 = sqlx::query_scalar("select count(*) from sokkel_accounts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(admins, 1);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn lapsed_sessions_are_swept(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone());
+    let old = ada(&accounts).await;
+    let fresh = accounts
+        .sign_in("ada@example.org", PASSWORD, "")
+        .await
+        .unwrap();
+    sqlx::query(
+        "update sokkel_account_sessions set last_used_at = now() - interval '40 days'
+         where token_hash = $1",
+    )
+    .bind(old.token.hash().as_bytes().as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(accounts.sweep_sessions().await.unwrap(), 1);
+    assert!(
+        accounts
+            .authenticate(fresh.token.as_str())
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn migrations_have_their_own_history(pool: PgPool) {
+    MIGRATOR.run(&pool).await.unwrap();
+    MIGRATOR.run(&pool).await.unwrap();
+    let ran: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "select count(*) from {MIGRATIONS_TABLE}"
+    )))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(ran, 1);
+    let theirs: bool = sqlx::query_scalar("select to_regclass('_sqlx_migrations') is null")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(theirs, "the application's history table is left alone");
+}
