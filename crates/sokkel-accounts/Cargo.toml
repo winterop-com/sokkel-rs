@@ -22,7 +22,7 @@ axum = ["dep:axum", "dep:sokkel-problems"]
 [dependencies]
 # Password hashing: argon2id in the PHC string format, which records its
 # own parameters, so hashes made with other parameters still verify.
-argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
 # When a session was opened and last used.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Salts, session tokens and setup codes, from the operating system's
