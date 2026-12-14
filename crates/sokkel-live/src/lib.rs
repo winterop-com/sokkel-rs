@@ -167,8 +167,9 @@
 //!
 //! and keeps, per topic, the last `seq` it saw: a number that is not one
 //! more means it missed messages, and should reconnect for what is
-//! current. What a client sends is the application's own; the crate's
-//! examples send `{"kind": ..., "payload": ...}` too.
+//! current. `@winterop-com/sokkel-api`'s `connectLive` does both with its
+//! `envelope` option. What a client sends is the application's own; the
+//! crate's examples send `{"kind": ..., "payload": ...}` too.
 //!
 //! The format is the crate's recommendation, not a requirement:
 //! [`socket::Feed::encode`] writes each frame, so an application with a

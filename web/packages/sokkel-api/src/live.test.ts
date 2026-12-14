@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 
-import { backoff, connectLive, type LiveOptions, type LiveSocket, type LiveStatus } from './live'
+import { backoff, connectLive, type LiveEnvelope, type LiveOptions, type LiveSocket, type LiveStatus } from './live'
 
 type In = { type: 'ready'; account_id: string } | { type: 'error'; code: string; message: string } | { type: 'news'; text: string }
 type Out = { type: 'auth'; token: string } | { type: 'ping' } | { type: 'join'; topic: string } | { type: 'leave'; topic: string }
@@ -236,6 +236,110 @@ describe('connectLive', () => {
     test('subscribing without the topics option is an error', () => {
         const live = connect()
         expect(() => live.subscribe('orders')).toThrow()
+    })
+})
+
+describe('connectLive with the envelope', () => {
+    type EnvIn = LiveEnvelope &
+        (
+            | { kind: 'ready'; payload: { account_id: string } }
+            | { kind: 'error'; payload: { code: string; message: string } }
+            | { kind: 'news'; payload: { text: string } }
+        )
+    type EnvOut = { kind: 'auth'; payload: { token: string } } | { kind: 'ping' }
+
+    let got: EnvIn[]
+
+    function connectEnvelope(more: Partial<LiveOptions<EnvIn, EnvOut>> = {}) {
+        got = []
+        return connectLive<EnvIn, EnvOut>({
+            url: 'ws://live.test/feed',
+            token: () => 'secret',
+            envelope: true,
+            onMessage: (message) => got.push(message),
+            onStatus: (status) => statuses.push(status),
+            socket: (url) => {
+                const socket = new FakeSocket(url)
+                sockets.push(socket)
+                return socket
+            },
+            jitter: 0,
+            minDelay: 100,
+            ...more,
+        })
+    }
+
+    const ready: EnvIn = { topic: null, seq: null, kind: 'ready', payload: { account_id: 'a-1' } }
+    const news = (seq: number, text = `news ${seq}`): EnvIn => ({ topic: 'a-1', seq, kind: 'news', payload: { text } })
+
+    function signInEnvelope(): FakeSocket {
+        const socket = sockets.at(-1)
+        if (socket === undefined) throw new Error('no socket')
+        socket.open()
+        socket.receive(ready)
+        return socket
+    }
+
+    test('sends the token in the envelope, and is open on the ready kind', () => {
+        const live = connectEnvelope()
+        const socket = signInEnvelope()
+        expect(socket.sent).toEqual([{ kind: 'auth', payload: { token: 'secret' } }])
+        expect(live.status()).toBe('open')
+        expect(got).toEqual([ready])
+    })
+
+    test('a refused token, its code in the payload, closes the feed for good', () => {
+        const live = connectEnvelope()
+        sockets[0]?.open()
+        sockets[0]?.receive({ topic: null, seq: null, kind: 'error', payload: { code: 'unauthorized', message: 'Sign in first.' } })
+        expect(live.status()).toBe('closed')
+        jest.advanceTimersByTime(60_000)
+        expect(sockets.length).toBe(1)
+    })
+
+    test('hands on each message in turn on a topic, and those sent to this client alone', () => {
+        connectEnvelope()
+        const socket = signInEnvelope()
+        socket.receive(news(7))
+        socket.receive(news(8))
+        socket.receive({ topic: null, seq: null, kind: 'news', payload: { text: 'just you' } })
+        socket.receive(news(9))
+        expect(got.map((m) => (m.kind === 'news' ? m.payload.text : m.kind))).toEqual(['ready', 'news 7', 'news 8', 'just you', 'news 9'])
+        expect(socket.closed).toBe(false)
+    })
+
+    test('a gap in a topic\'s seq drops the message and starts again, the count fresh on the new socket', () => {
+        connectEnvelope()
+        const first = signInEnvelope()
+        first.receive(news(3))
+        first.receive(news(5))
+        expect(first.closed).toBe(true)
+        expect(got.map((m) => m.kind)).toEqual(['ready', 'news'])
+        expect(statuses.at(-1)).toBe('connecting')
+        jest.advanceTimersByTime(100)
+        const second = signInEnvelope()
+        // The new socket's first seq is not held against the last one's.
+        second.receive(news(40))
+        second.receive(news(41))
+        expect(second.closed).toBe(false)
+        expect(got.at(-1)).toEqual(news(41))
+    })
+
+    test('topics are counted apart', () => {
+        connectEnvelope()
+        const socket = signInEnvelope()
+        socket.receive(news(1))
+        socket.receive({ topic: 'b-2', seq: 90, kind: 'news', payload: { text: 'other' } })
+        socket.receive(news(2))
+        expect(socket.closed).toBe(false)
+    })
+
+    test('without the envelope option, topic and seq are left alone', () => {
+        connect()
+        const socket = signIn()
+        socket.receive({ type: 'news', text: 'a', topic: 't', seq: 1 })
+        socket.receive({ type: 'news', text: 'b', topic: 't', seq: 9 })
+        expect(socket.closed).toBe(false)
     })
 })
 

@@ -5,6 +5,10 @@
  * `{"type":"error","code":"unauthorized",...}`. A dropped connection opens again after a pause that
  * doubles each time; on each reconnect the server sends what is current again, so nothing is replayed.
  *
+ * A server that writes sokkel-live's envelope (`{"topic":...,"seq":...,"kind":...,"payload":...}`) is
+ * read with the `envelope` option: the same exchange, told apart by `kind`, with a gap in a topic's
+ * `seq` taken as a lost connection.
+ *
  * @module
  */
 
@@ -12,6 +16,41 @@
 export interface LiveMessage {
     type: string
 }
+
+/**
+ * A message in the envelope a sokkel-live server writes: the message's `kind` and `payload`, and
+ * beside them the topic it was published on and its number there, both null for a message sent to
+ * this client alone (what is current when it connects, an answer to something it sent).
+ *
+ * @example
+ * ```ts
+ * type ServerMessage =
+ *     | (LiveEnvelope & { kind: 'ready'; payload: { account_id: string } })
+ *     | (LiveEnvelope & { kind: 'said'; payload: { by: string; text: string } })
+ * ```
+ */
+export interface LiveEnvelope {
+    /** The topic it was published on; null when it was sent to this client alone. */
+    topic: string | null
+    /** Its number on the topic, one more than the last; null with no topic. */
+    seq: number | null
+    /** What kind of message it is. */
+    kind: string
+    /** The message itself, as its kind has it; absent for a kind that carries nothing. */
+    payload?: unknown
+}
+
+/** What a client sends to a server that writes the envelope: a `kind` and its `payload`. */
+export interface LiveEnvelopeOut {
+    kind: string
+    payload?: unknown
+}
+
+/** Any message a server sends: tagged by `type`, or in the envelope. */
+export type LiveIn = LiveMessage | LiveEnvelope
+
+/** Any message a client sends: tagged by `type`, or in the envelope's form. */
+export type LiveOut = LiveMessage | LiveEnvelopeOut
 
 /** Where the feed stands: opening (or waiting to reopen), open and signed in, or closed for good. */
 export type LiveStatus = 'connecting' | 'open' | 'closed'
@@ -34,7 +73,7 @@ export type LiveSocketFactory = (url: string) => LiveSocket
 const OPEN = 1
 
 /** How {@link connectLive} reaches the feed and what it does with it. */
-export interface LiveOptions<In extends LiveMessage, Out extends LiveMessage> {
+export interface LiveOptions<In extends LiveIn, Out extends LiveOut> {
     /** The feed's address, read at each connect: `ws://` or `wss://`. See {@link liveUrl}. */
     url: string | (() => string)
     /** The session's token, read at each connect; none closes the feed. */
@@ -43,13 +82,24 @@ export interface LiveOptions<In extends LiveMessage, Out extends LiveMessage> {
     onMessage: (message: In) => void
     /** Called whenever the status changes. */
     onStatus?: (status: LiveStatus) => void
-    /** The first message, carrying the token; `{ type: 'auth', token }` by default. */
+    /**
+     * The server writes sokkel-live's envelope ({@link LiveEnvelope}): messages are told apart by
+     * `kind`, and the defaults below read `kind` and `payload` instead of `type`. A message whose
+     * `seq` is not one more than the last on its topic means some were lost on the way; the feed is
+     * then dropped and opened again, so the server sends what is current rather than the app
+     * carrying on past the gap. Off by default.
+     */
+    envelope?: boolean
+    /**
+     * The first message, carrying the token: `{ type: 'auth', token }` by default, and
+     * `{ kind: 'auth', payload: { token } }` with `envelope`.
+     */
     auth?: (token: string) => Out
-    /** Whether a message says the feed is open for the token; `type === 'ready'` by default. */
+    /** Whether a message says the feed is open for the token; of the kind or type `ready` by default. */
     isReady?: (message: In) => boolean
     /**
      * Whether a message says the token is refused, which no retry mends: the feed closes for good.
-     * By default an `error` whose `code` is `unauthorized`.
+     * By default an `error` whose `code` is `unauthorized` (in its `payload` with `envelope`).
      */
     isRefused?: (message: In) => boolean
     /**
@@ -75,7 +125,7 @@ export interface LiveOptions<In extends LiveMessage, Out extends LiveMessage> {
 }
 
 /** An open live feed, until {@link LiveConnection.close}. */
-export interface LiveConnection<Out extends LiveMessage> {
+export interface LiveConnection<Out extends LiveOut> {
     /** Sends a message if the feed is open and signed in; false when it was not sent. */
     send(message: Out): boolean
     /** Subscribes to a topic now, if open, and after every reconnect. Needs the `topics` option. */
@@ -118,13 +168,19 @@ export function backoff(attempt: number, delays: { minDelay: number; maxDelay: n
     return pause * (1 - delays.jitter + random() * 2 * delays.jitter)
 }
 
-function refusedByDefault(message: LiveMessage): boolean {
-    return message.type === 'error' && (message as { code?: unknown }).code === 'unauthorized'
+/** The kind of a message, by its `kind` in the envelope and its `type` otherwise. */
+function kindOf(message: LiveIn, envelope: boolean): unknown {
+    return envelope ? (message as LiveEnvelope).kind : (message as LiveMessage).type
+}
+
+function refusedByDefault(message: LiveIn, envelope: boolean): boolean {
+    const fields = envelope ? (message as LiveEnvelope).payload : message
+    return kindOf(message, envelope) === 'error' && typeof fields === 'object' && fields !== null && (fields as { code?: unknown }).code === 'unauthorized'
 }
 
 /**
  * Opens the live feed and keeps it open until `close`. `In` is the union of messages the server
- * sends, `Out` of those the client sends, both tagged by `type`.
+ * sends, `Out` of those the client sends, both tagged by `type`, or in the envelope with `envelope`.
  *
  * @example
  * ```ts
@@ -138,13 +194,18 @@ function refusedByDefault(message: LiveMessage): boolean {
  * live.send({ type: 'position', position })
  * ```
  */
-export function connectLive<In extends LiveMessage, Out extends LiveMessage>(options: LiveOptions<In, Out>): LiveConnection<Out> {
+export function connectLive<In extends LiveIn, Out extends LiveOut>(options: LiveOptions<In, Out>): LiveConnection<Out> {
     const delays = { minDelay: options.minDelay ?? 500, maxDelay: options.maxDelay ?? 15_000, jitter: options.jitter ?? 0.25 }
     const makeSocket: LiveSocketFactory = options.socket ?? ((url) => new WebSocket(url) as unknown as LiveSocket)
-    const isReady = options.isReady ?? ((message: In) => message.type === 'ready')
-    const isRefused = options.isRefused ?? refusedByDefault
-    const auth = options.auth ?? ((token: string) => ({ type: 'auth', token }) as unknown as Out)
+    const envelope = options.envelope ?? false
+    const isReady = options.isReady ?? ((message: In) => kindOf(message, envelope) === 'ready')
+    const isRefused = options.isRefused ?? ((message: In) => refusedByDefault(message, envelope))
+    const auth =
+        options.auth ??
+        ((token: string) => (envelope ? { kind: 'auth', payload: { token } } : { type: 'auth', token }) as unknown as Out)
     const topics = new Set<string>()
+    /** With `envelope`: the last `seq` seen on each topic since this socket opened. */
+    const seqs = new Map<string, number>()
     let socket: LiveSocket | null = null
     let status: LiveStatus = 'connecting'
     let ready = false
@@ -193,6 +254,14 @@ export function connectLive<In extends LiveMessage, Out extends LiveMessage>(opt
         }, options.silence)
     }
 
+    /** Whether `message` is not the next on its topic, and notes it as the last there. */
+    const skipped = ({ topic, seq }: LiveEnvelope): boolean => {
+        if (typeof topic !== 'string' || typeof seq !== 'number') return false
+        const last = seqs.get(topic)
+        seqs.set(topic, seq)
+        return last !== undefined && seq !== last + 1
+    }
+
     const retry = () => {
         if (stopped) return
         setStatus('connecting')
@@ -209,6 +278,7 @@ export function connectLive<In extends LiveMessage, Out extends LiveMessage>(opt
             return
         }
         ready = false
+        seqs.clear()
         const ws = makeSocket(typeof options.url === 'function' ? options.url() : options.url)
         socket = ws
         ws.onopen = () => {
@@ -226,6 +296,13 @@ export function connectLive<In extends LiveMessage, Out extends LiveMessage>(opt
             }
             if (typeof message !== 'object' || message === null) return
             listen(ws)
+            if (envelope && skipped(message as LiveEnvelope)) {
+                // Messages were lost on the way: what the app holds may be wrong. Start again, and the
+                // server sends what is current.
+                lost(ws)
+                ws.close()
+                return
+            }
             if (isReady(message)) {
                 ready = true
                 attempt = 0
