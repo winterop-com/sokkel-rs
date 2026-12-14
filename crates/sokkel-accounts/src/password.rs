@@ -4,8 +4,9 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use argon2::Argon2;
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
-use rand::RngCore;
+use argon2::password_hash::phc::PasswordHash;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
+use rand::Rng;
 use thiserror::Error;
 
 /// A new password breaks the [`PasswordRules`].
@@ -200,9 +201,8 @@ pub struct HashError;
 pub fn hash_password(password: &str) -> Result<String, HashError> {
     let mut salt = [0u8; 16];
     rand::rng().fill_bytes(&mut salt);
-    let salt = SaltString::encode_b64(&salt).map_err(|_| HashError)?;
     Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
+        .hash_password_with_salt(password.as_bytes(), &salt)
         .map(|hash| hash.to_string())
         .map_err(|_| HashError)
 }
@@ -332,7 +332,7 @@ mod tests {
         let hash = hash_password("correct horse").unwrap();
         let parsed = PasswordHash::new(&hash).unwrap();
         let earlier = Argon2::default()
-            .hash_password(b"correct horse", parsed.salt.unwrap())
+            .hash_password_with_salt(b"correct horse", &parsed.salt.unwrap())
             .unwrap()
             .to_string();
         assert_eq!(earlier, hash);
@@ -354,9 +354,8 @@ mod tests {
     fn other_parameters_still_verify_and_ask_for_a_rehash() {
         let params = argon2::Params::new(8 * 1024, 1, 1, None).unwrap();
         let weak = Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-        let salt = SaltString::encode_b64(b"sixteen byte salt").unwrap();
         let hash = weak
-            .hash_password(b"correct horse", &salt)
+            .hash_password_with_salt(b"correct horse", b"sixteen byte salt")
             .unwrap()
             .to_string();
         assert!(verify_password("correct horse", &hash));

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use rand::Rng;
+use rand::RngExt;
 use subtle::ConstantTimeEq;
 
 /// The one-time code that claiming a fresh installation needs.
