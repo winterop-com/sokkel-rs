@@ -104,6 +104,23 @@ impl SetupCode {
         let wanted = comparable(&self.0);
         !wanted.is_empty() && bool::from(given.as_bytes().ct_eq(wanted.as_bytes()))
     }
+
+    /// The code as it is compared: upper case, letters and digits only.
+    /// Keep the hash of this (a [`TokenHash`](crate::TokenHash)) to find a
+    /// code someone types among many, such as one-time codes that pair a
+    /// device, without keeping the codes themselves.
+    ///
+    /// ```
+    /// use sokkel_accounts::{SetupCode, TokenHash};
+    ///
+    /// let code = SetupCode::new("K7QM-2XPA-9TRD");
+    /// assert_eq!(code.key(), "K7QM2XPA9TRD");
+    /// let typed = SetupCode::new("k7qm 2xpa 9trd");
+    /// assert_eq!(TokenHash::of(&typed.key()), TokenHash::of(&code.key()));
+    /// ```
+    pub fn key(&self) -> String {
+        comparable(&self.0)
+    }
 }
 
 impl fmt::Debug for SetupCode {
