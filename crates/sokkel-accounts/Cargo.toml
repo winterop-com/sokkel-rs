@@ -31,7 +31,7 @@ rand = "0.9"
 # Emails and role sets to and from JSON and settings files.
 serde = { version = "1", features = ["derive"] }
 # What is kept of a session token: its SHA-256.
-sha2 = "0.10"
+sha2 = "0.11"
 # Comparisons that take as long whatever the input (setup codes).
 subtle = "2"
 # The error types' messages.
