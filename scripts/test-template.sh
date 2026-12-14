@@ -30,7 +30,7 @@ esac
 
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/sokkel-template.XXXXXX")
-server="${DATABASE_URL:-postgres://haik:haik@127.0.0.1:54329/haik}"
+server="${DATABASE_URL:-postgres://sokkel:sokkel@127.0.0.1:54331/sokkel}"
 server="${server%/*}"
 database="template_check_$$"
 
@@ -61,7 +61,7 @@ cd "$work/$name"
 
 export CARGO_TARGET_DIR="${TEMPLATE_TARGET_DIR:-$here/target/template}"
 export DATABASE_URL="$server/$database"
-export TESTS_LOCK=/tmp/haik-tests.lock
+export TESTS_LOCK="${TESTS_LOCK:-/tmp/sokkel-rs-tests.lock}"
 
 # The project's own Postgres is not started: this one stands in for it.
 if $rust_only; then

@@ -20,10 +20,12 @@ TypeScript source, ESM. The main entry has no React in it; the hooks are in
 
 ## Install
 
-It is a workspace package for now, unpublished (`"private": true`):
+It is published to GitHub Packages, as sokkel-ui is. With the `@winterop-com` scope pointed there
+(an `.npmrc` with `@winterop-com:registry=https://npm.pkg.github.com` and a token that may read
+packages in `NODE_AUTH_TOKEN`):
 
 ```json
-{ "dependencies": { "@winterop-com/sokkel-api": "workspace:*" } }
+{ "dependencies": { "@winterop-com/sokkel-api": "0.1.0" } }
 ```
 
 It is TypeScript, read by the app's bundler (Vite) and type checker as it is.

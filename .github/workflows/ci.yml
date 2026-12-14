@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    services:
+      # The crates that keep data are tested against Postgres, a database per test.
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: sokkel
+          POSTGRES_PASSWORD: sokkel
+          POSTGRES_DB: sokkel
+        ports: ["54331:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sokkel" --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      DATABASE_URL: postgres://sokkel:sokkel@127.0.0.1:54331/sokkel
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: make fmt-check
+      - run: make lint
+      - run: make doc
+      # The service stands in for `make db`.
+      - run: make test -o db
+      # Known vulnerabilities in Cargo.lock; warnings (unmaintained, yanked) do not fail it.
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: npm install -g "bun@$(cat .bun-version)"
+      - working-directory: web
+        run: bun install --frozen-lockfile
+      - run: make web-check

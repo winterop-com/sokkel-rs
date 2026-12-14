@@ -58,22 +58,21 @@ result when cargo is there, since formatting follows the name.
 
 ### Where the sokkel crates and sokkel-api come from
 
-The crates live in this repository's workspace until they move to a repository of their own, and
-are not published; nor is `@winterop-com/sokkel-api` (`web/packages/sokkel-api`, `"private":
-true`). The new project depends on both by path, from this checkout: the script writes the paths
-into the project's `Cargo.toml` and `web/packages/api/package.json` (a `file:` dependency),
-relative to the project (`../<this checkout>/crates/sokkel-...` for a project made beside this
-checkout), or absolute when the two share nothing but the root. `SOKKEL_PATH` names another
-checkout. The project's CI clones the repository to the same place (the `SOKKEL_TOKEN` secret
-reads it), which works for a project kept beside this one.
+The crates live in this repository, sokkel-rs, and are not published; nor is
+`@winterop-com/sokkel-api` (`web/packages/sokkel-api`, `"private": true`). The new project depends
+on both by path, from this checkout: the script writes the paths into the project's `Cargo.toml` and
+`web/packages/api/package.json` (a `file:` dependency), relative to the project (`../<this
+checkout>/crates/sokkel-...` for a project made beside this checkout), or absolute when the two
+share nothing but the root. `SOKKEL_PATH` names another checkout. The project's CI clones the
+repository to the same place (the `SOKKEL_TOKEN` secret reads it), which works for a project kept
+beside this one.
 
 Bun copies a `file:` package into `node_modules` when it installs, so a change to sokkel-api
 reaches the project at its next `make web`, where Cargo reads the crates' changes at the next
 build.
 
-When the crates have their own repository (sokkel-rs), `SOKKEL_PATH` points at its checkout and
-nothing else changes; once the crates and the package are published, the paths become versions
-and the CI step goes (the project's `docs/development.md` says so too).
+Once the crates and the package are published, the paths become versions and the CI step goes
+(the project's `docs/development.md` says so too).
 
 ## What to change first
 
@@ -102,5 +101,4 @@ The template's generated files (the example settings files, `openapi.json`, `sch
 (`scripts/refresh-template.sh`): run it after changing the template's settings or routes, or when
 the check says they are behind.
 
-Nothing of this repository's product is in the template: it names no product, and its words,
-codes and examples are generic.
+The template names no product: its words, codes and examples are generic.

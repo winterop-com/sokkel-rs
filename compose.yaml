@@ -1,0 +1,21 @@
+# Postgres for the tests of the crates that keep data (sokkel-accounts,
+# sokkel-jobs, sokkel-ledger) and for the template's check. `make db` starts
+# it on 127.0.0.1:54331; each test makes a database of its own on it.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: sokkel
+      POSTGRES_PASSWORD: sokkel
+      POSTGRES_DB: sokkel
+    ports:
+      - "127.0.0.1:54331:5432"
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sokkel"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  db:

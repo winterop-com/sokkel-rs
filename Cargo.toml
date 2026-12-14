@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "LicenseRef-Proprietary"
+publish = false
+
+# What more than one crate depends on, at one version. Each crate keeps a version of its own.
+[workspace.dependencies]
+sokkel-settings-derive = { path = "crates/sokkel-settings-derive", version = "0.1.0" }
+
+axum = { version = "0.8", features = ["ws", "macros"] }
+opentelemetry = "0.33"
+opentelemetry-appender-tracing = "0.33"
+# OTLP over HTTP with protobuf only, on reqwest (sokkel-telemetry turns on
+# its rustls, for https endpoints).
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "metrics", "logs", "internal-logs"] }
+opentelemetry_sdk = "0.33"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-opentelemetry = "0.34"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# No panicking shortcuts outside tests: a refusal is a value, and a broken
+# invariant is a bug to fix, not a crash to ship. Tests opt out (clippy.toml).
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"

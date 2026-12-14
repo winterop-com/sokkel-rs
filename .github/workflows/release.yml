@@ -1,0 +1,53 @@
+name: release
+
+# A tag vX.Y.Z on main is a release: the crates are depended on at the tag, and
+# @winterop-com/sokkel-api is published to GitHub Packages at the tag's version.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Every branch with its history, to check the tag is on main; no token is left in the checkout.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag is on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_REF_NAME ($GITHUB_SHA) is not on main"; exit 1; }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://npm.pkg.github.com
+          scope: '@winterop-com'
+      - run: npm install -g "bun@$(cat .bun-version)" --registry https://registry.npmjs.org
+      - name: The tag names the package's version
+        run: |
+          version=$(node -p "require('./web/packages/sokkel-api/package.json').version")
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, sokkel-api $version"; exit 1; }
+      - working-directory: web
+        run: bun install --frozen-lockfile
+      - run: make web-check
+      # A version the registry already holds is skipped, so a re-run finishes a release that stopped partway.
+      - name: Publish @winterop-com/sokkel-api
+        working-directory: web/packages/sokkel-api
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          if [ "$(npm view "@winterop-com/sokkel-api@$version" version 2>/dev/null || true)" = "$version" ]; then
+            echo "@winterop-com/sokkel-api@$version is already published"
+            exit 0
+          fi
+          bun pm pack --destination ../../packed
+          npm publish ../../packed/winterop-com-sokkel-api-"$version".tgz
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
