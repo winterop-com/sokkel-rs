@@ -22,6 +22,12 @@ use tower::ServiceExt;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{EnvFilter, Layer as _};
 
+/// One test at a time. `tracing` keeps, per call site, whether any
+/// subscriber wants its spans, worked out from the subscribers alive at
+/// the time; a test that sets its own subscriber while another runs can
+/// find a span's call site already marked unwanted and see no spans.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn app(metrics: HttpMetrics) -> Router {
     Router::new()
         .route("/items/{id}", get(|| async { "an item" }))
@@ -72,6 +78,7 @@ fn durations(exporter: &InMemoryMetricExporter) -> Vec<(BTreeMap<String, String>
 
 #[tokio::test]
 async fn requests_are_measured_by_route_template_and_status() {
+    let _turn = TURN.lock().await;
     let exporter = InMemoryMetricExporter::default();
     let provider = SdkMeterProvider::builder()
         .with_reader(PeriodicReader::builder(exporter.clone()).build())
@@ -110,6 +117,7 @@ async fn requests_are_measured_by_route_template_and_status() {
 
 #[test]
 fn spans_are_named_by_route_failed_on_5xx_and_continue_a_callers_trace() {
+    let _turn = TURN.blocking_lock();
     opentelemetry::global::set_text_map_propagator(TraceContextPropagator::new());
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
@@ -195,6 +203,7 @@ fn spans_are_named_by_route_failed_on_5xx_and_continue_a_callers_trace() {
 
 #[test]
 fn background_work_is_linked_to_the_request_that_started_it() {
+    let _turn = TURN.blocking_lock();
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
         .with_simple_exporter(exporter.clone())
