@@ -117,7 +117,8 @@ function Header() {
 
 ## The live feed
 
-One WebSocket per app. The wire format is `sokkel-live`'s, each message a JSON object with a `type`:
+One WebSocket per app, each message a JSON object with a `type` (or, with `envelope`, in `sokkel-live`'s
+envelope; see below):
 
 1. The client sends `{"type":"auth","token":"..."}` first.
 2. The server answers `{"type":"ready",...}`, then what is current, then every change.
@@ -150,6 +151,18 @@ The rest is optional:
   something at least that often.
 - `topics: { subscribe, unsubscribe }` gives the messages for a server with topics;
   `live.subscribe(topic)` then subscribes now and after every reconnect.
+- `envelope: true` reads a server that writes `sokkel-live`'s envelope
+  (`{"topic":...,"seq":...,"kind":...,"payload":...}`): messages are told apart by `kind`, the token
+  goes as `{"kind":"auth","payload":{"token":...}}`, and a message whose `seq` is not one more than
+  the last on its topic drops the feed and opens it again, so the server sends what is current
+  instead of the app carrying on past messages it missed. `LiveEnvelope` types the messages:
+
+  ```ts
+  type ServerMessage =
+      | (LiveEnvelope & { kind: 'ready'; payload: { account_id: string } })
+      | (LiveEnvelope & { kind: 'order'; payload: { order: Order } })
+  ```
+
 - `auth`, `isReady` and `isRefused` change the first message and how the answers are read.
 - `socket: (url) => LiveSocket` opens the socket; tests hand it a fake.
 

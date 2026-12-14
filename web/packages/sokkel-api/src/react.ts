@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import { connectLive, type LiveConnection, type LiveMessage, type LiveOptions, type LiveStatus } from './live'
+import { connectLive, type LiveConnection, type LiveIn, type LiveOptions, type LiveOut, type LiveStatus } from './live'
 import type { Session, SessionStore } from './session'
 
 /**
@@ -23,7 +23,7 @@ export function useStoredSession<Me>(store: SessionStore<Me>): Session<Me> | nul
 }
 
 /** The live feed as a hook gives it: where it stands, and a `send` that stays the same between renders. */
-export interface LiveHook<Out extends LiveMessage> {
+export interface LiveHook<Out extends LiveOut> {
     status: LiveStatus
     send: (message: Out) => boolean
 }
@@ -40,7 +40,7 @@ export interface LiveHook<Out extends LiveMessage> {
  * }, { url: () => liveUrl('/api/live') })
  * ```
  */
-export function useLive<In extends LiveMessage, Out extends LiveMessage>(
+export function useLive<In extends LiveIn, Out extends LiveOut>(
     token: string | null,
     onMessage: (message: In) => void,
     options: Omit<LiveOptions<In, Out>, 'token' | 'onMessage' | 'onStatus'>,
