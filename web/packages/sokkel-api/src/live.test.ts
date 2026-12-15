@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 
 import { backoff, connectLive, type LiveEnvelope, type LiveOptions, type LiveSocket, type LiveStatus } from './live'
+import { openFeed, type Rendered } from './live-feed'
 
 type In = { type: 'ready'; account_id: string } | { type: 'error'; code: string; message: string } | { type: 'news'; text: string }
 type Out = { type: 'auth'; token: string } | { type: 'ping' } | { type: 'join'; topic: string } | { type: 'leave'; topic: string }
@@ -354,5 +355,47 @@ describe('backoff', () => {
         expect(backoff(0, delays, () => 0)).toBe(375)
         expect(backoff(0, delays, () => 0.5)).toBe(500)
         expect(backoff(0, delays, () => 0.999_999)).toBeCloseTo(625, 2)
+    })
+})
+
+describe('openFeed', () => {
+    const options = {
+        url: 'ws://live.test/feed',
+        socket: (url: string) => {
+            const socket = new FakeSocket(url)
+            sockets.push(socket)
+            return socket
+        },
+        jitter: 0,
+    }
+
+    test('drops what the old feed sends once a render gives another token', () => {
+        const first: In[] = []
+        const second: In[] = []
+        const rendered: { current: Rendered<In> } = { current: { token: 'first', onMessage: (message) => first.push(message) } }
+        const live = openFeed<In, Out>('first', rendered, (status) => statuses.push(status), options)
+        const socket = signIn()
+        socket.receive({ type: 'news', text: 'for the first' })
+        expect(first.at(-1)).toEqual({ type: 'news', text: 'for the first' })
+        expect(statuses).toEqual(['open'])
+
+        // The render for the next account has run; React has not yet run the old feed's cleanup.
+        rendered.current = { token: 'second', onMessage: (message) => second.push(message) }
+        socket.receive({ type: 'news', text: 'late, for the first' })
+        socket.drop()
+        expect(second).toEqual([])
+        expect(first.at(-1)).toEqual({ type: 'news', text: 'for the first' })
+        expect(statuses).toEqual(['open'])
+        live.close()
+    })
+
+    test('hands every message to the latest handler while the token stays', () => {
+        const heard: string[] = []
+        const rendered: { current: Rendered<In> } = { current: { token: 'same', onMessage: () => heard.push('old') } }
+        openFeed<In, Out>('same', rendered, (status) => statuses.push(status), options)
+        const socket = signIn()
+        rendered.current = { token: 'same', onMessage: () => heard.push('new') }
+        socket.receive({ type: 'news', text: 'hello' })
+        expect(heard).toEqual(['old', 'new'])
     })
 })

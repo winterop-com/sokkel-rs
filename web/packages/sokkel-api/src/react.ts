@@ -6,7 +6,8 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import { connectLive, type LiveConnection, type LiveIn, type LiveOptions, type LiveOut, type LiveStatus } from './live'
+import type { LiveConnection, LiveIn, LiveOptions, LiveOut, LiveStatus } from './live'
+import { openFeed, type Rendered } from './live-feed'
 import type { Session, SessionStore } from './session'
 
 /**
@@ -30,7 +31,8 @@ export interface LiveHook<Out extends LiveOut> {
 
 /**
  * The live feed for as long as the calling component is mounted and `token` is set. Every message
- * goes to the latest `onMessage` given; a new token opens a new feed. `options` is read when the feed
+ * goes to the latest `onMessage` given; a new token opens a new feed, and from the render that gives
+ * it, nothing the old feed sends reaches a handler or the status. `options` is read when the feed
  * opens.
  *
  * @example
@@ -45,8 +47,8 @@ export function useLive<In extends LiveIn, Out extends LiveOut>(
     onMessage: (message: In) => void,
     options: Omit<LiveOptions<In, Out>, 'token' | 'onMessage' | 'onStatus'>,
 ): LiveHook<Out> {
-    const handler = useRef(onMessage)
-    handler.current = onMessage
+    const rendered = useRef<Rendered<In>>({ token, onMessage })
+    rendered.current = { token, onMessage }
     const settings = useRef(options)
     settings.current = options
     const connection = useRef<LiveConnection<Out> | null>(null)
@@ -57,12 +59,7 @@ export function useLive<In extends LiveIn, Out extends LiveOut>(
             return
         }
         setStatus('connecting')
-        const live = connectLive<In, Out>({
-            ...settings.current,
-            token: () => token,
-            onMessage: (message) => handler.current(message),
-            onStatus: setStatus,
-        })
+        const live = openFeed<In, Out>(token, rendered, setStatus, settings.current)
         connection.current = live
         return () => {
             connection.current = null
