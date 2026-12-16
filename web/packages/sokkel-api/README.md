@@ -2,7 +2,7 @@
 
 The client half of a sokkel server's API, for apps on sokkel-ui: a typed fetch client, errors as
 RFC 9457 problems, the signed-in session, the live feed, the reader's language and sokkel-ui's word
-catalogs, and money in minor units. It knows nothing of any one product: the app brings its
+catalogs, money in minor units, and files behind the session's token. It knows nothing of any one product: the app brings its
 generated types, its codes, its languages and its words.
 
 - [Install](#install)
@@ -10,6 +10,7 @@ generated types, its codes, its languages and its words.
 - [Problems](#problems)
 - [The session](#the-session)
 - [The live feed](#the-live-feed)
+- [Files behind the token](#files-behind-the-token)
 - [Language](#language)
 - [Word catalogs](#word-catalogs)
 - [Money](#money)
@@ -168,6 +169,37 @@ The rest is optional:
 
 In React, `useLive(token, onMessage, options)` from `/react` keeps the feed open while mounted and
 `token` is set, and gives `{ status, send }`.
+
+## Files behind the token
+
+An `<img src>` (or a `<video>`, or a link) cannot send the session's bearer token, so it cannot show
+a file the server keeps behind it. `useFileUrl(api, path, options?)` from `/react` fetches the file
+as a blob through the client, with its token and a request id, and gives an object URL the element
+can use:
+
+```tsx
+import { useFileUrl } from '@winterop-com/sokkel-api/react'
+
+function Avatar({ path }: { path: string | null }) {
+    const photo = useFileUrl(api, path) // the file's path as the server gives it; null fetches nothing
+    if (photo.error !== null) return <p>{photo.error.message}</p>
+    if (photo.loading) return <Spinner />
+    return photo.url === null ? null : <img src={photo.url} alt="" />
+}
+```
+
+It gives `{ url, loading, error }`:
+
+- `url` is the file's object URL once it has come, and null while loading, after a failure, and
+  with no `path`.
+- `error` is a `ProblemError` when the server refused (a 401 also reaches the client's
+  `onUnauthorized`), or the fetch's own error when the server could not be reached.
+  `options.message` picks the error's words, as `unwrap`'s second argument does.
+- The URL is revoked when the component unmounts or `path` (or `api`) changes, and a fetch still
+  under way then is aborted, so the old file never shows in place of the new one.
+
+The file is fetched once per `path`; a new token does not fetch it again. To have a file follow the
+account, key the component by it (`<Avatar key={session.me.id} ... />`).
 
 ## Language
 
