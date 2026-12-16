@@ -33,8 +33,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.2.0", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.2.0" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.2.1", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.2.1" }
 ```
 
 To try a change to the crates in a product before it is tagged, point Cargo at a checkout:
@@ -45,7 +45,7 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is:
-`"@winterop-com/sokkel-api": "0.2.0"`, with the `@winterop-com` scope pointed at
+`"@winterop-com/sokkel-api": "0.2.1"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
 ## A new product: the template
