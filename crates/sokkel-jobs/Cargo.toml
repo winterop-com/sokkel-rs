@@ -1,6 +1,6 @@
 [package]
 name = "sokkel-jobs"
-version = "0.1.0"
+version = "0.1.1"
 description = "A durable background job queue on Postgres: typed jobs, workers, retries and schedules, enqueued in the caller's own transaction"
 keywords = ["jobs", "queue", "postgres", "background", "worker"]
 categories = ["asynchronous", "database"]
