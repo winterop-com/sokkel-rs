@@ -15,7 +15,7 @@ template that starts a new product on them. The front half is
 | [`sokkel-ledger`](crates/sokkel-ledger) | Double-entry books on sokkel-money: accounts the program names, entries that cannot be built unbalanced, balances, statements and reversals, with Postgres storage |
 | [`sokkel-accounts`](crates/sokkel-accounts) | Accounts: normalized emails, password rules and argon2id hashing, opaque sessions stored hashed, sign-in lockout, app-defined roles and a first-run claim, with Postgres storage and an axum extractor |
 | [`sokkel-telemetry`](crates/sokkel-telemetry) | Logs, traces and metrics set up once: a log on stderr, and OpenTelemetry over OTLP when an endpoint is set, with an axum layer |
-| [`sokkel-live`](crates/sokkel-live) | Live updates for web clients: topics, a hub that fans messages out through bounded buffers, a JSON envelope, and an axum WebSocket handler with heartbeats and close codes |
+| [`sokkel-live`](crates/sokkel-live) | Live updates for web clients: topics, a hub that fans messages out through bounded buffers, a relay between servers (Postgres `LISTEN`/`NOTIFY`), a JSON envelope, and an axum WebSocket handler with heartbeats and close codes |
 | [`sokkel-roads`](crates/sokkel-roads) | Street graphs from OpenStreetMap: shortest and fastest routes by A*, snapping to streets, street names, a compact file format, and an Overpass fetcher |
 | [`sokkel-jobs`](crates/sokkel-jobs) | A durable background job queue on Postgres: typed jobs, workers, retries and schedules, enqueued in the caller's own transaction |
 

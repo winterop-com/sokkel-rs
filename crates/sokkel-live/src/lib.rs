@@ -9,7 +9,10 @@
 //! and a payload. With the `axum` feature, [`socket::Socket`] serves one
 //! WebSocket connection: a hello the application authenticates, the
 //! topics it decides the caller may read, what is current, then each
-//! change, with heartbeats and close codes.
+//! change, with heartbeats and close codes. A [`Relay`] joins the hubs of
+//! several servers, so a message published on any reaches the clients of
+//! all; with the `postgres` feature, [`postgres::PgRelay`] does it on
+//! Postgres `LISTEN`/`NOTIFY`.
 //!
 //! - [Quick start](#quick-start)
 //! - [Topics and the hub](#topics-and-the-hub)
@@ -24,9 +27,10 @@
 //!
 //! Runnable programs are in the crate's `examples/` directory: `cargo run
 //! --example ticker` (prices fanned out to watchers, one of them slow, in
-//! one process) and `cargo run --example chat` (a chat server on axum with
-//! rooms, at `ws://127.0.0.1:8096/live`). Both take `-- check` to run
-//! once in-process and exit.
+//! one process), `cargo run --example chat` (a chat server on axum with
+//! rooms, at `ws://127.0.0.1:8096/live`) and `cargo run --features
+//! postgres --example relay` (two servers' hubs joined through Postgres).
+//! Each takes `-- check` to run once and exit.
 //!
 //! # Quick start
 //!
@@ -62,10 +66,11 @@
 //!
 //! Each message published is numbered on its topic, starting at 1 when
 //! the topic gets its first subscriber ([`Delivery::seq`]). Every
-//! subscriber sees the same number for the same message, so a client
-//! that sees a number skipped knows it missed something. The numbers
-//! start again when a topic is made again, so they compare only within
-//! one connection.
+//! subscriber of the hub sees the same number for the same message, so a
+//! client that sees a number skipped knows it missed something. The
+//! numbers start again when a topic is made again, and each hub keeps its
+//! own (see [More than one server](#more-than-one-server)), so they
+//! compare only within one connection.
 //!
 //! [`Hub`] is a handle, cheap to clone, and every clone is the same hub.
 //! [`Hub::close`] (or dropping the last handle) ends every subscription
@@ -306,25 +311,47 @@
 //!
 //! A hub lives in one process: a message published on one server reaches
 //! the clients connected to that server. An application on several
-//! servers relays what it publishes between them (Postgres
-//! `LISTEN`/`NOTIFY`, a message broker) and publishes what it hears into
-//! its own hub. The crate does not do this yet; see
-//! [Not included](#not-included).
+//! servers makes each server's hub with a [`Relay`] ([`Hub::relayed`]),
+//! which carries what each hub publishes to the others. Every hub then
+//! delivers every message to its own subscribers, once: the one that
+//! published delivers it at once, as without a relay, and ignores it when
+//! the relay brings it back; the others deliver it when it arrives.
+//!
+//! The relay is a trait, so the transport is the application's choice:
+//! [`postgres::PgRelay`] (the `postgres` feature) uses the database the
+//! servers already share; a message broker would implement the same two
+//! methods. Topics and messages cross as JSON, so a relayed hub needs
+//! them `Serialize` and `Deserialize`; a hub without a relay needs
+//! neither.
+//!
+//! Sequence numbers stay per process. Each hub numbers what it delivers,
+//! so the same message may have one number on one server and another
+//! on the next, and messages published on different servers at once may
+//! reach two servers in different orders (each server's subscribers all
+//! see its one order). A client compares numbers within one connection,
+//! as it already must: one that reconnects, to the same server or another,
+//! starts again from the snapshot, which is what is current.
+//!
+//! A relay may lose messages (a dropped connection, a queue that was full).
+//! The subscribers on the processes that missed them see no gap, since
+//! the numbering is their own hub's; the relay logs the loss. A client
+//! that must not miss a change reconnects for what is current, now and
+//! then or when the application tells it to.
 //!
 //! # Features
 //!
 //! | Feature | Default | What it adds |
 //! |---|---|---|
 //! | `axum` | yes | The [`socket`] module: [`socket::Feed`] and [`socket::Socket`] on axum's WebSocket |
+//! | `postgres` | no | The [`postgres`] module: [`postgres::PgRelay`], a [`Relay`] on Postgres `LISTEN`/`NOTIFY`, with its table and migration (sqlx) |
 //!
-//! Without features the crate is the hub and the envelope, on `tokio`'s
-//! `sync` alone, `serde` and `serde_json`.
+//! Without features the crate is the hub, the [`Relay`] trait and the
+//! envelope, on `tokio`'s `sync` alone, `serde` and `serde_json`.
 //!
 //! # Not included
 //!
-//! - **Fan-out across servers.** No relay between processes (Postgres
-//!   `LISTEN`/`NOTIFY` behind a `postgres` feature is the likely first);
-//!   the first application runs one server.
+//! - **Relays other than Postgres.** A message broker or Redis implements
+//!   [`Relay`]; the crate has only [`postgres::PgRelay`].
 //! - **Replay.** Messages are not kept after they are received, and a
 //!   client cannot ask for those after a sequence number; a reconnect
 //!   gets the snapshot.
@@ -336,10 +363,17 @@
 
 #![warn(missing_docs)]
 
+#[cfg(feature = "postgres")]
+#[doc(hidden)]
+pub mod doc_support;
 mod envelope;
 mod hub;
+#[cfg(feature = "postgres")]
+pub mod postgres;
+mod relay;
 #[cfg(feature = "axum")]
 pub mod socket;
 
 pub use envelope::{Envelope, Outgoing};
 pub use hub::{DEFAULT_CAPACITY, Delivery, Hub, RecvError, Subscription, Topic, TryRecvError};
+pub use relay::{Inbox, Relay};

@@ -4,9 +4,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tokio::sync::Notify;
+
+use crate::relay::{FrameIn, FrameOut, Inbox, Receive, Relay, new_origin};
 
 /// How many messages a subscriber's buffer holds when the hub is made with
 /// [`Hub::default`].
@@ -38,8 +42,10 @@ pub struct Delivery<T, M> {
     pub topic: T,
     /// The message's number on its topic: one more than the message
     /// published on the topic before it, starting at 1 when the topic gets
-    /// its first subscriber. Every subscriber of the topic sees the same
-    /// number for the same message, so a gap means messages were missed.
+    /// its first subscriber. Every subscriber of the topic on this hub sees
+    /// the same number for the same message, so a gap means messages were
+    /// missed. Each hub numbers what it delivers: a [relayed](Hub::relayed)
+    /// message may have another number on another process's hub.
     pub seq: u64,
     /// The message.
     pub message: M,
@@ -126,7 +132,13 @@ struct Shared<T, M> {
     closed: AtomicBool,
     /// The [`Hub`] handles alive; the hub closes when the last is dropped.
     handles: AtomicUsize,
+    /// With a relay: sends each message published here to the hubs of the
+    /// other processes.
+    outbound: Option<Outbound<T, M>>,
 }
+
+/// Writes a message published here as a frame and hands it to the relay.
+type Outbound<T, M> = Box<dyn Fn(&T, &M) + Send + Sync>;
 
 struct State<T, M> {
     topics: HashMap<T, TopicState>,
@@ -164,16 +176,7 @@ impl<T: Topic, M: Clone + Send + 'static> Hub<T, M> {
     /// ```
     pub fn new(capacity: usize) -> Self {
         Hub {
-            shared: Arc::new(Shared {
-                state: Mutex::new(State {
-                    topics: HashMap::new(),
-                    queues: HashMap::new(),
-                    next_id: 0,
-                }),
-                capacity: capacity.max(1),
-                closed: AtomicBool::new(false),
-                handles: AtomicUsize::new(1),
-            }),
+            shared: Arc::new(Shared::new(capacity, None)),
         }
     }
 
@@ -230,6 +233,10 @@ impl<T: Topic, M: Clone + Send + 'static> Hub<T, M> {
     /// numbering does not move. Never waits: a full buffer drops its oldest
     /// message instead.
     ///
+    /// A [relayed](Hub::relayed) hub also hands the message to its relay,
+    /// whatever its own subscribers, for the hubs of the other processes to
+    /// deliver to theirs; the count is of this hub's subscribers alone.
+    ///
     /// ```
     /// let hub = sokkel_live::Hub::<&str, u32>::new(8);
     /// assert_eq!(hub.publish(&"nobody", 1), 0);
@@ -238,33 +245,14 @@ impl<T: Topic, M: Clone + Send + 'static> Hub<T, M> {
     /// assert_eq!(hub.publish(&"room", 2), 2);
     /// ```
     pub fn publish(&self, topic: &T, message: M) -> usize {
-        let mut state = lock(&self.shared.state);
-        // Checked under the lock that closing takes, so no message lands
-        // after a subscriber has been told the hub is closed.
-        if self.shared.closed.load(Ordering::Acquire) {
-            return 0;
-        }
-        let State { topics, queues, .. } = &mut *state;
-        let Some(entry) = topics.get_mut(topic) else {
-            return 0;
-        };
-        entry.seq += 1;
-        let seq = entry.seq;
-        let mut reached = 0;
-        for id in &entry.members {
-            if let Some(queue) = queues.get(id) {
-                queue.push(
-                    Delivery {
-                        topic: topic.clone(),
-                        seq,
-                        message: message.clone(),
-                    },
-                    self.shared.capacity,
-                );
-                reached += 1;
+        if let Some(outbound) = &self.shared.outbound {
+            // A closed hub relays nothing either.
+            if self.is_closed() {
+                return 0;
             }
+            outbound(topic, &message);
         }
-        reached
+        self.shared.deliver(topic, message)
     }
 
     /// How many subscribers `topic` has now.
@@ -339,6 +327,149 @@ impl<T: Topic, M: Clone + Send + 'static> Hub<T, M> {
     }
 }
 
+impl<T: Topic, M: Clone + Send + 'static> Hub<T, M>
+where
+    T: Serialize + DeserializeOwned,
+    M: Serialize + DeserializeOwned,
+{
+    /// A hub whose subscribers each hold up to `capacity` messages, joined
+    /// through `relay` to the hubs of the other processes: what is
+    /// published on any of them reaches the subscribers of every one, each
+    /// subscriber once. The topic and the message go between processes as
+    /// JSON, hence the `Serialize` and `Deserialize` this needs and
+    /// [`Hub::new`] does not.
+    ///
+    /// Each hub numbers what it delivers ([`Delivery::seq`]), so the same
+    /// message may carry different numbers on two processes; a client that
+    /// reconnects to another process starts again from what is current,
+    /// as after any reconnect. A message that cannot be written as JSON (a
+    /// map whose keys are not strings, say) is delivered here only. See
+    /// [`Relay`] and [More than one server](crate#more-than-one-server).
+    ///
+    /// ```
+    /// # use std::sync::{Arc, Mutex};
+    /// # use sokkel_live::{Inbox, Relay};
+    /// # #[derive(Clone, Default)]
+    /// # struct Wire(Arc<Mutex<Vec<Inbox>>>);
+    /// # impl Relay for Wire {
+    /// #     fn send(&self, frame: String) {
+    /// #         for inbox in self.0.lock().unwrap().iter() { let _ = inbox.deliver(&frame); }
+    /// #     }
+    /// #     fn start(&self, inbox: Inbox) { self.0.lock().unwrap().push(inbox); }
+    /// # }
+    /// use sokkel_live::Hub;
+    ///
+    /// // `Wire` relays between hubs in this process; see `Relay`.
+    /// let wire = Wire::default();
+    /// let a: Hub<u32, String> = Hub::relayed(64, wire.clone());
+    /// let b: Hub<u32, String> = Hub::relayed(64, wire);
+    /// let mut on_b = b.subscribe([7]);
+    ///
+    /// // No subscriber on `a`, one on `b`.
+    /// assert_eq!(a.publish(&7, "moved".to_owned()), 0);
+    /// assert_eq!(on_b.try_recv().unwrap().message, "moved");
+    /// ```
+    pub fn relayed(capacity: usize, relay: impl Relay) -> Self {
+        let origin = new_origin();
+        let relay = Arc::new(relay);
+        let sender = relay.clone();
+        let outbound: Outbound<T, M> = Box::new(move |topic, message| {
+            let frame = FrameOut {
+                origin,
+                topic,
+                message,
+            };
+            if let Ok(frame) = serde_json::to_string(&frame) {
+                sender.send(frame);
+            }
+        });
+        let shared = Arc::new(Shared::new(capacity, Some(outbound)));
+        relay.start(Inbox::new(Arriving {
+            shared: Arc::downgrade(&shared),
+            origin,
+        }));
+        Hub { shared }
+    }
+}
+
+/// What a relay brings to a hub: frames from the hubs of other processes,
+/// to publish here.
+struct Arriving<T, M> {
+    shared: Weak<Shared<T, M>>,
+    origin: u64,
+}
+
+impl<T, M> Receive for Arriving<T, M>
+where
+    T: Topic + DeserializeOwned,
+    M: Clone + Send + DeserializeOwned + 'static,
+{
+    fn receive(&self, frame: &str) -> Result<usize, serde_json::Error> {
+        let frame: FrameIn<T, M> = serde_json::from_str(frame)?;
+        if frame.origin == self.origin {
+            // Delivered here when it was published.
+            return Ok(0);
+        }
+        Ok(self
+            .shared
+            .upgrade()
+            .map_or(0, |shared| shared.deliver(&frame.topic, frame.message)))
+    }
+
+    fn is_closed(&self) -> bool {
+        self.shared
+            .upgrade()
+            .is_none_or(|shared| shared.closed.load(Ordering::Acquire))
+    }
+}
+
+impl<T: Topic, M: Clone + Send + 'static> Shared<T, M> {
+    fn new(capacity: usize, outbound: Option<Outbound<T, M>>) -> Self {
+        Shared {
+            state: Mutex::new(State {
+                topics: HashMap::new(),
+                queues: HashMap::new(),
+                next_id: 0,
+            }),
+            capacity: capacity.max(1),
+            closed: AtomicBool::new(false),
+            handles: AtomicUsize::new(1),
+            outbound,
+        }
+    }
+
+    /// Deliver `message` to the subscribers of `topic` here.
+    fn deliver(&self, topic: &T, message: M) -> usize {
+        let mut state = lock(&self.state);
+        // Checked under the lock that closing takes, so no message lands
+        // after a subscriber has been told the hub is closed.
+        if self.closed.load(Ordering::Acquire) {
+            return 0;
+        }
+        let State { topics, queues, .. } = &mut *state;
+        let Some(entry) = topics.get_mut(topic) else {
+            return 0;
+        };
+        entry.seq += 1;
+        let seq = entry.seq;
+        let mut reached = 0;
+        for id in &entry.members {
+            if let Some(queue) = queues.get(id) {
+                queue.push(
+                    Delivery {
+                        topic: topic.clone(),
+                        seq,
+                        message: message.clone(),
+                    },
+                    self.capacity,
+                );
+                reached += 1;
+            }
+        }
+        reached
+    }
+}
+
 impl<T, M> Shared<T, M> {
     fn close(&self) {
         let queues: Vec<_> = {
@@ -386,6 +517,7 @@ impl<T, M> fmt::Debug for Hub<T, M> {
             .field("topics", &state.topics.len())
             .field("subscriptions", &state.queues.len())
             .field("closed", &self.shared.closed.load(Ordering::Relaxed))
+            .field("relayed", &self.shared.outbound.is_some())
             .finish()
     }
 }
@@ -738,6 +870,109 @@ mod tests {
             assert_eq!(received, published);
             assert_eq!(sub.try_recv(), Err(TryRecvError::Closed));
         }
+    }
+
+    /// Every hub on the wire hears every frame, at once; frames are kept.
+    #[derive(Clone, Default)]
+    struct Wire {
+        inboxes: Arc<Mutex<Vec<Inbox>>>,
+        sent: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Relay for Wire {
+        fn send(&self, frame: String) {
+            for inbox in lock(&self.inboxes).iter() {
+                inbox.deliver(&frame).unwrap();
+            }
+            lock(&self.sent).push(frame);
+        }
+
+        fn start(&self, inbox: Inbox) {
+            lock(&self.inboxes).push(inbox);
+        }
+    }
+
+    #[tokio::test]
+    async fn relayed_hubs_deliver_each_message_once_on_each() {
+        let wire = Wire::default();
+        let hubs: Vec<Hub<String, u32>> = (0..3).map(|_| Hub::relayed(8, wire.clone())).collect();
+        let mut subs: Vec<_> = hubs.iter().map(|h| h.subscribe(["t".to_owned()])).collect();
+        for (n, hub) in hubs.iter().enumerate() {
+            assert_eq!(hub.publish(&"t".to_owned(), n as u32), 1);
+        }
+        for sub in &mut subs {
+            let got: Vec<_> = std::iter::from_fn(|| sub.try_recv().ok())
+                .map(|d| (d.seq, d.message))
+                .collect();
+            assert_eq!(got, [(1, 0), (2, 1), (3, 2)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_relayed_hub_sends_even_without_subscribers_of_its_own() {
+        let wire = Wire::default();
+        let a = Hub::<String, String>::relayed(8, wire.clone());
+        let b = Hub::<String, String>::relayed(8, wire.clone());
+        let mut on_b = b.subscribe(["t".to_owned()]);
+        assert_eq!(a.publish(&"t".to_owned(), "x".to_owned()), 0);
+        assert_eq!(on_b.try_recv().unwrap().message, "x");
+        let frame: serde_json::Value = serde_json::from_str(&lock(&wire.sent)[0]).unwrap();
+        assert_eq!(
+            (&frame["topic"], &frame["message"]),
+            (&"t".into(), &"x".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_closed_hub_relays_nothing_and_takes_nothing() {
+        let wire = Wire::default();
+        let a = Hub::<String, u32>::relayed(8, wire.clone());
+        let b = Hub::<String, u32>::relayed(8, wire.clone());
+        let mut on_b = b.subscribe(["t".to_owned()]);
+        a.close();
+        assert_eq!(a.publish(&"t".to_owned(), 1), 0);
+        assert!(lock(&wire.sent).is_empty());
+        b.close();
+        let inbox = &lock(&wire.inboxes)[1];
+        assert!(inbox.is_closed());
+        assert_eq!(
+            inbox
+                .deliver(r#"{"origin":1,"topic":"t","message":2}"#)
+                .unwrap(),
+            0
+        );
+        assert_eq!(on_b.try_recv(), Err(TryRecvError::Closed));
+    }
+
+    #[tokio::test]
+    async fn a_frame_of_other_types_is_refused() {
+        let wire = Wire::default();
+        let _hub = Hub::<String, u32>::relayed(8, wire.clone());
+        let inbox = &lock(&wire.inboxes)[0];
+        assert!(inbox.deliver("not json").is_err());
+        assert!(
+            inbox
+                .deliver(r#"{"origin":1,"topic":2,"message":3}"#)
+                .is_err()
+        );
+        assert_eq!(
+            inbox
+                .deliver(r#"{"origin":1,"topic":"t","message":3}"#)
+                .unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn dropping_a_relayed_hub_drops_its_relay() {
+        let wire = Wire::default();
+        let hub = Hub::<String, u32>::relayed(8, wire.clone());
+        let sub = hub.subscribe(["t".to_owned()]);
+        // The wire here, and the clone the hub holds as its relay.
+        assert_eq!(Arc::strong_count(&wire.inboxes), 2);
+        drop((hub, sub));
+        assert_eq!(Arc::strong_count(&wire.inboxes), 1);
+        assert!(lock(&wire.inboxes)[0].is_closed());
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 [package]
 name = "sokkel-live"
 version = "0.1.0"
-description = "Live updates for web clients: topics, a hub that fans messages out to subscribers through bounded buffers, a documented JSON envelope, and an axum WebSocket handler with authentication the application decides, heartbeats and close codes"
+description = "Live updates for web clients: topics, a hub that fans messages out to subscribers through bounded buffers, a relay between the hubs of several servers (Postgres LISTEN/NOTIFY), a documented JSON envelope, and an axum WebSocket handler with authentication the application decides, heartbeats and close codes"
 keywords = ["websocket", "pubsub", "fan-out", "live", "axum"]
 categories = ["web-programming::websocket", "asynchronous"]
 readme = "README.md"
@@ -15,6 +15,9 @@ default = ["axum"]
 # WebSocket, through the `socket::Feed` trait the application implements.
 # Without it the crate is the hub and the envelope, with no I/O.
 axum = ["dep:axum", "tokio/time", "tokio/macros"]
+# A relay between the hubs of several servers on one Postgres database:
+# `postgres::PgRelay`, on LISTEN/NOTIFY, with its table and migration.
+postgres = ["dep:sqlx", "dep:tracing", "tokio/rt", "tokio/time", "tokio/macros"]
 
 [dependencies]
 # The envelope's JSON: written by `Envelope`, read back by clients.
@@ -27,10 +30,20 @@ tokio = { version = "1", default-features = false, features = ["sync"] }
 # With `axum`: its WebSocket upgrade and socket.
 axum = { version = "0.8", default-features = false, features = ["ws"], optional = true }
 
+# With `postgres`: NOTIFY, LISTEN and the migration, without TLS or macros
+# of its own (the application chooses its TLS); with `rt` and `time` in
+# tokio, the relay's tasks, its sweep of stored messages and its backoff.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate"], optional = true }
+# With `postgres`: what the relay's tasks report (a lost connection,
+# messages it could not send).
+tracing = { version = "0.1", optional = true }
+
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["ws", "tokio", "http1"] }
 # A real WebSocket client for the tests and the chat example.
 futures-util = "0.3"
+# `#[sqlx::test]`: a fresh database per test of the relay.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
 tokio-tungstenite = "0.30"
 
@@ -38,9 +51,17 @@ tokio-tungstenite = "0.30"
 name = "chat"
 required-features = ["axum"]
 
+[[example]]
+name = "relay"
+required-features = ["postgres"]
+
 [[test]]
 name = "socket"
 required-features = ["axum"]
+
+[[test]]
+name = "relay"
+required-features = ["postgres"]
 
 [lints]
 workspace = true
