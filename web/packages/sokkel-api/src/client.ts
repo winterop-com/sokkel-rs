@@ -7,6 +7,7 @@
 import createClient, { type Client, type Middleware } from 'openapi-fetch'
 
 import { isProblem, type Problem, ProblemError, UNKNOWN_CODE, unknownProblem } from './problems'
+import { type Tracer, traceMiddleware } from './telemetry'
 
 /** The header a request's id is sent in, unless the client names another. */
 export const REQUEST_ID_HEADER = 'X-Request-Id'
@@ -32,6 +33,8 @@ export interface ApiClientOptions {
     headers?: HeadersInit
     /** The fetch to use; the global one by default. */
     fetch?: (input: Request) => Promise<Response>
+    /** Records each request as a span and sends its `traceparent` ({@link traceMiddleware}); none by default. */
+    tracer?: Tracer
 }
 
 /**
@@ -75,7 +78,7 @@ export function sessionMiddleware(options: Pick<ApiClientOptions, 'token' | 'req
 
 /**
  * An openapi-fetch client typed by the app's generated `paths` (from `openapi-typescript`), with
- * {@link sessionMiddleware} in place.
+ * {@link sessionMiddleware} in place, and {@link traceMiddleware} when given a tracer.
  *
  * @example
  * ```ts
@@ -93,6 +96,7 @@ export function createApiClient<Paths extends object>(options: ApiClientOptions 
         fetch: options.fetch,
     })
     client.use(sessionMiddleware(options))
+    if (options.tracer) client.use(traceMiddleware(options.tracer))
     return client
 }
 

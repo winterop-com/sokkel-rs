@@ -1,7 +1,7 @@
 /**
  * The client half of a sokkel server's API, for apps on sokkel-ui: a typed fetch client, problem+json
  * errors, the signed-in session, the live feed, the reader's language and sokkel-ui's word catalogs,
- * and money in minor units. React hooks are in `@winterop-com/sokkel-api/react`.
+ * money in minor units, and telemetry from the browser. React hooks are in `@winterop-com/sokkel-api/react`.
  *
  * @module
  */
@@ -52,4 +52,16 @@ export {
     type Translation,
 } from './language'
 export { type Catalog, loadMessages, type Messages } from './words'
+export {
+    type ActiveSpan,
+    type Attributes,
+    type AttributeValue,
+    createTracer,
+    type SpanContext,
+    SpanKind,
+    traceMiddleware,
+    traceparent,
+    type Tracer,
+    type TracerOptions,
+} from './telemetry'
 export { browserDecimals, formatMoney, money, type Money, type MoneyFormat, sumMoney, toMajor, toMinor } from './money'
