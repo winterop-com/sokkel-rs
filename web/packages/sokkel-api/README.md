@@ -2,7 +2,7 @@
 
 The client half of a sokkel server's API, for apps on sokkel-ui: a typed fetch client, errors as
 RFC 9457 problems, the signed-in session, the live feed, the reader's language and sokkel-ui's word
-catalogs, money in minor units, and files behind the session's token. It knows nothing of any one product: the app brings its
+catalogs, money in minor units, files behind the session's token, and telemetry from the browser. It knows nothing of any one product: the app brings its
 generated types, its codes, its languages and its words.
 
 - [Install](#install)
@@ -14,6 +14,7 @@ generated types, its codes, its languages and its words.
 - [Language](#language)
 - [Word catalogs](#word-catalogs)
 - [Money](#money)
+- [Telemetry](#telemetry)
 - [What is not here](#what-is-not-here)
 
 TypeScript source, ESM. The main entry has no React in it; the hooks are in
@@ -269,6 +270,32 @@ toMinor(12.5, 2) // 1250, for a typed amount
 `decimals` defaults to the browser's (`browserDecimals`). Where the server lists its currencies'
 decimals, pass those: browsers differ from ISO 4217 for a few currencies, and a typed price must
 never be turned into minor units with the browser's guess.
+
+## Telemetry
+
+`createTracer` records the page's load, its uncaught errors, the person's interactions and every API
+call as OpenTelemetry spans, and sends them in batches as OTLP over HTTP (JSON) to `url`. Given to
+`createApiClient`, it puts a W3C `traceparent` on each request, so the server's work for a call
+joins the call's trace; the calls made while an interaction runs (`tracer.run`) are its children.
+
+```ts
+const tracer = createTracer({ url: import.meta.env.VITE_OTLP_TRACES_URL, service: 'shop', version: '1.4.0' })
+tracer.pageLoad()
+tracer.watchErrors()
+const api = createApiClient<paths>({ token: () => sessions.get()?.token, tracer })
+
+button.onclick = () => tracer.run('place order', () => api.POST('/api/orders', { body }))
+```
+
+- **Off without a `url`.** The tracer then records nothing, and requests carry no `traceparent`.
+- **Send it to the page's own origin**, such as `/otlp/v1/traces`, and have what serves the app pass
+  it to the collector, as it passes `/api` to the server: no CORS answer is needed, and the
+  collector's credentials stay with the web server, never in the page.
+- **Batches** go every five seconds (`every`) and as the page is hidden or closed, with `fetch`'s
+  `keepalive`; a batch that cannot be sent is dropped, and the app never sees it fail.
+- **Sampling** (`sample`, from 0 to 1) is decided where a trace begins; a call in a trace not
+  sampled says so in its `traceparent`, so the server records none of it either.
+- **No async context in browsers:** two interactions running at once share the later one's span.
 
 ## What is not here
 
