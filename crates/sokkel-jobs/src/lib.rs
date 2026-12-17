@@ -191,6 +191,11 @@
 //! # Ok(()) }).await }
 //! ```
 //!
+//! In a future that must be `Send`, such as a web handler's or a spawned
+//! task's, use [`enqueue_on`] and [`Enqueue::execute_on`]: they take the
+//! connection itself (`&mut *tx`), where the generic forms leave the
+//! compiler unable to prove their futures `Send` on a borrowed connection.
+//!
 //! A unique key makes enqueueing a no-op while a queued or running job of
 //! the same kind holds it ([`Enqueued::Duplicate`] gives that job's id);
 //! once it finishes, the key is free. `run_at` and `delay` hold a job
@@ -434,7 +439,7 @@ mod schedule;
 mod store;
 mod worker;
 
-pub use enqueue::{Enqueue, Enqueued, enqueue};
+pub use enqueue::{Enqueue, Enqueued, enqueue, enqueue_on};
 pub use error::Error;
 pub use job::{Backoff, DEFAULT_QUEUE, Job, JobContext, JobError};
 pub use migrate::{MIGRATIONS_TABLE, MIGRATOR};

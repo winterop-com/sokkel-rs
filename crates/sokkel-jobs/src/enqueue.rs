@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use sqlx::{Acquire, Postgres, Row};
+use sqlx::{Acquire, PgConnection, Postgres, Row};
 use uuid::Uuid;
 
 use crate::{Error, Job};
@@ -88,6 +88,44 @@ where
     A: Acquire<'c, Database = Postgres>,
 {
     Enqueue::new(job).execute(conn).await
+}
+
+/// Enqueue `job` on a connection, such as the caller's open transaction
+/// (`&mut *tx`), with the kind's defaults: [`enqueue`] for a future that
+/// must be `Send`.
+///
+/// [`enqueue`] is generic over sqlx's `Acquire`, and the compiler cannot
+/// prove its future `Send` when the connection is a borrowed one
+/// ("implementation of `Acquire` is not general enough"), so a web
+/// handler or a spawned task that enqueues in its transaction does not
+/// compile with it. This takes the connection itself, and its future is
+/// `Send`.
+///
+/// ```
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+/// # sokkel_jobs::doc_support::with_database(|pool| async move {
+/// # use serde::{Deserialize, Serialize};
+/// # use sokkel_jobs::{Job, JobContext, JobError};
+/// # #[derive(Serialize, Deserialize)]
+/// # struct Welcome { account: i64 }
+/// # impl Job for Welcome {
+/// #     const KIND: &'static str = "welcome";
+/// #     type State = ();
+/// #     async fn run(self, _cx: JobContext<()>) -> Result<(), JobError> { Ok(()) }
+/// # }
+/// // A task that enqueues in its own transaction: its future must be `Send`.
+/// let task = tokio::spawn(async move {
+///     let mut tx = pool.begin().await?;
+///     sokkel_jobs::enqueue_on(&mut tx, Welcome { account: 1 }).await?;
+///     tx.commit().await?;
+///     Ok::<_, sokkel_jobs::Error>(())
+/// });
+/// task.await??;
+/// # Ok(()) }).await }
+/// ```
+pub async fn enqueue_on<J: Job>(conn: &mut PgConnection, job: J) -> Result<Enqueued, Error> {
+    Enqueue::new(job).execute_on(conn).await
 }
 
 /// A job about to be enqueued, with its options: when to run, a unique
@@ -208,12 +246,20 @@ impl<J: Job> Enqueue<J> {
     where
         A: Acquire<'c, Database = Postgres>,
     {
+        let mut conn = conn.acquire().await?;
+        self.execute_on(&mut conn).await
+    }
+
+    /// Insert the job on a connection, such as the caller's open
+    /// transaction (`&mut *tx`): [`execute`](Enqueue::execute) for a future
+    /// that must be `Send`, such as a web handler's or a spawned task's
+    /// (see [`enqueue_on`]).
+    pub async fn execute_on(self, conn: &mut PgConnection) -> Result<Enqueued, Error> {
         let payload = serde_json::to_value(&self.job).map_err(|source| Error::Payload {
             kind: J::KIND.to_owned(),
             source,
         })?;
         let queue = self.queue.unwrap_or_else(|| J::QUEUE.to_owned());
-        let mut conn = conn.acquire().await?;
         // When the key is held by a job another transaction committed
         // after this statement began, the insert does nothing and the
         // select does not see that job yet; running it again does.

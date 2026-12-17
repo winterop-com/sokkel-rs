@@ -110,6 +110,18 @@ Enqueue::new(SendReceipt { order: 42 })
 tx.commit().await?;
 ```
 
+`enqueue` and `execute` are generic over sqlx's `Acquire`, and the compiler
+cannot prove their futures `Send` on a borrowed connection. Where the
+future must be `Send` (a web handler, a spawned task), use `enqueue_on`
+and `Enqueue::execute_on`, which take the connection itself
+(`&mut *tx`):
+
+```rust
+let mut tx = pool.begin().await?;
+sokkel_jobs::enqueue_on(&mut tx, SendReceipt { order: 42 }).await?;
+tx.commit().await?;
+```
+
 | Option | Default | Meaning |
 |---|---|---|
 | `queue` | `Job::QUEUE` (`"default"`) | The queue it waits in |
