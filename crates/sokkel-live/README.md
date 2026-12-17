@@ -7,13 +7,15 @@ JSON envelope carries the topic, a sequence number, a kind and a payload;
 with the `axum` feature, one WebSocket connection is served from a hello
 the application authenticates, through the topics it decides the caller
 may read and what is current, to each change, with heartbeats and close
-codes.
+codes. A relay joins the hubs of several servers; with the `postgres`
+feature, one on Postgres `LISTEN`/`NOTIFY`.
 
 - [Quick start](#quick-start)
 - [What it does](#what-it-does)
 - [The wire format](#the-wire-format)
 - [WebSockets](#websockets)
 - [Close codes](#close-codes)
+- [More than one server](#more-than-one-server)
 - [Examples](#examples)
 - [Features and dependencies](#features-and-dependencies)
 - [Not included](#not-included)
@@ -50,7 +52,7 @@ assert_eq!((delivery.topic.as_str(), delivery.seq), ("room:lobby", 1));
   missed (`RecvError::Missed`). A slow phone never holds up the request
   that published, nor the other clients, nor grows the server's memory.
 - **Numbered per topic.** Each message carries its number on its topic,
-  the same for every subscriber, so a client sees a gap.
+  the same for every subscriber of the hub, so a client sees a gap.
 - **Closing** the hub (or dropping its last handle) ends every
   subscription once it has read what it holds.
 
@@ -116,6 +118,42 @@ carries on instead, for messages that stand alone.
 
 Codes 4000 to 4999 are the application's, for its refusals and replies.
 
+## More than one server
+
+A hub lives in one process. `Hub::relayed(capacity, relay)` joins it to
+the hubs of the other servers through a `Relay`, so a message published on
+any server reaches the subscribers on every one, each once: the publishing
+hub delivers it at once and ignores it when the relay brings it back.
+
+```rust
+use sokkel_live::Hub;
+use sokkel_live::postgres::{DEFAULT_CHANNEL, MIGRATOR, PgRelay};
+
+MIGRATOR.run(&pool).await?; // the relay's table, beside the application's
+let relay = PgRelay::connect(&pool, DEFAULT_CHANNEL).await?;
+let hub: Hub<String, Message> = Hub::relayed(64, relay);
+```
+
+- **Swappable.** `Relay` is two methods, `send` a frame (a JSON text) and
+  `start` delivering what arrives to an `Inbox`. `PgRelay` is the one the
+  crate has; a message broker implements the same trait.
+- **JSON between processes.** A relayed hub needs its topics and messages
+  `Serialize` and `Deserialize`; `Hub::new` needs neither.
+- **Numbered per process.** Each hub numbers what it delivers, so the
+  same message may have different numbers on two servers. A client that
+  reconnects, to any server, starts again from the snapshot.
+- **Losses are logged, not seen.** A dropped `LISTEN` connection is made
+  again, but what was sent meanwhile does not reach that server; its
+  clients see no gap. A client that must not miss a change reconnects for
+  what is current.
+- **Postgres specifics.** One channel, its name the application's. A
+  message over `NOTIFY`'s 8000 bytes is stored in an unlogged table and
+  its id notified; rows are deleted after a minute. Messages queued while
+  a send runs go in one transaction, with `synchronous_commit` off, since
+  Postgres commits notifying transactions one at a time under one lock
+  for the whole server. A few hundred messages a second is far within
+  that; the module documentation says where it stops being so.
+
 ## Examples
 
 - `cargo run -p sokkel-live --example ticker`: prices fanned out to
@@ -124,22 +162,23 @@ Codes 4000 to 4999 are the application's, for its refusals and replies.
   `ws://127.0.0.1:8096/live`, with rooms, a hello with a name, and a room
   only one name may read.
 
-Both take `-- check` to run once in-process, check what happened, and
-exit.
+- `cargo run -p sokkel-live --features postgres --example relay`: two
+  servers' hubs joined through Postgres (`make db`, or `DATABASE_URL`).
+
+Each takes `-- check` to run once, check what happened, and exit.
 
 ## Features and dependencies
 
 | Feature | Default | What it adds |
 |---|---|---|
 | `axum` | yes | `socket`: the `Feed` trait and `Socket`, on axum's WebSocket |
+| `postgres` | no | `postgres`: `PgRelay` on `LISTEN`/`NOTIFY`, its table and migration, on sqlx; logs through `tracing` |
 
-The core needs `tokio` (its `sync` alone), `serde` and `serde_json`.
+The core, the `Relay` trait with it, needs `tokio` (its `sync` alone),
+`serde` and `serde_json`.
 
 ## Not included
 
-- **Fan-out across servers.** A hub lives in one process. An application
-  on several servers relays between them (Postgres `LISTEN`/`NOTIFY`
-  behind a `postgres` feature is the likely first) and publishes what it
-  hears into its own hub.
+- **Relays other than Postgres**; a broker implements `Relay`.
 - **Replay** after a sequence number; a reconnect gets the snapshot.
 - **Server-sent events, long polling, binary frames, a client.**
