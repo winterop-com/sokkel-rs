@@ -178,6 +178,66 @@ async fn a_dropped_listen_connection_is_made_again_and_its_subscribers_told(
 }
 
 #[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn messages_a_relay_could_not_queue_are_told_to_the_others(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = pool(options).await;
+    let (east, west) = (relayed(&pool).await, relayed(&pool).await);
+    let mut on_west = west.subscribe([lobby()]);
+    let mut on_east = east.subscribe([lobby()]);
+    east.publish(&lobby(), "before".to_owned());
+    assert_eq!(next(&mut on_west).await, (1, "before".to_owned()));
+    assert_eq!(next(&mut on_east).await, (1, "before".to_owned()));
+
+    // Far more than the relay's queue holds, at once, on a room nobody in
+    // the lobby hears: what does not fit is lost to the other process.
+    for n in 0..50_000 {
+        east.publish(&"room:flood".to_owned(), n.to_string());
+    }
+
+    // West's lobby missed none of its own messages, but the other relay
+    // lost some: its subscribers are told, as for a lost connection.
+    let told = tokio::time::timeout(Duration::from_secs(10), on_west.recv())
+        .await
+        .expect("the subscriber was not told of the loss");
+    assert_eq!(told, Err(RecvError::Missed(1)));
+    east.publish(&lobby(), "after".to_owned());
+    assert_eq!(next(&mut on_west).await, (2, "after".to_owned()));
+    // The relay that lost them is not told of its own loss: its hub had them.
+    assert_eq!(next(&mut on_east).await, (2, "after".to_owned()));
+    drop((on_west, on_east, east, west));
+    pool.close().await;
+}
+
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn a_notice_of_lost_messages_from_another_relay_is_missed_by_every_subscriber(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = pool(options).await;
+    let hub = relayed(&pool).await;
+    let mut lobby_sub = hub.subscribe([lobby()]);
+    let mut other_sub = hub.subscribe(["room:other".to_owned()]);
+
+    // As another process's relay notifies it (the relay listens once connected).
+    sqlx::query("SELECT pg_notify($1, '!1')")
+        .bind(DEFAULT_CHANNEL)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for sub in [&mut lobby_sub, &mut other_sub] {
+        let told = tokio::time::timeout(Duration::from_secs(5), sub.recv())
+            .await
+            .expect("the subscriber was not told of the loss");
+        assert_eq!(told, Err(RecvError::Missed(1)));
+    }
+    quiet(&mut lobby_sub).await;
+    drop((lobby_sub, other_sub, hub));
+    pool.close().await;
+}
+
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
 async fn a_hub_without_a_relay_behaves_as_before(_: PgPoolOptions, options: PgConnectOptions) {
     let pool = pool(options).await;
     let mut watch = PgListener::connect_with(&pool).await.unwrap();

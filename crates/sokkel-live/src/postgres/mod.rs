@@ -44,7 +44,8 @@
 //! old ones. Size the pool for them.
 //!
 //! The queue holds 4096 frames. Should the database fall that far behind,
-//! further messages are not relayed, and the relay logs how many it lost.
+//! further messages are not relayed: the relay logs how many it lost and
+//! tells the other processes (see "Lost messages", below).
 //!
 //! # Messages over 8000 bytes
 //!
@@ -73,10 +74,18 @@
 //! misses a message ([`RecvError::Missed`](crate::RecvError::Missed)), and
 //! a connection served with the default
 //! [`Behind::Close`](crate::socket::Behind::Close) closes, so its client
-//! reconnects for what is current. A send that fails (the database
-//! restarting) loses that batch for every other process, which cannot
-//! know; the relay logs it, and a client that must not miss a change also
-//! asks for what is current from time to time.
+//! reconnects for what is current.
+//!
+//! # Lost messages
+//!
+//! Messages a relay could not send (its queue full, or a send that failed,
+//! as when the database restarts) are lost to every other process. The
+//! relay then notifies that on the channel, once it can, and every other
+//! relay that hears it tells its hub ([`Inbox::lost`]) as for a lost
+//! connection, so their clients reconnect for what is current. A client
+//! that must not miss a change still asks for what is current from time
+//! to time: a notice sent while the other process's own connection was
+//! down is not received either, though that loss is told by itself.
 //!
 //! # Throughput
 //!
@@ -172,6 +181,10 @@ const CHANNEL_MAX: usize = 63;
 /// How long the listener waits after a failure, at first and at most.
 const RETRY_FIRST: Duration = Duration::from_millis(100);
 const RETRY_MOST: Duration = Duration::from_secs(10);
+
+/// Tells the other relays on the channel that messages this one sent were
+/// lost: `!` and the relay's id.
+const LOST: &str = "SELECT pg_notify($1, '!' || $2)";
 
 /// Sends a batch of frames, in order, in one statement: each as its
 /// payload, or stored and its id notified when it is too big.
@@ -398,6 +411,8 @@ async fn send(
     let mut sweep = tokio::time::interval(keep.max(Duration::from_millis(100)));
     sweep.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut frames = Vec::with_capacity(BATCH);
+    // Messages were lost and the other relays not yet told.
+    let mut owed = false;
     loop {
         tokio::select! {
             received = queue.recv_many(&mut frames, BATCH) => {
@@ -414,12 +429,17 @@ async fn send(
                         .await;
                     if let Err(e) = sent {
                         tracing::warn!(error = %e, messages = batch.len(), "relaying messages failed: they were not relayed");
+                        owed = true;
                     }
                 }
                 frames.clear();
                 let lost = dropped.swap(0, Ordering::Relaxed);
                 if lost > 0 {
                     tracing::warn!(messages = lost, "the relay's queue was full: messages were not relayed");
+                    owed = true;
+                }
+                if owed {
+                    owed = !tell_lost(&pool, &channel, relay).await;
                 }
             }
             _ = sweep.tick() => {
@@ -432,9 +452,32 @@ async fn send(
                 if let Err(e) = swept {
                     tracing::warn!(error = %e, "deleting the relay's old stored messages failed");
                 }
+                // Messages dropped since the last batch, with nothing queued after them.
+                if dropped.load(Ordering::Relaxed) > 0 {
+                    let lost = dropped.swap(0, Ordering::Relaxed);
+                    tracing::warn!(messages = lost, "the relay's queue was full: messages were not relayed");
+                    owed = true;
+                }
+                if owed {
+                    owed = !tell_lost(&pool, &channel, relay).await;
+                }
             }
         }
     }
+}
+
+/// Tell the other relays on the channel that messages this one sent were
+/// lost; whether that was sent.
+async fn tell_lost(pool: &PgPool, channel: &str, relay: u64) -> bool {
+    let told = sqlx::query(LOST)
+        .bind(channel)
+        .bind(relay.to_string())
+        .execute(pool)
+        .await;
+    if let Err(e) = &told {
+        tracing::warn!(error = %e, "telling the other relays of lost messages failed: it is tried again");
+    }
+    told.is_ok()
 }
 
 /// The runs of `frames` in which no frame repeats: Postgres delivers
@@ -524,6 +567,16 @@ fn told(inbox: &Inbox) {
 async fn arrive(pool: &PgPool, relay: u64, inbox: &Inbox, payload: &str) {
     let delivered = if let Some(frame) = payload.strip_prefix('=') {
         inbox.deliver(frame)
+    } else if let Some(by) = payload.strip_prefix('!') {
+        // Another relay lost messages it sent: this hub's subscribers missed them.
+        if by.parse::<u64>().is_ok_and(|by| by != relay) {
+            let subscribers = inbox.lost();
+            tracing::warn!(
+                subscribers,
+                "another relay lost messages it sent: the subscribers were told"
+            );
+        }
+        return;
     } else if let Some((by, id)) = stored(payload) {
         if by == relay {
             return;
