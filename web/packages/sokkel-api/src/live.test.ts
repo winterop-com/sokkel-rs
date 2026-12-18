@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test'
 
 import { backoff, connectLive, type LiveEnvelope, type LiveOptions, type LiveSocket, type LiveStatus } from './live'
 import { openFeed, type Rendered } from './live-feed'
@@ -43,6 +43,13 @@ class FakeSocket implements LiveSocket {
     /** The connection drops. */
     drop() {
         this.close()
+    }
+
+    /** The server closes the connection with `code`. */
+    closedBy(code: number) {
+        this.closed = true
+        this.readyState = 3
+        this.onclose?.({ code })
     }
 }
 
@@ -133,6 +140,41 @@ describe('connectLive', () => {
         expect(sockets.at(-1)?.sent).toEqual([])
         sockets.at(-1)?.open()
         expect(sockets.at(-1)?.sent).toEqual([{ type: 'auth', token: 'secret' }])
+    })
+
+    test('after a close every client may get at once, the first pause is spread', () => {
+        const random = spyOn(Math, 'random').mockReturnValue(0.5)
+        try {
+            const live = connect({ spread: 4_000 })
+            signIn().closedBy(1013)
+            jest.advanceTimersByTime(2_499)
+            expect(sockets).toHaveLength(1)
+            jest.advanceTimersByTime(1)
+            expect(sockets).toHaveLength(2)
+            // Ready again, then a server stopping: spread again.
+            signIn().closedBy(1001)
+            jest.advanceTimersByTime(2_499)
+            expect(sockets).toHaveLength(2)
+            jest.advanceTimersByTime(1)
+            expect(sockets).toHaveLength(3)
+            // A drop with another code is not, and neither is the next pause after a spread one.
+            signIn().closedBy(1006)
+            jest.advanceTimersByTime(500)
+            expect(sockets).toHaveLength(4)
+            signIn().closedBy(1013)
+            jest.advanceTimersByTime(2_499)
+            expect(sockets).toHaveLength(4)
+            jest.advanceTimersByTime(1)
+            expect(sockets).toHaveLength(5)
+            sockets.at(-1)?.drop()
+            jest.advanceTimersByTime(999)
+            expect(sockets).toHaveLength(5)
+            jest.advanceTimersByTime(1)
+            expect(sockets).toHaveLength(6)
+            live.close()
+        } finally {
+            random.mockRestore()
+        }
     })
 
     test('an error closes the socket and reconnects', () => {

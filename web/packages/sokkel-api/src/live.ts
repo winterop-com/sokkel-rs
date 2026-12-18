@@ -120,6 +120,13 @@ export interface LiveOptions<In extends LiveIn, Out extends LiveOut> {
     maxDelay?: number
     /** How far a pause may stray from its length, as a share of it, so many clients do not return at once; 0.25 by default. */
     jitter?: number
+    /**
+     * After a close the server may send every client at once, going away (1001, a server stopping) or
+     * behind (1013, which a server sends all of its clients when it lost messages itself), the first
+     * pause is longer by a random time up to this many milliseconds, so they return spread out rather
+     * than together; 5 000 by default, 0 for none.
+     */
+    spread?: number
     /** Opens a socket; `new WebSocket(url)` by default. */
     socket?: LiveSocketFactory
 }
@@ -150,6 +157,12 @@ export interface LiveConnection<Out extends LiveOut> {
 export function liveUrl(path: string): string {
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
     return `${scheme}://${location.host}${path}`
+}
+
+/** Whether a close event carries a code a server may send all of its clients at once: 1001 or 1013. */
+function closedTogether(event: unknown): boolean {
+    const code = typeof event === 'object' && event !== null && 'code' in event ? event.code : undefined
+    return code === 1001 || code === 1013
 }
 
 /**
@@ -196,6 +209,7 @@ function refusedByDefault(message: LiveIn, envelope: boolean): boolean {
  */
 export function connectLive<In extends LiveIn, Out extends LiveOut>(options: LiveOptions<In, Out>): LiveConnection<Out> {
     const delays = { minDelay: options.minDelay ?? 500, maxDelay: options.maxDelay ?? 15_000, jitter: options.jitter ?? 0.25 }
+    const spread = options.spread ?? 5_000
     const makeSocket: LiveSocketFactory = options.socket ?? ((url) => new WebSocket(url) as unknown as LiveSocket)
     const envelope = options.envelope ?? false
     const isReady = options.isReady ?? ((message: In) => kindOf(message, envelope) === 'ready')
@@ -211,6 +225,8 @@ export function connectLive<In extends LiveIn, Out extends LiveOut>(options: Liv
     let ready = false
     let stopped = false
     let attempt = 0
+    /** Whether the last socket was closed with a code the server may send every client at once. */
+    let together = false
     let retryTimer: ReturnType<typeof setTimeout> | undefined
     let heartbeatTimer: ReturnType<typeof setInterval> | undefined
     let silenceTimer: ReturnType<typeof setTimeout> | undefined
@@ -265,7 +281,8 @@ export function connectLive<In extends LiveIn, Out extends LiveOut>(options: Liv
     const retry = () => {
         if (stopped) return
         setStatus('connecting')
-        const pause = backoff(attempt, delays)
+        const pause = backoff(attempt, delays) + (together && attempt === 0 ? Math.random() * spread : 0)
+        together = false
         attempt += 1
         retryTimer = setTimeout(open, pause)
     }
@@ -318,7 +335,10 @@ export function connectLive<In extends LiveIn, Out extends LiveOut>(options: Liv
             // A token the server refuses will not get better by trying again.
             if (isRefused(message)) stop()
         }
-        ws.onclose = () => lost(ws)
+        ws.onclose = (event) => {
+            if (socket === ws) together = closedTogether(event)
+            lost(ws)
+        }
         ws.onerror = () => ws.close()
     }
 
