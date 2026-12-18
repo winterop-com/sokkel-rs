@@ -1,6 +1,6 @@
 {
     "name": "@winterop-com/sokkel-api",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "description": "The client half of a sokkel server's API: a typed fetch client, problem+json errors, sessions, the live feed, languages and word catalogs, money.",
     "license": "SEE LICENSE IN LICENSE",
     "repository": {
