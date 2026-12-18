@@ -67,7 +67,8 @@
 //! as JSON; a longer one is not received from the other processes.
 //!
 //! Every process on a channel runs a relay that announces what it watches
-//! (sokkel-live 0.2.7 or later): one that does not is sent nothing.
+//! (release 0.3.0 or later, sokkel-live 0.2.0): one that does not is sent
+//! nothing, so every process on a channel is upgraded at once.
 //!
 //! # Messages over 8000 bytes
 //!
