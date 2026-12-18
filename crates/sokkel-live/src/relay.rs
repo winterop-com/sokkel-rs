@@ -26,16 +26,22 @@ use serde::{Deserialize, Serialize};
 /// message broker, Redis's publish and subscribe) implements the two
 /// methods, and the hub is unchanged.
 ///
+/// A relay may send only what another process watches: the hub tells it
+/// which topics it holds ([`watch`](Relay::watch) and
+/// [`unwatch`](Relay::unwatch)) and hands it each frame with its topic
+/// ([`send_on`](Relay::send_on)). One that ignores them sends everything,
+/// which is correct and costs more.
+///
 /// A relay that knows it missed frames meant for its hub (a connection
-/// that dropped and was made again) says so with [`Inbox::lost`]: every
-/// subscriber of that hub then misses a message
-/// ([`RecvError::Missed`](crate::RecvError::Missed)), and a connection
-/// served with [`Behind::Close`](crate::socket::Behind::Close), the
-/// default, closes, so its client reconnects for what is current. Frames
-/// a relay fails to send (a queue that was full, a database that did not
-/// answer) are lost to the other processes without their knowing: the
-/// relay reports those itself (a log), and a client that must not miss
-/// anything also asks for what is current from time to time.
+/// that dropped and was made again) says so with [`Inbox::lost`], or with
+/// [`Inbox::lost_on`] when it knows their topics: those subscribers then
+/// miss a message ([`RecvError::Missed`](crate::RecvError::Missed)), and a
+/// connection served with [`Behind::Close`](crate::socket::Behind::Close),
+/// the default, closes, so its client reconnects for what is current. A
+/// relay whose own frames were lost (a queue that was full, a database
+/// that did not answer) tells the others, as the relay on Postgres does,
+/// or at least logs it; a client that must not miss anything also asks
+/// for what is current from time to time.
 ///
 /// A relay in one process, delivering at once, connects hubs as several
 /// servers would be:
@@ -97,6 +103,30 @@ pub trait Relay: Send + Sync + 'static {
     /// ```
     fn send(&self, frame: String);
 
+    /// Send `frame`, a message published on `topic` (the topic as JSON), as
+    /// [`send`](Relay::send) does. The hub calls this one; a relay that sends
+    /// only what another process watches reads the topic here. By default
+    /// it sends the frame whatever its topic.
+    fn send_on(&self, topic: &str, frame: String) {
+        let _ = topic;
+        self.send(frame);
+    }
+
+    /// The hub has its first subscriber to `topic` (the topic as JSON): a
+    /// relay that sends only what is watched tells the other processes, so
+    /// they send this one its messages. Called in order with
+    /// [`unwatch`](Relay::unwatch) for each topic, so it must not wait. By
+    /// default it does nothing.
+    fn watch(&self, topic: &str) {
+        let _ = topic;
+    }
+
+    /// The hub's last subscriber to `topic` (the topic as JSON) has gone. By
+    /// default it does nothing.
+    fn unwatch(&self, topic: &str) {
+        let _ = topic;
+    }
+
     /// Bring every frame sent on the relay from now on, by any process, to
     /// `inbox`, until the relay is dropped. Called once, by the hub the
     /// relay is given to ([`Hub::relayed`](crate::Hub::relayed)), before
@@ -154,6 +184,7 @@ pub struct Inbox {
 pub(crate) trait Receive: Send + Sync {
     fn receive(&self, frame: &str) -> Result<usize, serde_json::Error>;
     fn lost(&self) -> usize;
+    fn lost_on(&self, topics: &[&str]) -> usize;
     fn is_closed(&self) -> bool;
 }
 
@@ -222,6 +253,36 @@ impl Inbox {
     /// ```
     pub fn lost(&self) -> usize {
         self.hub.lost()
+    }
+
+    /// Tell the hub that frames on `topics` (each topic as JSON) were lost,
+    /// and say how many subscribers were told: those of any of the topics,
+    /// each once, as with [`lost`](Inbox::lost). A topic the hub cannot
+    /// read, or holds no subscriber to, is passed over.
+    ///
+    /// ```
+    /// # use std::sync::{Arc, Mutex};
+    /// # use sokkel_live::{Hub, Inbox, Relay, TryRecvError};
+    /// # #[derive(Clone, Default)]
+    /// # struct Held(Arc<Mutex<Option<Inbox>>>);
+    /// # impl Relay for Held {
+    /// #     fn send(&self, _: String) {}
+    /// #     fn start(&self, inbox: Inbox) { *self.0.lock().unwrap() = Some(inbox); }
+    /// # }
+    /// # let held = Held::default();
+    /// let hub: Hub<String, u32> = Hub::relayed(8, held.clone());
+    /// let mut news = hub.subscribe(["news".to_owned()]);
+    /// let mut both = hub.subscribe(["news".to_owned(), "sport".to_owned()]);
+    /// let mut sport = hub.subscribe(["sport".to_owned()]);
+    ///
+    /// let inbox = held.0.lock().unwrap().take().unwrap();
+    /// assert_eq!(inbox.lost_on(&[r#""news""#, r#""weather""#]), 2);
+    /// assert_eq!(news.try_recv(), Err(TryRecvError::Missed(1)));
+    /// assert_eq!(both.try_recv(), Err(TryRecvError::Missed(1)));
+    /// assert_eq!(sport.try_recv(), Err(TryRecvError::Empty));
+    /// ```
+    pub fn lost_on(&self, topics: &[&str]) -> usize {
+        self.hub.lost_on(topics)
     }
 
     /// Whether the hub is closed, or gone: a relay's task may then stop.

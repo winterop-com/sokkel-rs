@@ -178,40 +178,75 @@ async fn a_dropped_listen_connection_is_made_again_and_its_subscribers_told(
 }
 
 #[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
-async fn messages_a_relay_could_not_queue_are_told_to_the_others(
+async fn messages_a_relay_could_not_queue_are_told_to_the_others_by_topic(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
     let pool = pool(options).await;
+    let mut watch = PgListener::connect_with(&pool).await.unwrap();
+    watch.listen(DEFAULT_CHANNEL).await.unwrap();
     let (east, west) = (relayed(&pool).await, relayed(&pool).await);
     let mut on_west = west.subscribe([lobby()]);
-    let mut on_east = east.subscribe([lobby()]);
+    // Watched on west, so east sends it, and not read.
+    let _flood_on_west = west.subscribe(["room:flood".to_owned()]);
     east.publish(&lobby(), "before".to_owned());
     assert_eq!(next(&mut on_west).await, (1, "before".to_owned()));
-    assert_eq!(next(&mut on_east).await, (1, "before".to_owned()));
 
-    // Far more than the relay's queue holds, at once, on a room nobody in
-    // the lobby hears: what does not fit is lost to the other process.
+    // Far more than the relay's queue holds, at once: what does not fit is
+    // lost to the other process, and the notice names the room.
     for n in 0..50_000 {
         east.publish(&"room:flood".to_owned(), n.to_string());
     }
+    let notice = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let n = watch.recv().await.unwrap();
+            if n.payload().starts_with('!') {
+                return n.payload().to_owned();
+            }
+        }
+    })
+    .await
+    .expect("no notice of the loss");
+    assert!(notice.ends_with(r#":["room:flood"]"#), "{notice}");
 
-    // West's lobby missed none of its own messages, but the other relay
-    // lost some: its subscribers are told, as for a lost connection.
-    let told = tokio::time::timeout(Duration::from_secs(10), on_west.recv())
-        .await
-        .expect("the subscriber was not told of the loss");
-    assert_eq!(told, Err(RecvError::Missed(1)));
+    // The lobby lost nothing, so its subscriber is not told.
+    quiet(&mut on_west).await;
     east.publish(&lobby(), "after".to_owned());
     assert_eq!(next(&mut on_west).await, (2, "after".to_owned()));
-    // The relay that lost them is not told of its own loss: its hub had them.
-    assert_eq!(next(&mut on_east).await, (2, "after".to_owned()));
-    drop((on_west, on_east, east, west));
+    drop((on_west, east, west, watch));
     pool.close().await;
 }
 
 #[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
-async fn a_notice_of_lost_messages_from_another_relay_is_missed_by_every_subscriber(
+async fn a_notice_of_lost_messages_on_topics_is_missed_by_their_subscribers_only(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = pool(options).await;
+    let hub = relayed(&pool).await;
+    let mut lobby_sub = hub.subscribe([lobby()]);
+    let mut other_sub = hub.subscribe(["room:other".to_owned()]);
+    let mut both = hub.subscribe([lobby(), "room:other".to_owned()]);
+
+    sqlx::query("SELECT pg_notify($1, '!1:[\"room:lobby\",\"room:none\"]')")
+        .bind(DEFAULT_CHANNEL)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for sub in [&mut lobby_sub, &mut both] {
+        let told = tokio::time::timeout(Duration::from_secs(5), sub.recv())
+            .await
+            .expect("the subscriber was not told of the loss");
+        assert_eq!(told, Err(RecvError::Missed(1)), "told once");
+    }
+    quiet(&mut other_sub).await;
+    quiet(&mut both).await;
+    drop((lobby_sub, other_sub, both, hub));
+    pool.close().await;
+}
+
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn a_notice_of_lost_messages_on_every_topic_is_missed_by_every_subscriber(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
@@ -237,19 +272,36 @@ async fn a_notice_of_lost_messages_from_another_relay_is_missed_by_every_subscri
     pool.close().await;
 }
 
+/// The next frame notified on the channel within `within`, skipping what
+/// the relays tell each other.
+async fn next_frame(watch: &mut PgListener, within: Duration) -> Option<String> {
+    tokio::time::timeout(within, async {
+        loop {
+            let n = watch.recv().await.unwrap();
+            if n.payload().starts_with(['=', '@']) {
+                return n.payload().to_owned();
+            }
+        }
+    })
+    .await
+    .ok()
+}
+
 #[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
 async fn a_hub_without_a_relay_behaves_as_before(_: PgPoolOptions, options: PgConnectOptions) {
     let pool = pool(options).await;
     let mut watch = PgListener::connect_with(&pool).await.unwrap();
     watch.listen(DEFAULT_CHANNEL).await.unwrap();
-    let relayed = relayed(&pool).await;
+    let relayed_hub = relayed(&pool).await;
+    let elsewhere = relayed(&pool).await;
+    let mut on_elsewhere = elsewhere.subscribe([lobby()]);
 
     // Neither Serialize nor Deserialize: a hub alone needs neither.
     #[derive(Clone, Debug, PartialEq)]
     struct Local(u32);
     let alone = Hub::<String, Local>::new(8);
     let mut sub = alone.subscribe([lobby()]);
-    let mut beside = relayed.subscribe([lobby()]);
+    let mut beside = relayed_hub.subscribe([lobby()]);
 
     assert_eq!(alone.publish(&lobby(), Local(1)), 1);
     assert_eq!(alone.publish(&lobby(), Local(2)), 1);
@@ -261,16 +313,179 @@ async fn a_hub_without_a_relay_behaves_as_before(_: PgPoolOptions, options: PgCo
         [(1, Local(1)), (2, Local(2))]
     );
 
-    // Nothing of it went to the database, nor to the relayed hub.
-    let heard = tokio::time::timeout(Duration::from_millis(300), watch.recv()).await;
-    assert!(heard.is_err(), "the hub without a relay notified");
+    // Nothing of it went to the database, nor to the relayed hubs.
+    let heard = next_frame(&mut watch, Duration::from_millis(300)).await;
+    assert!(
+        heard.is_none(),
+        "the hub without a relay notified: {heard:?}"
+    );
     assert_eq!(beside.try_recv(), Err(TryRecvError::Empty));
 
-    // And the relayed hub's own publish is heard on the channel.
-    relayed.publish(&lobby(), "relayed".to_owned());
-    let heard = tokio::time::timeout(Duration::from_secs(5), watch.recv()).await;
-    assert!(heard.unwrap().unwrap().payload().contains("relayed"));
-    drop((sub, beside, alone, relayed, watch));
+    // And the relayed hub's own publish, watched elsewhere, is heard on the
+    // channel.
+    relayed_hub.publish(&lobby(), "relayed".to_owned());
+    let heard = next_frame(&mut watch, Duration::from_secs(5)).await;
+    assert!(heard.unwrap().contains("relayed"));
+    assert_eq!(next(&mut on_elsewhere).await, (1, "relayed".to_owned()));
+    drop((
+        sub,
+        beside,
+        on_elsewhere,
+        alone,
+        relayed_hub,
+        elsewhere,
+        watch,
+    ));
+    pool.close().await;
+}
+
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn a_relay_sends_only_what_another_process_watches(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = pool(options).await;
+    let mut watch = PgListener::connect_with(&pool).await.unwrap();
+    watch.listen(DEFAULT_CHANNEL).await.unwrap();
+    let (east, west) = (relayed(&pool).await, relayed(&pool).await);
+    let mut on_east = east.subscribe([lobby()]);
+
+    // Watched on east only: east's own subscribers get it, the channel not.
+    east.publish(&lobby(), "mine".to_owned());
+    assert_eq!(next(&mut on_east).await, (1, "mine".to_owned()));
+    let heard = next_frame(&mut watch, Duration::from_millis(500)).await;
+    assert!(
+        heard.is_none(),
+        "sent though nobody else watches: {heard:?}"
+    );
+
+    // Once west watches the room, east sends it; what east held for want of
+    // a watcher is two seconds old by then, so dropped.
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let mut on_west = west.subscribe([lobby()]);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    east.publish(&lobby(), "ours".to_owned());
+    assert_eq!(next(&mut on_west).await, (1, "ours".to_owned()));
+    assert!(
+        next_frame(&mut watch, Duration::from_secs(5))
+            .await
+            .is_some()
+    );
+
+    // And when west no longer does, no longer.
+    drop(on_west);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    while next_frame(&mut watch, Duration::from_millis(100))
+        .await
+        .is_some()
+    {}
+    east.publish(&lobby(), "mine again".to_owned());
+    let heard = next_frame(&mut watch, Duration::from_millis(500)).await;
+    assert!(
+        heard.is_none(),
+        "sent after the other stopped watching: {heard:?}"
+    );
+    drop((on_east, east, west, watch));
+    pool.close().await;
+}
+
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn a_message_sent_as_another_process_starts_to_watch_reaches_it(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = pool(options).await;
+    let (east, west) = (relayed(&pool).await, relayed(&pool).await);
+    // Subscribed on west and published on east at once: east has not yet
+    // heard west watches, so it holds the message, and sends it when it
+    // hears.
+    let mut on_west = west.subscribe([lobby()]);
+    east.publish(&lobby(), "at once".to_owned());
+    assert_eq!(next(&mut on_west).await, (1, "at once".to_owned()));
+    quiet(&mut on_west).await;
+    drop((on_west, east, west));
+    pool.close().await;
+}
+
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn a_relay_reads_what_the_others_watch_when_it_starts(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = pool(options).await;
+    let west = relayed(&pool).await;
+    let mut on_west = west.subscribe([lobby()]);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // Started after west announced: it reads the table.
+    let east = relayed(&pool).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    east.publish(&lobby(), "late".to_owned());
+    assert_eq!(next(&mut on_west).await, (1, "late".to_owned()));
+    drop((on_west, east, west));
+    pool.close().await;
+}
+
+async fn interest_rows(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM sokkel_live_interest")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn a_relay_that_stops_takes_its_interest_with_it(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = pool(options).await;
+    let west = relayed(&pool).await;
+    let on_west = west.subscribe([lobby(), "room:other".to_owned()]);
+    let waited = Instant::now();
+    while interest_rows(&pool).await < 2 {
+        assert!(waited.elapsed() < Duration::from_secs(5), "never announced");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    drop((on_west, west));
+    let waited = Instant::now();
+    while interest_rows(&pool).await > 0 {
+        assert!(waited.elapsed() < Duration::from_secs(5), "never withdrawn");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    pool.close().await;
+}
+
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn a_relay_not_heard_from_is_forgotten(_: PgPoolOptions, options: PgConnectOptions) {
+    let pool = pool(options).await;
+    // A relay that died without a word: its interest is left behind, and
+    // it was last seen long ago.
+    for statement in [
+        "INSERT INTO sokkel_live_relays (channel, relay, seen_at) VALUES ($1, '7', now() - interval '1 hour')",
+        "INSERT INTO sokkel_live_interest (channel, relay, topic) VALUES ($1, '7', '\"room:lobby\"')",
+    ] {
+        sqlx::query(statement)
+            .bind(DEFAULT_CHANNEL)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let living = Hub::<String, String>::relayed(
+        64,
+        PgRelay::connect(&pool, DEFAULT_CHANNEL)
+            .await
+            .unwrap()
+            .keep(Duration::from_millis(200)),
+    );
+    let waited = Instant::now();
+    while interest_rows(&pool).await > 0 {
+        assert!(
+            waited.elapsed() < Duration::from_secs(5),
+            "the dead relay was not forgotten"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    drop(living);
     pool.close().await;
 }
 

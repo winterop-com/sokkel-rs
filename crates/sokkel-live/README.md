@@ -147,9 +147,15 @@ let hub: Hub<String, Message> = Hub::relayed(64, relay);
   Once it listens again, the relay tells the hub (`Inbox::lost`): every
   subscriber there misses a message, and its connection closes with
   `behind`, so the client reconnects for what is current.
+- **Only what another server watches.** A relay sends a message only when
+  another server's hub has a subscriber to its topic: each relay keeps its
+  hub's topics in a table and notifies the changes, and holds a message
+  nobody else watches for two seconds, in case a subscriber elsewhere has
+  just come. Every server on a channel runs 0.2.7 or later.
 - **Lost messages are told.** Messages a relay could not send (its queue
   of 4096 full, or a send that failed) are lost to the other servers; the
-  relay notifies that once it can, and each other server's hub is told as
+  relay notifies that at most every five seconds, naming their topics,
+  and the subscribers of those topics on the other servers are told as
   for a lost connection. A client that must not miss a change still asks
   for what is current from time to time.
 - **Postgres specifics.** One channel, its name the application's. A
