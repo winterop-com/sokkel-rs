@@ -1,6 +1,6 @@
 [package]
 name = "sokkel-problems"
-version = "0.1.0"
+version.workspace = true
 description = "HTTP API errors as RFC 9457 problem details: a status, a stable code to branch on, a message, field errors; axum responses and an OpenAPI schema"
 keywords = ["rfc9457", "problem-details", "axum", "error", "http"]
 categories = ["web-programming::http-server"]

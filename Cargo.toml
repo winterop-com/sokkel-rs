@@ -3,13 +3,16 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
+# One version for every crate and for @winterop-com/sokkel-api (web/packages/sokkel-api): the
+# release's, so tag v0.3.0 holds 0.3.0 throughout. `make versions-check` fails when they differ.
+version = "0.3.0"
 edition = "2024"
 license = "LicenseRef-Proprietary"
 publish = false
 
-# What more than one crate depends on, at one version. Each crate keeps a version of its own.
+# What more than one crate depends on, at one version.
 [workspace.dependencies]
-sokkel-settings-derive = { path = "crates/sokkel-settings-derive", version = "0.1.0" }
+sokkel-settings-derive = { path = "crates/sokkel-settings-derive" }
 
 axum = { version = "0.8", features = ["ws", "macros"] }
 opentelemetry = "0.33"

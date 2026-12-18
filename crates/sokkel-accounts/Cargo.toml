@@ -1,6 +1,6 @@
 [package]
 name = "sokkel-accounts"
-version = "0.1.0"
+version.workspace = true
 description = "Accounts for HTTP services: normalized emails, password rules and argon2id hashing, opaque sessions stored hashed, sign-in lockout, app-defined roles and a first-run claim, with Postgres storage and an axum extractor"
 keywords = ["accounts", "authentication", "sessions", "argon2", "axum"]
 categories = ["authentication", "web-programming::http-server", "database"]

@@ -1,6 +1,6 @@
 [package]
 name = "sokkel-roads"
-version = "0.1.0"
+version.workspace = true
 description = "Street graphs from OpenStreetMap: shortest and fastest routes by A*, snapping to streets, street names, a compact file format, and an Overpass fetcher"
 keywords = ["openstreetmap", "routing", "astar", "geo", "overpass"]
 categories = ["science::geo", "algorithms"]

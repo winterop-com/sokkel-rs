@@ -50,7 +50,7 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 
 ## Upgrading to 0.3.0
 
-The live relay sends a server only what it watches (sokkel-live 0.2.0). Two things change:
+The live relay sends a server only what it watches. Two things change:
 
 - **Upgrade every server at once.** A server on an older release never says what it watches,
   so the servers on 0.3.0 send its clients nothing from theirs. Stop them all, upgrade, start

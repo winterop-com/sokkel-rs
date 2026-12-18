@@ -1,6 +1,6 @@
 [package]
 name = "sokkel-money"
-version = "0.1.0"
+version.workspace = true
 description = "Money as integer minor units of an ISO 4217 currency: arithmetic that refuses mixed currencies, splits that add up, basis points, formatting"
 keywords = ["money", "currency", "iso4217", "decimal", "finance"]
 categories = ["finance", "value-formatting"]
