@@ -21,8 +21,11 @@ each crate does.
   a refusal is a value.
 - **A crate that keeps data owns its tables and its migration history** (`_sokkel_<crate>_migrations`),
   and is tested against the real Postgres (`#[sqlx::test]`, a fresh database per test).
-- **Each crate has a version of its own**, `0.1.0` for now, and `publish = false` until the owner
-  decides to publish. Products depend on a tag of this repository.
+- **One version for everything**: every crate (`version.workspace = true`) and
+  `@winterop-com/sokkel-api` carry the release's version, set in `[workspace.package]` and in the
+  package's `package.json`. A release bumps both and tags `v<version>`; `make versions-check`
+  (part of `make check`) fails when they differ. `publish = false` until the owner decides to
+  publish; products depend on a tag of this repository.
 
 ## The template
 

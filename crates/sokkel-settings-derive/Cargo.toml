@@ -1,6 +1,6 @@
 [package]
 name = "sokkel-settings-derive"
-version = "0.1.0"
+version.workspace = true
 description = "The derive macro for sokkel-settings"
 keywords = ["settings", "configuration", "derive"]
 categories = ["config"]

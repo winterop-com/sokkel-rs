@@ -1,6 +1,6 @@
 [package]
 name = "sokkel-ledger"
-version = "0.1.0"
+version.workspace = true
 description = "Double-entry books on sokkel-money: accounts the program names, entries that cannot be built unbalanced, balances, statements and reversals, with Postgres storage"
 keywords = ["ledger", "accounting", "double-entry", "money", "postgres"]
 categories = ["finance", "database"]

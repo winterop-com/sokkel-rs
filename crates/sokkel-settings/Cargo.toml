@@ -1,6 +1,6 @@
 [package]
 name = "sokkel-settings"
-version = "0.1.0"
+version.workspace = true
 description = "Typed settings from defaults, TOML or YAML files, .env files and environment variables, with provenance"
 keywords = ["settings", "configuration", "config", "env", "dotenv"]
 categories = ["config"]

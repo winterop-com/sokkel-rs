@@ -43,8 +43,12 @@ web: ## Install the web package's dependencies
 web-check: ## Type-check, lint and test @winterop-com/sokkel-api
 	cd web && bun run check
 
+.PHONY: versions-check
+versions-check: ## Fail unless every crate and sokkel-api carry the workspace's version
+	@scripts/versions-check.sh
+
 .PHONY: check
-check: fmt-check lint doc test web-check ## Everything CI runs
+check: versions-check fmt-check lint doc test web-check ## Everything CI runs
 
 .PHONY: template-check
 template-check: db ## Make a project from templates/sokkel-app and run its make check (not part of check)

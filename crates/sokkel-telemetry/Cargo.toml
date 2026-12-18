@@ -1,6 +1,6 @@
 [package]
 name = "sokkel-telemetry"
-version = "0.1.0"
+version.workspace = true
 description = "Logs, traces and metrics set up once: a log on stderr, and OpenTelemetry over OTLP when an endpoint is set"
 keywords = ["telemetry", "opentelemetry", "tracing", "metrics", "otlp"]
 categories = ["development-tools::debugging"]
