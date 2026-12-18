@@ -361,6 +361,8 @@ where
     /// # #[derive(Clone, Default)]
     /// # struct Wire(Arc<Mutex<Vec<Inbox>>>);
     /// # impl Relay for Wire {
+    /// # fn watch(&self, _: &str) {}
+    /// # fn unwatch(&self, _: &str) {}
     /// #     fn send(&self, frame: String) {
     /// #         for inbox in self.0.lock().unwrap().iter() { let _ = inbox.deliver(&frame); }
     /// #     }
@@ -974,6 +976,8 @@ mod tests {
     }
 
     impl Relay for Wire {
+        fn watch(&self, _: &str) {}
+        fn unwatch(&self, _: &str) {}
         fn send(&self, frame: String) {
             for inbox in lock(&self.inboxes).iter() {
                 inbox.deliver(&frame).unwrap();
