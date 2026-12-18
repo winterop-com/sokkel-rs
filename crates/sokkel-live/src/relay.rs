@@ -55,6 +55,10 @@ use serde::{Deserialize, Serialize};
 /// struct Wire(Arc<Mutex<Vec<Inbox>>>);
 ///
 /// impl Relay for Wire {
+///     // Every frame goes everywhere: nothing to tell of what is watched.
+///     fn watch(&self, _: &str) {}
+///     fn unwatch(&self, _: &str) {}
+///
 ///     fn send(&self, frame: String) {
 ///         for inbox in self.0.lock().unwrap().iter() {
 ///             let _ = inbox.deliver(&frame);
@@ -94,6 +98,8 @@ pub trait Relay: Send + Sync + 'static {
     /// # use sokkel_live::{Inbox, Relay};
     /// # struct Queued(tokio::sync::mpsc::Sender<String>);
     /// # impl Relay for Queued {
+    /// # fn watch(&self, _: &str) {}
+    /// # fn unwatch(&self, _: &str) {}
     /// fn send(&self, frame: String) {
     ///     // The relay's task sends what is queued; a full queue loses the frame.
     ///     let _ = self.0.try_send(frame);
@@ -106,7 +112,8 @@ pub trait Relay: Send + Sync + 'static {
     /// Send `frame`, a message published on `topic` (the topic as JSON), as
     /// [`send`](Relay::send) does. The hub calls this one; a relay that sends
     /// only what another process watches reads the topic here. By default
-    /// it sends the frame whatever its topic.
+    /// it sends the frame whatever its topic, which is never wrong, only
+    /// more than needed: a relay that wraps another passes this on too.
     fn send_on(&self, topic: &str, frame: String) {
         let _ = topic;
         self.send(frame);
@@ -115,17 +122,17 @@ pub trait Relay: Send + Sync + 'static {
     /// The hub has its first subscriber to `topic` (the topic as JSON): a
     /// relay that sends only what is watched tells the other processes, so
     /// they send this one its messages. Called in order with
-    /// [`unwatch`](Relay::unwatch) for each topic, so it must not wait. By
-    /// default it does nothing.
-    fn watch(&self, topic: &str) {
-        let _ = topic;
-    }
+    /// [`unwatch`](Relay::unwatch) for each topic, so it must not wait.
+    ///
+    /// No default: a relay that wraps another (to hold frames while it
+    /// connects, say) must pass this on, or the processes that send only
+    /// what is watched would send its hub nothing. One that carries every
+    /// frame everywhere does nothing here.
+    fn watch(&self, topic: &str);
 
-    /// The hub's last subscriber to `topic` (the topic as JSON) has gone. By
-    /// default it does nothing.
-    fn unwatch(&self, topic: &str) {
-        let _ = topic;
-    }
+    /// The hub's last subscriber to `topic` (the topic as JSON) has gone.
+    /// Passed on as [`watch`](Relay::watch) is.
+    fn unwatch(&self, topic: &str);
 
     /// Bring every frame sent on the relay from now on, by any process, to
     /// `inbox`, until the relay is dropped. Called once, by the hub the
@@ -137,6 +144,8 @@ pub trait Relay: Send + Sync + 'static {
     /// # use sokkel_live::{Inbox, Relay};
     /// # struct Keeps(Mutex<Option<Inbox>>);
     /// # impl Relay for Keeps {
+    /// # fn watch(&self, _: &str) {}
+    /// # fn unwatch(&self, _: &str) {}
     /// # fn send(&self, _: String) {}
     /// fn start(&self, inbox: Inbox) {
     ///     // Kept for the task (here, the send) that receives frames.
@@ -157,6 +166,8 @@ pub trait Relay: Send + Sync + 'static {
 /// #[derive(Clone, Default)]
 /// struct Held(Arc<Mutex<Option<Inbox>>>);
 /// impl Relay for Held {
+///     fn watch(&self, _: &str) {}
+///     fn unwatch(&self, _: &str) {}
 ///     fn send(&self, _: String) {}
 ///     fn start(&self, inbox: Inbox) {
 ///         *self.0.lock().unwrap() = Some(inbox);
@@ -207,6 +218,8 @@ impl Inbox {
     /// # #[derive(Clone, Default)]
     /// # struct Held(Arc<Mutex<Option<Inbox>>>);
     /// # impl Relay for Held {
+    /// # fn watch(&self, _: &str) {}
+    /// # fn unwatch(&self, _: &str) {}
     /// #     fn send(&self, _: String) {}
     /// #     fn start(&self, inbox: Inbox) { *self.0.lock().unwrap() = Some(inbox); }
     /// # }
@@ -237,6 +250,8 @@ impl Inbox {
     /// # #[derive(Clone, Default)]
     /// # struct Held(Arc<Mutex<Option<Inbox>>>);
     /// # impl Relay for Held {
+    /// # fn watch(&self, _: &str) {}
+    /// # fn unwatch(&self, _: &str) {}
     /// #     fn send(&self, _: String) {}
     /// #     fn start(&self, inbox: Inbox) { *self.0.lock().unwrap() = Some(inbox); }
     /// # }
@@ -266,6 +281,8 @@ impl Inbox {
     /// # #[derive(Clone, Default)]
     /// # struct Held(Arc<Mutex<Option<Inbox>>>);
     /// # impl Relay for Held {
+    /// # fn watch(&self, _: &str) {}
+    /// # fn unwatch(&self, _: &str) {}
     /// #     fn send(&self, _: String) {}
     /// #     fn start(&self, inbox: Inbox) { *self.0.lock().unwrap() = Some(inbox); }
     /// # }
@@ -293,6 +310,8 @@ impl Inbox {
     /// # #[derive(Clone, Default)]
     /// # struct Held(Arc<Mutex<Option<Inbox>>>);
     /// # impl Relay for Held {
+    /// # fn watch(&self, _: &str) {}
+    /// # fn unwatch(&self, _: &str) {}
     /// #     fn send(&self, _: String) {}
     /// #     fn start(&self, inbox: Inbox) { *self.0.lock().unwrap() = Some(inbox); }
     /// # }

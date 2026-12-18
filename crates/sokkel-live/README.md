@@ -151,7 +151,9 @@ let hub: Hub<String, Message> = Hub::relayed(64, relay);
   another server's hub has a subscriber to its topic: each relay keeps its
   hub's topics in a table and notifies the changes, and holds a message
   nobody else watches for two seconds, in case a subscriber elsewhere has
-  just come. Every server on a channel runs 0.2.7 or later.
+  just come. Every server on a channel runs 0.2.7 or later. A relay of
+  your own that wraps `PgRelay` passes on `send_on`, `watch` and
+  `unwatch`; the last two have no default, so the compiler says so.
 - **Lost messages are told.** Messages a relay could not send (its queue
   of 4096 full, or a send that failed) are lost to the other servers; the
   relay notifies that at most every five seconds, naming their topics,
