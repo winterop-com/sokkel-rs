@@ -137,10 +137,17 @@ struct Shared<T, M> {
     /// With a relay: sends each message published here to the hubs of the
     /// other processes.
     outbound: Option<Outbound<T, M>>,
+    /// With a relay: tells it of a topic's first subscriber here (`true`)
+    /// and its last one gone (`false`). Called under the state lock, so in
+    /// order for each topic.
+    watcher: Option<Watcher<T>>,
 }
 
 /// Writes a message published here as a frame and hands it to the relay.
 type Outbound<T, M> = Box<dyn Fn(&T, &M) + Send + Sync>;
+
+/// Tells the relay that a topic is watched here, or no longer.
+type Watcher<T> = Box<dyn Fn(&T, bool) + Send + Sync>;
 
 struct State<T, M> {
     topics: HashMap<T, TopicState>,
@@ -178,7 +185,7 @@ impl<T: Topic, M: Clone + Send + 'static> Hub<T, M> {
     /// ```
     pub fn new(capacity: usize) -> Self {
         Hub {
-            shared: Arc::new(Shared::new(capacity, None)),
+            shared: Arc::new(Shared::new(capacity, None, None)),
         }
     }
 
@@ -381,11 +388,23 @@ where
                 topic,
                 message,
             };
-            if let Ok(frame) = serde_json::to_string(&frame) {
-                sender.send(frame);
+            if let (Ok(key), Ok(frame)) =
+                (serde_json::to_string(topic), serde_json::to_string(&frame))
+            {
+                sender.send_on(&key, frame);
             }
         });
-        let shared = Arc::new(Shared::new(capacity, Some(outbound)));
+        let told = relay.clone();
+        let watcher: Watcher<T> = Box::new(move |topic, watched| {
+            if let Ok(key) = serde_json::to_string(topic) {
+                if watched {
+                    told.watch(&key);
+                } else {
+                    told.unwatch(&key);
+                }
+            }
+        });
+        let shared = Arc::new(Shared::new(capacity, Some(outbound), Some(watcher)));
         relay.start(Inbox::new(Arriving {
             shared: Arc::downgrade(&shared),
             origin,
@@ -422,6 +441,16 @@ where
         self.shared.upgrade().map_or(0, |shared| shared.lost())
     }
 
+    fn lost_on(&self, topics: &[&str]) -> usize {
+        let topics: Vec<T> = topics
+            .iter()
+            .filter_map(|t| serde_json::from_str(t).ok())
+            .collect();
+        self.shared
+            .upgrade()
+            .map_or(0, |shared| shared.lost_on(&topics))
+    }
+
     fn is_closed(&self) -> bool {
         self.shared
             .upgrade()
@@ -430,7 +459,7 @@ where
 }
 
 impl<T: Topic, M: Clone + Send + 'static> Shared<T, M> {
-    fn new(capacity: usize, outbound: Option<Outbound<T, M>>) -> Self {
+    fn new(capacity: usize, outbound: Option<Outbound<T, M>>, watcher: Option<Watcher<T>>) -> Self {
         Shared {
             state: Mutex::new(State {
                 topics: HashMap::new(),
@@ -441,6 +470,7 @@ impl<T: Topic, M: Clone + Send + 'static> Shared<T, M> {
             closed: AtomicBool::new(false),
             handles: AtomicUsize::new(1),
             outbound,
+            watcher,
         }
     }
 
@@ -506,6 +536,40 @@ impl<T, M> Shared<T, M> {
         for queue in queues {
             queue.notify.notify_one();
         }
+    }
+}
+
+impl<T: Topic, M> Shared<T, M> {
+    /// Tell the relay, if there is one, that `topic` is watched here or no
+    /// longer. Called under the state lock.
+    fn watched(&self, topic: &T, watched: bool) {
+        if let Some(watcher) = &self.watcher {
+            watcher(topic, watched);
+        }
+    }
+
+    /// Count a message missed on each subscription to any of `topics`, once
+    /// however many of them it holds.
+    fn lost_on(&self, topics: &[T]) -> usize {
+        let queues: Vec<_> = {
+            let state = lock(&self.state);
+            if self.closed.load(Ordering::Acquire) {
+                return 0;
+            }
+            let ids: HashSet<u64> = topics
+                .iter()
+                .filter_map(|t| state.topics.get(t))
+                .flat_map(|entry| entry.members.iter().copied())
+                .collect();
+            ids.iter()
+                .filter_map(|id| state.queues.get(id).cloned())
+                .collect()
+        };
+        for queue in &queues {
+            lock(&queue.buffer).missed += 1;
+            queue.notify.notify_one();
+        }
+        queues.len()
     }
 }
 
@@ -657,15 +721,14 @@ impl<T: Topic, M> Subscription<T, M> {
             return false;
         }
         let mut state = lock(&self.shared.state);
-        state
-            .topics
-            .entry(topic)
-            .or_insert_with(|| TopicState {
+        let entry = state.topics.entry(topic).or_insert_with_key(|topic| {
+            self.shared.watched(topic, true);
+            TopicState {
                 seq: 0,
                 members: Vec::new(),
-            })
-            .members
-            .push(self.id);
+            }
+        });
+        entry.members.push(self.id);
         true
     }
 
@@ -683,7 +746,9 @@ impl<T: Topic, M> Subscription<T, M> {
             return false;
         }
         let mut state = lock(&self.shared.state);
-        remove_member(&mut state, topic, self.id);
+        if remove_member(&mut state, topic, self.id) {
+            self.shared.watched(topic, false);
+        }
         true
     }
 
@@ -699,20 +764,25 @@ impl<T: Topic, M> Subscription<T, M> {
     }
 }
 
-fn remove_member<T: Topic, M>(state: &mut State<T, M>, topic: &T, id: u64) {
+/// Take `id` off `topic`; whether that was the topic's last subscriber.
+fn remove_member<T: Topic, M>(state: &mut State<T, M>, topic: &T, id: u64) -> bool {
     if let Some(entry) = state.topics.get_mut(topic) {
         entry.members.retain(|m| *m != id);
         if entry.members.is_empty() {
             state.topics.remove(topic);
+            return true;
         }
     }
+    false
 }
 
 impl<T: Topic, M> Drop for Subscription<T, M> {
     fn drop(&mut self) {
         let mut state = lock(&self.shared.state);
         for topic in &self.topics {
-            remove_member(&mut state, topic, self.id);
+            if remove_member(&mut state, topic, self.id) {
+                self.shared.watched(topic, false);
+            }
         }
         state.queues.remove(&self.id);
     }

@@ -1,4 +1,4 @@
-//! The relay's table, as sqlx migrations with their own history.
+//! The relay's tables, as sqlx migrations with their own history.
 
 use std::sync::LazyLock;
 
@@ -9,11 +9,17 @@ use sqlx::migrate::{Migration, MigrationType, Migrator};
 /// from the application's own `_sqlx_migrations`.
 pub const MIGRATIONS_TABLE: &str = "_sokkel_live_migrations";
 
-/// The migrations that make the relay's table, in order. Each is applied
+/// The migrations that make the relay's tables, in order. Each is applied
 /// once, in its own transaction; new versions of the crate only add to
 /// the list.
-const MIGRATIONS: &[(i64, &str, &str)] =
-    &[(1, "relay", include_str!("../../migrations/0001_relay.sql"))];
+const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (1, "relay", include_str!("../../migrations/0001_relay.sql")),
+    (
+        2,
+        "interest",
+        include_str!("../../migrations/0002_interest.sql"),
+    ),
+];
 
 /// The relay's table as a sqlx [`Migrator`], recording what ran in its own
 /// table ([`MIGRATIONS_TABLE`]) so its versions never collide with the
