@@ -1,6 +1,6 @@
 [package]
 name = "sokkel-live"
-version = "0.1.1"
+version = "0.2.0"
 description = "Live updates for web clients: topics, a hub that fans messages out to subscribers through bounded buffers, a relay between the hubs of several servers (Postgres LISTEN/NOTIFY), a documented JSON envelope, and an axum WebSocket handler with authentication the application decides, heartbeats and close codes"
 keywords = ["websocket", "pubsub", "fan-out", "live", "axum"]
 categories = ["web-programming::websocket", "asynchronous"]

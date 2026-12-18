@@ -33,8 +33,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.2.6", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.2.6" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.3.0", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.3.0" }
 ```
 
 To try a change to the crates in a product before it is tagged, point Cargo at a checkout:
@@ -45,8 +45,18 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is:
-`"@winterop-com/sokkel-api": "0.2.6"`, with the `@winterop-com` scope pointed at
+`"@winterop-com/sokkel-api": "0.3.0"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
+
+## Upgrading to 0.3.0
+
+The live relay sends a server only what it watches (sokkel-live 0.2.0). Two things change:
+
+- **Upgrade every server at once.** A server on an older release never says what it watches,
+  so the servers on 0.3.0 send its clients nothing from theirs. Stop them all, upgrade, start
+  them; `sokkel_live::postgres::MIGRATOR` adds the two tables the relay now keeps.
+- **A relay of your own adds `watch` and `unwatch`.** `Relay` has them without defaults; one
+  that wraps `PgRelay` passes them on, and `send_on` too, or the others send it nothing.
 
 ## A new product: the template
 
