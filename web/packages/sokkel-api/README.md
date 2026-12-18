@@ -128,6 +128,9 @@ envelope; see below):
 4. A dropped connection opens again after a pause that starts at `minDelay` (500 ms) and doubles up
    to `maxDelay` (15 s), with a quarter of jitter either way; the pause starts over once the server
    is ready again. The server sends what is current on each connect, so nothing is replayed.
+5. A close the server may send every client at once, going away (1001, a server stopping) or behind
+   (1013, which it sends all of its clients when it lost messages itself), adds a random time up to
+   `spread` (5 s) to the first pause, so the clients come back spread out rather than together.
 
 ```ts
 import { connectLive, liveUrl } from '@winterop-com/sokkel-api'
