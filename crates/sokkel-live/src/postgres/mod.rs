@@ -68,12 +68,15 @@
 //! # A lost connection
 //!
 //! A `LISTEN` connection that drops is made again and listens again, but
-//! what was notified in between is not received: those messages do not
-//! reach that process's subscribers, and the relay logs the loss. The
-//! subscribers see no gap, since each hub numbers what it delivers, so a
-//! client that must not miss a change reconnects for what is current from
-//! time to time, or when the application tells it to. A send that fails
-//! (the database restarting) loses that batch, and the relay logs it too.
+//! what was notified in between is not received. Once it listens again,
+//! the relay tells its hub ([`Inbox::lost`]): every subscriber there
+//! misses a message ([`RecvError::Missed`](crate::RecvError::Missed)), and
+//! a connection served with the default
+//! [`Behind::Close`](crate::socket::Behind::Close) closes, so its client
+//! reconnects for what is current. A send that fails (the database
+//! restarting) loses that batch for every other process, which cannot
+//! know; the relay logs it, and a client that must not miss a change also
+//! asks for what is current from time to time.
 //!
 //! # Throughput
 //!
@@ -462,26 +465,58 @@ fn stored(payload: &str) -> Option<(u64, i64)> {
 }
 
 /// Hand each notification to the hub, until the hub is closed or the
-/// relay dropped.
+/// relay dropped. A connection that was lost is made again before
+/// anything else, and the hub is told what it missed
+/// ([`Inbox::lost`]) once it listens again, so that clients which
+/// reconnect then miss nothing more.
 async fn listen(pool: PgPool, relay: u64, mut listener: PgListener, inbox: Inbox) {
     let mut wait = RETRY_FIRST;
+    let mut lost = false;
     while !inbox.is_closed() {
+        if lost {
+            // Any query on the listener connects it again and listens on
+            // its channels; `try_recv` would do so too, but say nothing
+            // until a notification came.
+            match sqlx::query("SELECT 1").execute(&mut listener).await {
+                Ok(_) => {
+                    lost = false;
+                    wait = RETRY_FIRST;
+                    told(&inbox);
+                }
+                Err(sqlx::Error::PoolClosed) => return,
+                Err(e) => {
+                    tracing::warn!(error = %e, "listening for relayed messages again failed; trying again");
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(RETRY_MOST);
+                }
+            }
+            continue;
+        }
         match listener.try_recv().await {
             Ok(Some(notification)) => {
-                wait = RETRY_FIRST;
                 arrive(&pool, relay, &inbox, notification.payload()).await;
             }
-            Ok(None) => tracing::warn!(
-                "the relay's LISTEN connection was lost and made again: messages sent meanwhile were not received"
-            ),
+            // Made again before it returned (sqlx's eager reconnect).
+            Ok(None) => told(&inbox),
             Err(sqlx::Error::PoolClosed) => return,
             Err(e) => {
                 tracing::warn!(error = %e, "listening for relayed messages failed; trying again");
+                lost = true;
                 tokio::time::sleep(wait).await;
                 wait = (wait * 2).min(RETRY_MOST);
             }
         }
     }
+}
+
+/// Tell the hub that messages sent while its connection was lost did not
+/// reach it, and log it.
+fn told(inbox: &Inbox) {
+    let subscribers = inbox.lost();
+    tracing::warn!(
+        subscribers,
+        "the relay's LISTEN connection was lost and made again: messages sent meanwhile were not received, and the subscribers were told"
+    );
 }
 
 /// Deliver one notification's frame: the payload itself, or the stored

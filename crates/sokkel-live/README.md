@@ -142,10 +142,14 @@ let hub: Hub<String, Message> = Hub::relayed(64, relay);
 - **Numbered per process.** Each hub numbers what it delivers, so the
   same message may have different numbers on two servers. A client that
   reconnects, to any server, starts again from the snapshot.
-- **Losses are logged, not seen.** A dropped `LISTEN` connection is made
-  again, but what was sent meanwhile does not reach that server; its
-  clients see no gap. A client that must not miss a change reconnects for
-  what is current.
+- **A lost connection closes its clients.** A dropped `LISTEN` connection
+  is made again, but what was sent meanwhile does not reach that server.
+  Once it listens again, the relay tells the hub (`Inbox::lost`): every
+  subscriber there misses a message, and its connection closes with
+  `behind`, so the client reconnects for what is current. A send that
+  fails is lost to the other servers without their knowing: the relay
+  logs it, and a client that must not miss a change also asks for what is
+  current from time to time.
 - **Postgres specifics.** One channel, its name the application's. A
   message over `NOTIFY`'s 8000 bytes is stored in an unlogged table and
   its id notified; rows are deleted after a minute. Messages queued while

@@ -56,7 +56,9 @@ pub struct Delivery<T, M> {
 pub enum RecvError {
     /// The subscriber fell behind: its buffer was full and this many of the
     /// oldest messages were dropped to make room. The next call receives
-    /// the oldest message still held.
+    /// the oldest message still held. A relay that lost messages
+    /// ([`Inbox::lost`](crate::Inbox::lost)) counts as one more on every
+    /// subscriber, since it cannot say how many there were or for whom.
     Missed(u64),
     /// The hub was closed (by [`Hub::close`] or by dropping every handle to
     /// it) and every message held for this subscriber has been received.
@@ -416,6 +418,10 @@ where
             .map_or(0, |shared| shared.deliver(&frame.topic, frame.message)))
     }
 
+    fn lost(&self) -> usize {
+        self.shared.upgrade().map_or(0, |shared| shared.lost())
+    }
+
     fn is_closed(&self) -> bool {
         self.shared
             .upgrade()
@@ -471,6 +477,24 @@ impl<T: Topic, M: Clone + Send + 'static> Shared<T, M> {
 }
 
 impl<T, M> Shared<T, M> {
+    /// Count a message missed on every subscription here, as if each had
+    /// fallen behind: the relay lost messages, and any of them may have
+    /// been for any subscriber.
+    fn lost(&self) -> usize {
+        let queues: Vec<_> = {
+            let state = lock(&self.state);
+            if self.closed.load(Ordering::Acquire) {
+                return 0;
+            }
+            state.queues.values().cloned().collect()
+        };
+        for queue in &queues {
+            lock(&queue.buffer).missed += 1;
+            queue.notify.notify_one();
+        }
+        queues.len()
+    }
+
     fn close(&self) {
         let queues: Vec<_> = {
             // Under the state lock: a publication either finished before
@@ -942,6 +966,23 @@ mod tests {
             0
         );
         assert_eq!(on_b.try_recv(), Err(TryRecvError::Closed));
+    }
+
+    #[tokio::test]
+    async fn a_loss_the_relay_reports_is_missed_by_every_subscriber() {
+        let wire = Wire::default();
+        let hub = Hub::<String, u32>::relayed(8, wire.clone());
+        let mut on_t = hub.subscribe(["t".to_owned()]);
+        let mut on_nothing = hub.subscribe([]);
+        hub.publish(&"t".to_owned(), 1);
+        assert_eq!(lock(&wire.inboxes)[0].lost(), 2);
+        assert_eq!(on_t.try_recv(), Err(TryRecvError::Missed(1)));
+        assert_eq!(on_t.try_recv().unwrap().message, 1);
+        assert_eq!(on_nothing.try_recv(), Err(TryRecvError::Missed(1)));
+        assert_eq!(on_nothing.try_recv(), Err(TryRecvError::Empty));
+        hub.close();
+        assert_eq!(lock(&wire.inboxes)[0].lost(), 0);
+        assert_eq!(on_nothing.try_recv(), Err(TryRecvError::Closed));
     }
 
     #[tokio::test]
