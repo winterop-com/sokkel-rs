@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use sokkel_live::postgres::{DEFAULT_CHANNEL, PgRelay};
-use sokkel_live::{Delivery, Hub, Subscription, TryRecvError};
+use sokkel_live::{Delivery, Hub, RecvError, Subscription, TryRecvError};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgListener, PgPoolOptions};
 
@@ -146,7 +146,10 @@ async fn stored_messages_are_deleted_after_keep(_: PgPoolOptions, options: PgCon
 }
 
 #[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
-async fn a_dropped_listen_connection_is_made_again(_: PgPoolOptions, options: PgConnectOptions) {
+async fn a_dropped_listen_connection_is_made_again_and_its_subscribers_told(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
     let pool = pool(options).await;
     let (east, west) = (relayed(&pool).await, relayed(&pool).await);
     let mut on_west = west.subscribe([lobby()]);
@@ -162,19 +165,14 @@ async fn a_dropped_listen_connection_is_made_again(_: PgPoolOptions, options: Pg
     .unwrap();
     assert_eq!(ended, [true, true]);
 
-    // What is sent before the listener is back is lost; after, it arrives.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let arrived = loop {
-        assert!(
-            Instant::now() < deadline,
-            "nothing arrived after the connection was lost"
-        );
-        east.publish(&lobby(), "after".to_owned());
-        if let Ok(Ok(d)) = tokio::time::timeout(Duration::from_millis(200), on_west.recv()).await {
-            break d;
-        }
-    };
-    assert_eq!(arrived.message, "after");
+    // Once the listener is back, what was sent meanwhile is counted as
+    // missed, and what is sent after it arrives.
+    let told = tokio::time::timeout(Duration::from_secs(10), on_west.recv())
+        .await
+        .expect("the subscriber was not told of the gap");
+    assert_eq!(told, Err(RecvError::Missed(1)));
+    east.publish(&lobby(), "after".to_owned());
+    assert_eq!(next(&mut on_west).await, (2, "after".to_owned()));
     drop((on_west, east, west));
     pool.close().await;
 }

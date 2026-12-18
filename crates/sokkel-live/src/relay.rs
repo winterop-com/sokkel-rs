@@ -26,12 +26,16 @@ use serde::{Deserialize, Serialize};
 /// message broker, Redis's publish and subscribe) implements the two
 /// methods, and the hub is unchanged.
 ///
-/// A relay that loses frames (a connection that dropped, a queue that was
-/// full) loses them silently as far as the hub can tell: the subscribers
-/// on the other processes do not receive them, and see no gap, since each
-/// hub numbers what it delivers. The relay should report the loss itself
-/// (a log), and a client that must not miss anything reconnects for what
-/// is current from time to time or when told.
+/// A relay that knows it missed frames meant for its hub (a connection
+/// that dropped and was made again) says so with [`Inbox::lost`]: every
+/// subscriber of that hub then misses a message
+/// ([`RecvError::Missed`](crate::RecvError::Missed)), and a connection
+/// served with [`Behind::Close`](crate::socket::Behind::Close), the
+/// default, closes, so its client reconnects for what is current. Frames
+/// a relay fails to send (a queue that was full, a database that did not
+/// answer) are lost to the other processes without their knowing: the
+/// relay reports those itself (a log), and a client that must not miss
+/// anything also asks for what is current from time to time.
 ///
 /// A relay in one process, delivering at once, connects hubs as several
 /// servers would be:
@@ -149,6 +153,7 @@ pub struct Inbox {
 /// The hub's side of an [`Inbox`].
 pub(crate) trait Receive: Send + Sync {
     fn receive(&self, frame: &str) -> Result<usize, serde_json::Error>;
+    fn lost(&self) -> usize;
     fn is_closed(&self) -> bool;
 }
 
@@ -182,6 +187,41 @@ impl Inbox {
     /// ```
     pub fn deliver(&self, frame: &str) -> Result<usize, serde_json::Error> {
         self.hub.receive(frame)
+    }
+
+    /// Tell the hub that frames meant for it were lost (the relay's
+    /// connection dropped and was made again), and say how many
+    /// subscribers were told. Each misses a message, as one that fell
+    /// behind does ([`RecvError::Missed`](crate::RecvError::Missed)), and a
+    /// connection served with the default
+    /// [`Behind::Close`](crate::socket::Behind::Close) closes, so its client
+    /// reconnects for what is current.
+    ///
+    /// Call it once the relay receives again: a client that reconnects
+    /// before then could miss what is sent meanwhile, unseen.
+    ///
+    /// ```
+    /// # use std::sync::{Arc, Mutex};
+    /// # use sokkel_live::{Hub, Inbox, Relay, TryRecvError};
+    /// # #[derive(Clone, Default)]
+    /// # struct Held(Arc<Mutex<Option<Inbox>>>);
+    /// # impl Relay for Held {
+    /// #     fn send(&self, _: String) {}
+    /// #     fn start(&self, inbox: Inbox) { *self.0.lock().unwrap() = Some(inbox); }
+    /// # }
+    /// # let held = Held::default();
+    /// let hub: Hub<String, u32> = Hub::relayed(8, held.clone());
+    /// let mut sub = hub.subscribe(["n".to_owned()]);
+    /// hub.publish(&"n".to_owned(), 1);
+    ///
+    /// let inbox = held.0.lock().unwrap().take().unwrap();
+    /// assert_eq!(inbox.lost(), 1);
+    /// assert_eq!(sub.try_recv(), Err(TryRecvError::Missed(1)));
+    /// // What was held is still there after the gap is reported.
+    /// assert_eq!(sub.try_recv().unwrap().message, 1);
+    /// ```
+    pub fn lost(&self) -> usize {
+        self.hub.lost()
     }
 
     /// Whether the hub is closed, or gone: a relay's task may then stop.
