@@ -17,7 +17,7 @@
 //! - [Features](#features)
 //!
 //! Runnable programs are in the crate's `examples/` directory: `cargo run
-//! -p sokkel-webapps --example server`, and `--example hosts`.
+//! -p sokkel-webapps --example embedded`, and `--example hosts`.
 //!
 //! # Quick start
 //!

@@ -129,7 +129,7 @@ an `InMemorySpanExporter`.
 | Example | Shows |
 |---|---|
 | `export` | A short job that logs, traces and counts; it prints, or exports when `OTEL_EXPORTER_OTLP_ENDPOINT` is set: `cargo run -p sokkel-telemetry --example export` |
-| `server` | An axum server with the HTTP layer and linked background work |
+| `http_spans` | An axum server with the HTTP layer and linked background work: `cargo run -p sokkel-telemetry --example http_spans` |
 
 Grafana's `grafana/otel-lgtm` image is a local collector with dashboards:
 `docker run -p 3000:3000 -p 4318:4318 grafana/otel-lgtm`.

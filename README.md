@@ -49,6 +49,12 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 `"@winterop-com/sokkel-api": "0.6.0"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
+## Unreleased
+
+Three examples are renamed, so no two crates build an example of the same name: `sokkel-accounts`'
+`server` is now `sign_in`, `sokkel-telemetry`'s is `http_spans` and `sokkel-webapps`' is
+`embedded`. Nothing for an app to change.
+
 ## Upgrading to 0.6.0
 
 A new crate, and nothing for an app to change: `sokkel-webapps` is new, and the template now

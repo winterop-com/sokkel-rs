@@ -1,7 +1,7 @@
 //! An API and a web app built into the binary, on one address.
 //!
 //! ```sh
-//! cargo run -p sokkel-webapps --example server
+//! cargo run -p sokkel-webapps --example embedded
 //! curl -si http://127.0.0.1:3090/                       # the page, with its policy
 //! curl -si http://127.0.0.1:3090/notes/7                # a route of the app: the same page
 //! curl -si http://127.0.0.1:3090/assets/index-3f9a1c.js # a hashed file, kept a year

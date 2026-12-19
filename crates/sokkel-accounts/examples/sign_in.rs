@@ -6,7 +6,7 @@
 //!
 //! ```sh
 //! createdb accounts_example
-//! DATABASE_URL=postgres://localhost/accounts_example cargo run --example server
+//! DATABASE_URL=postgres://localhost/accounts_example cargo run --example sign_in
 //! ```
 //!
 //! It makes its tables, prints the setup code while unclaimed, and serves
@@ -20,7 +20,7 @@
 //!   -d '{"email": "ada@example.org", "password": "correct horse battery"}'
 //! ```
 //!
-//! `cargo run --example server -- check` instead runs every route once,
+//! `cargo run --example sign_in -- check` instead runs every route once,
 //! in-process, printing each answer, and exits.
 
 use std::net::SocketAddr;

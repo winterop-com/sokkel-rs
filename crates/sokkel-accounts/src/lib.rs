@@ -26,7 +26,7 @@
 //!
 //! Runnable programs are in the crate's `examples/` directory:
 //! `cargo run --example rules` (no database) and `cargo run --example
-//! server` (an axum server with sign-up, sign-in, a protected route and
+//! sign_in` (an axum server with sign-up, sign-in, a protected route and
 //! the lockout, with `DATABASE_URL` pointing at a database it may create
 //! tables in).
 //!

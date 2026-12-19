@@ -235,7 +235,7 @@ handshakes are refused.
 ## Examples
 
 - `cargo run --example rules`: the rules alone, no database.
-- `cargo run --example server`: an axum server with claiming, sign-up,
+- `cargo run --example sign_in`: an axum server with claiming, sign-up,
   sign-in, sign-out, a route for signed-in accounts, an admin-only route
   and the lockout (with `Retry-After`). Needs `DATABASE_URL`;
   `-- check` runs every route once in-process and exits.
