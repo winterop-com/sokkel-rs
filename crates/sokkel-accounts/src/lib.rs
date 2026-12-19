@@ -368,9 +368,13 @@
 //!   (signing in). It refuses another site's CORS preflights and any
 //!   answer granting it credentials, and a WebSocket handshake whose
 //!   `Origin` is not its `Host`. Optionally, it refuses every request
-//!   from another site (`strict`), any `Host` not on a list (`421`,
-//!   against DNS rebinding), and sends `Cross-Origin-Resource-Policy:
-//!   same-origin`.
+//!   from another site (`strict`) but a link followed to a page (a
+//!   top-level navigation by `GET`, whose answer that site cannot read),
+//!   any `Host` not on a list (`421`, against DNS rebinding:
+//!   `allowed_hosts`, where an empty list serves any host, or
+//!   `only_hosts`, where it serves none), and sends
+//!   `Cross-Origin-Resource-Policy: same-origin`. To be strict about the
+//!   API alone, layer a strict guard on its router.
 //! - [`SessionCookie::handshake_token`](axum::SessionCookie::handshake_token)
 //!   takes the cookie on a WebSocket handshake only when its `Origin`
 //!   names its `Host`.

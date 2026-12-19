@@ -221,6 +221,100 @@ async fn a_read_from_another_site_passes_unless_strict() {
     );
 }
 
+/// A link from another site to a page, as a browser sends it.
+const LINK_FOLLOWED: [(&str, &str); 3] = [
+    ("sec-fetch-site", "cross-site"),
+    ("sec-fetch-mode", "navigate"),
+    ("sec-fetch-dest", "document"),
+];
+
+#[tokio::test]
+async fn strict_lets_a_link_from_another_site_open_a_page() {
+    let strict = CrossSiteGuard::new().strict(true);
+    for method in [Method::GET, Method::HEAD] {
+        let mut headers = vec![SESSION, CLIENT];
+        headers.extend(LINK_FOLLOWED);
+        let answer = send(app(strict.clone()), method.clone(), "/api/whoami", &headers).await;
+        assert_eq!(answer.status, StatusCode::OK, "{method}");
+    }
+    let mut sibling = LINK_FOLLOWED.to_vec();
+    sibling[0] = ("sec-fetch-site", "same-site");
+    let answer = send(app(strict), Method::GET, "/api/whoami", &sibling).await;
+    assert_eq!(
+        answer.status,
+        StatusCode::UNAUTHORIZED,
+        "through, no session"
+    );
+}
+
+#[tokio::test]
+async fn strict_still_refuses_what_another_site_can_read_or_frame() {
+    let elsewhere = ("sec-fetch-site", "cross-site");
+    for (method, mode, dest) in [
+        (Method::GET, "cors", "empty"),
+        (Method::GET, "no-cors", "image"),
+        (Method::GET, "no-cors", "script"),
+        (Method::GET, "navigate", "iframe"),
+        (Method::GET, "navigate", "frame"),
+        (Method::GET, "navigate", "object"),
+        (Method::GET, "navigate", "embed"),
+        (Method::GET, "cors", "document"),
+        (Method::POST, "navigate", "document"),
+    ] {
+        let headers = [
+            elsewhere,
+            ("sec-fetch-mode", mode),
+            ("sec-fetch-dest", dest),
+        ];
+        let answer = send(
+            app(CrossSiteGuard::new().strict(true)),
+            method.clone(),
+            "/api/whoami",
+            &headers,
+        )
+        .await;
+        assert_eq!(
+            answer.status,
+            StatusCode::FORBIDDEN,
+            "{method} {mode} {dest}"
+        );
+    }
+    for half in [
+        [elsewhere, ("sec-fetch-mode", "navigate")],
+        [elsewhere, ("sec-fetch-dest", "document")],
+    ] {
+        let answer = send(
+            app(CrossSiteGuard::new().strict(true)),
+            Method::GET,
+            "/api/whoami",
+            &half,
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{half:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_strict_guard_on_the_api_alone_leaves_the_pages_open() {
+    let guard = CrossSiteGuard::new();
+    let api = Router::new()
+        .route("/data", get(|| async { "data" }))
+        .layer(guard.clone().strict(true));
+    let site = Router::new()
+        .route("/logo.svg", get(|| async { "logo" }))
+        .nest("/api", api)
+        .layer(guard);
+    let image = [
+        ("sec-fetch-site", "cross-site"),
+        ("sec-fetch-mode", "no-cors"),
+        ("sec-fetch-dest", "image"),
+    ];
+    let logo = send(site.clone(), Method::GET, "/logo.svg", &image).await;
+    assert_eq!(logo.status, StatusCode::OK);
+    let data = send(site, Method::GET, "/api/data", &image).await;
+    assert_eq!(data.status, StatusCode::FORBIDDEN);
+}
+
 #[tokio::test]
 async fn a_cookie_counts_only_with_the_client_header() {
     let answer = send(
@@ -390,6 +484,61 @@ async fn an_unknown_host_is_misdirected() {
         StatusCode::MISDIRECTED_REQUEST,
         "no host at all"
     );
+}
+
+#[tokio::test]
+async fn an_empty_host_list_serves_any_host_and_an_empty_only_list_none() {
+    let bearer = ("authorization", "Bearer good");
+    let any = CrossSiteGuard::new().allowed_hosts(Vec::<String>::new());
+    let answer = send(app(any), Method::GET, "/api/whoami", &[HOST, bearer]).await;
+    assert_eq!(
+        answer.status,
+        StatusCode::OK,
+        "allowed_hosts([]) serves any"
+    );
+
+    let none = CrossSiteGuard::new().only_hosts(Vec::<String>::new());
+    for headers in [
+        vec![HOST, bearer],
+        vec![("host", "localhost"), bearer],
+        vec![bearer],
+    ] {
+        let answer = send(app(none.clone()), Method::GET, "/api/whoami", &headers).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::MISDIRECTED_REQUEST,
+            "{headers:?}"
+        );
+        assert_eq!(code(&answer), "unknown_host");
+    }
+
+    let named = CrossSiteGuard::new().only_hosts(["App.example"]);
+    let answer = send(
+        app(named.clone()),
+        Method::GET,
+        "/api/whoami",
+        &[HOST, bearer],
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "a name in any case");
+    let answer = send(
+        app(named.clone()),
+        Method::GET,
+        "/api/whoami",
+        &[("host", "localhost"), bearer],
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::MISDIRECTED_REQUEST);
+
+    let reopened = named.allowed_hosts(Vec::<String>::new());
+    let answer = send(
+        app(reopened),
+        Method::GET,
+        "/api/whoami",
+        &[("host", "localhost"), bearer],
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "the last setting wins");
 }
 
 #[tokio::test]
