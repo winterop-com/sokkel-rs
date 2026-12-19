@@ -49,11 +49,7 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 `"@winterop-com/sokkel-api": "0.5.1"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
-## Upgrading to 0.5.1
-
-A patch to `sokkel-accounts`' cross-site guard, and nothing for an app to change: a strict guard
-now lets a link from another site open a page, and `only_hosts` is new. An app that worked
-around either can drop the workaround. `@winterop-com/sokkel-api` is as it was.
+## Unreleased
 
 A new crate, [`sokkel-webapps`](crates/sokkel-webapps), serves web apps built into the binary
 beside the API, so one artifact holds the server and the apps that match it:
@@ -79,6 +75,12 @@ beside the API, so one artifact holds the server and the apps that match it:
 it compiled in. Until the app is built the server serves the API alone. A project made from an
 older template can take `src/web.rs`, the `app_serving` split in `lib.rs` and `tests/web.rs` from
 `templates/sokkel-app`.
+
+## Upgrading to 0.5.1
+
+A patch to `sokkel-accounts`' cross-site guard, and nothing for an app to change: a strict guard
+now lets a link from another site open a page, and `only_hosts` is new. An app that worked
+around either can drop the workaround. `@winterop-com/sokkel-api` is as it was.
 
 `sokkel-accounts`' `CrossSiteGuard`:
 
