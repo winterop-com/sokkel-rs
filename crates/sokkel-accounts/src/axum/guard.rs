@@ -20,6 +20,8 @@ use super::bearer_token;
 /// `Cross-Origin-Resource-Policy`, which `http` has no constant for.
 const CORP: HeaderName = HeaderName::from_static("cross-origin-resource-policy");
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
+const SEC_FETCH_MODE: HeaderName = HeaderName::from_static("sec-fetch-mode");
+const SEC_FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
 
 /// A tower layer refusing what a page on another site makes a browser
 /// send: a guard for a server whose session rides on a cookie, which the
@@ -53,8 +55,10 @@ const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 ///
 /// Each part can be turned off or on apart: [`writes`](CrossSiteGuard::writes),
 /// [`websockets`](CrossSiteGuard::websockets), [`strict`](CrossSiteGuard::strict)
-/// (every request from another site, reads included),
-/// [`allowed_hosts`](CrossSiteGuard::allowed_hosts) (`421` for any other
+/// (every request from another site, reads included, but for a link
+/// followed to a page),
+/// [`allowed_hosts`](CrossSiteGuard::allowed_hosts) or
+/// [`only_hosts`](CrossSiteGuard::only_hosts) (`421` for any other
 /// `Host`, against DNS rebinding) and
 /// [`same_origin_resources`](CrossSiteGuard::same_origin_resources)
 /// (`Cross-Origin-Resource-Policy: same-origin` on every answer).
@@ -82,7 +86,8 @@ struct Rules {
     writes: bool,
     websockets: bool,
     strict: bool,
-    hosts: Vec<String>,
+    /// The `Host`s served; `None` serves any.
+    hosts: Option<Vec<String>>,
     corp: bool,
 }
 
@@ -108,7 +113,7 @@ impl CrossSiteGuard {
                 writes: true,
                 websockets: true,
                 strict: false,
-                hosts: Vec::new(),
+                hosts: None,
                 corp: false,
             }),
         }
@@ -155,20 +160,42 @@ impl CrossSiteGuard {
     /// credential of its own to what it passes on (a local proxy holding a
     /// token), where a read from another site would read with it.
     ///
+    /// A link from another site to one of the server's pages still opens
+    /// it: a top-level navigation by `GET` or `HEAD` (`Sec-Fetch-Mode:
+    /// navigate` and `Sec-Fetch-Dest: document`) is let through. The
+    /// browser shows its answer in a tab of its own, and the page that
+    /// started it cannot read it. A frame (`Sec-Fetch-Dest: iframe`,
+    /// `frame`, `object`, `embed`), a form posted, and a request from a
+    /// script or an `<img>` are still refused. Like
+    /// [`writes`](CrossSiteGuard::writes), this counts on a `GET` changing
+    /// nothing.
+    ///
+    /// To keep strict to the API alone, layer a strict guard on the API's
+    /// router and a plain one on the rest.
+    ///
     /// ```
+    /// use axum::{Router, routing::get};
     /// use sokkel_accounts::axum::CrossSiteGuard;
     ///
-    /// let guard = CrossSiteGuard::new().strict(true).allowed_hosts(["127.0.0.1", "localhost"]);
-    /// # drop(guard);
+    /// let guard = CrossSiteGuard::new().allowed_hosts(["127.0.0.1", "localhost"]);
+    /// let api: Router = Router::new()
+    ///     .route("/token", get(|| async { "read with the proxy's token" }))
+    ///     .layer(guard.clone().strict(true));
+    /// let app: Router = Router::new()
+    ///     .route("/", get(|| async { "a page" }))
+    ///     .nest("/api", api)
+    ///     .layer(guard);
+    /// # drop(app);
     /// ```
     pub fn strict(self, on: bool) -> CrossSiteGuard {
         self.with(|r| r.strict = on)
     }
 
     /// The only `Host`s served; any other is refused with `421
-    /// unknown_host`. Empty, the default, serves any. A name written
-    /// without a port allows it on any port, and a `Host` sent without a
-    /// port is read as port 80 or 443 ([`host_allowed`]).
+    /// unknown_host`. Empty, the default, serves any: to serve none when
+    /// the list is empty, use [`only_hosts`](CrossSiteGuard::only_hosts).
+    /// A name written without a port allows it on any port, and a `Host`
+    /// sent without a port is read as port 80 or 443 ([`host_allowed`]).
     ///
     /// A server on loopback or a private network names its hosts, so a
     /// page whose own name was pointed at the server's address (DNS
@@ -185,11 +212,31 @@ impl CrossSiteGuard {
         I: IntoIterator<Item = H>,
         H: Into<String>,
     {
-        let hosts = hosts
-            .into_iter()
-            .map(|h| h.into().to_ascii_lowercase())
-            .collect();
-        self.with(|r| r.hosts = hosts)
+        let hosts = lowercase(hosts);
+        self.with(|r| r.hosts = (!hosts.is_empty()).then_some(hosts))
+    }
+
+    /// The only `Host`s served, as [`allowed_hosts`](CrossSiteGuard::allowed_hosts),
+    /// except that an empty list serves none: every request is refused
+    /// with `421 unknown_host`. For a list read from settings that must
+    /// fail closed, where a list left empty should not open the server to
+    /// any host.
+    ///
+    /// ```
+    /// use sokkel_accounts::axum::CrossSiteGuard;
+    ///
+    /// let from_settings: Vec<String> = Vec::new();
+    /// // Serves no host until the settings name one.
+    /// let guard = CrossSiteGuard::new().only_hosts(&from_settings);
+    /// # drop(guard);
+    /// ```
+    pub fn only_hosts<I, H>(self, hosts: I) -> CrossSiteGuard
+    where
+        I: IntoIterator<Item = H>,
+        H: Into<String>,
+    {
+        let hosts = lowercase(hosts);
+        self.with(|r| r.hosts = Some(hosts))
     }
 
     /// Whether every answer carries `Cross-Origin-Resource-Policy:
@@ -216,8 +263,8 @@ impl Rules {
     fn check(&self, request: &Request) -> (Option<Problem>, bool) {
         let headers = request.headers();
         let host = host_of(request);
-        if !self.hosts.is_empty()
-            && !host.is_some_and(|h| self.hosts.iter().any(|ok| host_allowed(ok, h)))
+        if let Some(hosts) = &self.hosts
+            && !host.is_some_and(|h| hosts.iter().any(|ok| host_allowed(ok, h)))
         {
             return (Some(unknown_host()), false);
         }
@@ -231,7 +278,7 @@ impl Rules {
         if !elsewhere {
             return (None, false);
         }
-        let refused = self.strict
+        let refused = (self.strict && !opens_a_page(request))
             || (self.writes
                 && (is_preflight(request)
                     || changes(request.method()) && bearer_token(headers).is_none()));
@@ -402,6 +449,17 @@ fn host_of(request: &Request) -> Option<&str> {
     header_str(request.headers(), &HOST).or_else(|| request.uri().authority().map(|a| a.as_str()))
 }
 
+fn lowercase<I, H>(hosts: I) -> Vec<String>
+where
+    I: IntoIterator<Item = H>,
+    H: Into<String>,
+{
+    hosts
+        .into_iter()
+        .map(|h| h.into().to_ascii_lowercase())
+        .collect()
+}
+
 fn header_str<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<&'h str> {
     headers.get(name).and_then(|v| v.to_str().ok())
 }
@@ -432,6 +490,28 @@ fn changes(method: &Method) -> bool {
         *method,
         Method::GET | Method::HEAD | Method::OPTIONS | Method::TRACE
     )
+}
+
+/// Whether a request is a top-level navigation by a method that changes
+/// nothing: a link followed, or an address typed. Its answer is shown in
+/// the browser's own tab, and the page that started it cannot read it.
+///
+/// Both fetch-metadata headers must say so: `Sec-Fetch-Dest: document` is
+/// what tells a top-level navigation from a frame (`iframe`, `frame`,
+/// `object`, `embed`, all `Sec-Fetch-Mode: navigate` too), whose answer
+/// another site's page shows inside its own; `Sec-Fetch-Mode: navigate`
+/// is what says the browser hands the answer to no script. Every browser
+/// that sends fetch metadata sends the two together, so asking for both
+/// costs nothing and fails closed.
+fn opens_a_page(request: &Request) -> bool {
+    let headers = request.headers();
+    matches!(*request.method(), Method::GET | Method::HEAD)
+        && headers
+            .get(SEC_FETCH_MODE)
+            .is_some_and(|m| m.as_bytes() == b"navigate")
+        && headers
+            .get(SEC_FETCH_DEST)
+            .is_some_and(|d| d.as_bytes() == b"document")
 }
 
 fn is_preflight(request: &Request) -> bool {

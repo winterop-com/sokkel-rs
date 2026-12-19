@@ -48,6 +48,19 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 `"@winterop-com/sokkel-api": "0.5.0"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
+## Unreleased
+
+`sokkel-accounts`' `CrossSiteGuard`:
+
+- **`strict(true)` lets a link from another site open a page.** A top-level navigation by `GET` or
+  `HEAD` (`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`) passes, as the site that
+  started it cannot read the answer. A frame, a form posted, and a request from a script or an
+  `<img>` from another site are still refused, so a strict API answers as before. To be strict
+  about the API alone, layer a strict guard on the API's router and a plain one around the rest.
+- **`only_hosts` serves no host for an empty list**, where `allowed_hosts` (unchanged) serves any:
+  for a host list read from settings that must fail closed, without a made-up host standing in
+  for "none".
+
 ## Upgrading to 0.5.0
 
 `sokkel-accounts` guards a session kept in a cookie and hashes passwords more strongly. Two things

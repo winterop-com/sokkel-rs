@@ -185,11 +185,20 @@ let api = Router::new()
   `Origin` is not its `Host`. Bearer tokens are not guarded, as no browser
   sends one by itself. Each part is a setting, and three more are off by
   default: `strict` (every request from another site, reads and bearer
-  tokens included: for a local proxy that adds a token of its own),
+  tokens included: for a local proxy that adds a token of its own), which
+  still lets a link from another site open a page (a top-level navigation
+  by `GET` or `HEAD`: `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest:
+  document`), as that site cannot read the answer;
   `allowed_hosts` (`421 unknown_host` for any other `Host`, against DNS
   rebinding on loopback and private networks; a name without a port
-  allows any port) and `same_origin_resources`
+  allows any port; an empty list serves any host), or `only_hosts`, the
+  same but serving no host for an empty list, for settings that must fail
+  closed; and `same_origin_resources`
   (`Cross-Origin-Resource-Policy: same-origin` on every answer).
+- To be strict about the API alone, layer a strict guard on the API's
+  router and a plain one around everything:
+  `api.layer(guard.clone().strict(true))`, then
+  `Router::new().nest("/api", api).layer(guard)`.
 - `from_another_site`, `same_origin` and `host_allowed` are the checks on
   their own.
 
