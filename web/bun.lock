@@ -10,7 +10,7 @@
     },
     "packages/sokkel-api": {
       "name": "@winterop-com/sokkel-api",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "dependencies": {
         "openapi-fetch": "0.17.0",
       },
