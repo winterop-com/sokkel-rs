@@ -101,14 +101,10 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self.problems.as_slice() {
-            [one] => Some(one),
-            _ => None,
-        }
-    }
-}
+/// Its message names every problem, so it gives none as its `source`: an
+/// error report (anyhow's "Caused by", say) would print each one twice. The
+/// problems are in [`Error::problems`].
+impl std::error::Error for Error {}
 
 /// One thing wrong with the settings or their sources. Its `Display` is a
 /// single line naming the key or file and, where known, where the value
@@ -321,18 +317,43 @@ impl fmt::Display for Problem {
     }
 }
 
-impl std::error::Error for Problem {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Problem::Read { error, .. } => Some(&**error),
-            _ => None,
-        }
-    }
-}
+/// Its message says what went wrong, a file's own read error included, so
+/// it gives no `source` to be printed again; [`Problem::Read`] keeps that
+/// error in its `error` field.
+impl std::error::Error for Problem {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each cause, as an error report walks them: the error, then each
+    /// `source` in turn.
+    fn chain(error: &dyn std::error::Error) -> Vec<String> {
+        let mut said = vec![error.to_string()];
+        let mut next = error.source();
+        while let Some(cause) = next {
+            said.push(cause.to_string());
+            next = cause.source();
+        }
+        said
+    }
+
+    #[test]
+    fn a_report_names_each_cause_once() {
+        let read = Error::new(vec![Problem::Read {
+            path: "app.toml".into(),
+            error: std::sync::Arc::new(std::io::Error::other("permission denied")),
+        }]);
+        assert_eq!(
+            chain(&read),
+            ["cannot load settings: cannot read app.toml: permission denied"]
+        );
+        let missing = Error::new(vec![Problem::Missing {
+            key: "port".into(),
+            env: vec![],
+        }]);
+        assert_eq!(chain(&missing).len(), 1);
+    }
 
     #[test]
     fn one_problem_reads_as_one_line() {
