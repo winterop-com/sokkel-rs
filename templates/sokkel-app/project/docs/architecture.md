@@ -7,10 +7,10 @@ What the code is, and where a change goes.
 | Piece | What it holds |
 |---|---|
 | `crates/app-name-domain` | The rules, with no I/O: types that cannot hold a bad value (`Title`, `Text`), the refusals (`NoteError`), the ports storage is reached through (`ports::Notes`), and the use cases (`use_cases::write`, `use_cases::latest`) |
-| `crates/app-name-server` | Everything around the rules: the HTTP API (`http/`), Postgres (`store.rs`), accounts (`sokkel-accounts`), settings (`config.rs`), telemetry (`telemetry.rs`) and the binary (`main.rs`) |
+| `crates/app-name-server` | Everything around the rules: the HTTP API (`http/`), Postgres (`store.rs`), accounts (`sokkel-accounts`), settings (`config.rs`), telemetry (`telemetry.rs`), the web app's build served at `/` (`web.rs`) and the binary (`main.rs`) |
 | `migrations/` | The database's tables, one file per change, applied at start-up after the accounts' own |
 | `web/packages/api` | The OpenAPI document, the types generated from it, and this API's calls, codes, languages and live messages on `@winterop-com/sokkel-api` (the client, problems, the session, the live feed) |
-| `web/apps/app` | The web app on sokkel-ui: the sign-in screen, the frame, the pages |
+| `web/apps/app` | The web app on sokkel-ui: the sign-in screen, the frame, the pages; built into `dist/`, which the server serves |
 
 ## A request's path
 
@@ -20,6 +20,11 @@ a body that does not read is a problem like any other), and for a route that nee
 bearer token or the web app's session cookie, which `sokkel-accounts`' `SignedIn` extractor turns
 into the caller. It calls one use case of the domain over the Postgres adapter, and turns the
 result into JSON, or a refusal into a problem through the table in `error.rs`.
+
+A request no route answers goes to the web app (`web.rs`): a file of its build, or, for `/`, its
+page, with a Content-Security-Policy that lets it run only the build's scripts and talk only to
+this host. Anything else is `404`, a path under `/api` included, so a mistyped API path is never
+answered with the page.
 
 ## Sessions and other sites
 
@@ -62,6 +67,7 @@ came over HTTPS, or always with `server.secure_cookies`. Scripts, tests and othe
 | `sokkel-problems` | Errors as RFC 9457 problems with stable codes, and their OpenAPI schema |
 | `sokkel-settings` | The typed settings and their example files |
 | `sokkel-telemetry` | The log, OTLP export, and the HTTP layer's spans and metrics |
+| `sokkel-webapps` | The web app's build compiled into the binary and served at `/`: its cache rules and its page's Content-Security-Policy |
 | sokkel-ui | Every part of the web app |
 
 More are there when needed: `sokkel-money` (amounts in minor units with a currency),

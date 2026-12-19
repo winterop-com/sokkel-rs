@@ -15,13 +15,15 @@ needs on its first day. `project/` is the project itself, with placeholders for 
   (`<name>.toml` or `.yaml`, `.env`, a secrets directory, the environment, the flags), with
   `config explain` and `config template` and example files a test keeps current; telemetry from
   `sokkel-telemetry`, over OTLP when an endpoint is set; `/api/health`; a live feed at
-  `/api/live` on `sokkel-live` (a WebSocket that tells each account's open apps of its new notes).
+  `/api/live` on `sokkel-live` (a WebSocket that tells each account's open apps of its new notes);
+  the web app's build compiled into the binary and served at `/` by `sokkel-webapps`, its page
+  under a Content-Security-Policy.
 - **The rules** (`crates/<name>-domain`): one example resource, notes, with validated types, its
   refusals, a port for storage and two use cases, and no I/O. The server implements the port over
   Postgres.
 - **The tests**: unit tests in the domain, and integration tests over a fresh database each
-  (`#[sqlx::test]`) for health, accounts, the lockout, notes, refusals and the live feed (over a
-  real socket); tests that every
+  (`#[sqlx::test]`) for health, accounts, the lockout, notes, refusals, the live feed (over a
+  real socket) and the web app served beside the API; tests that every
   operation is documented and every error code is in the guide; the settings' tests.
 - **The web app** (`web/`): a Bun workspace with `apps/app` on sokkel-ui (the sign-in screen with
   making an account, `Shell` with the rail, the top bar and a status line on `/api/health`, a page
@@ -31,7 +33,7 @@ needs on its first day. `project/` is the project itself, with placeholders for 
   store, the live feed's client, the language choice and sokkel-ui's catalogs). Words
   are in `words.ts`, English only, shaped for more languages. sokkel-ui comes from GitHub Packages
   with `NODE_AUTH_TOKEN` from the environment only.
-- **The tooling**: a Makefile (`db`, `migrate`, `server`, `demo`, `observe`, `api`, `check`,
+- **The tooling**: a Makefile (`db`, `migrate`, `server`, `build`, `demo`, `observe`, `api`, `check`,
   `test` taking turns through `scripts/one-at-a-time.sh`), `compose.yaml` (Postgres, and Grafana's
   OpenTelemetry stack under the `observability` profile), `demo/run.sh`, GitHub Actions with `rust`
   and `web` jobs, `.gitignore`, `clippy.toml`, and the workspace's lints.

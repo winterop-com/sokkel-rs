@@ -23,6 +23,11 @@ migrate: db ## Make the database if it is not there and apply the migrations
 server: db ## Run the server on 127.0.0.1:8080 (API reference at /api/docs)
 	cargo run -p app-name-server --bin app-name -- serve
 
+.PHONY: build
+build: ## The web app, then a release binary that serves it at / (target/release/app-name)
+	cd web && bun run build
+	cargo build --release -p app-name-server --bin app-name
+
 .PHONY: demo
 demo: db ## The server and the app on a database of their own (app_name_demo), with a sample account
 	./demo/run.sh

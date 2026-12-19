@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use app_name_server::{AppState, app, migrate};
+use app_name_server::{AppState, app, app_serving, migrate};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
@@ -29,6 +29,15 @@ impl Client {
         migrate(&db).await.expect("the migrations run");
         Client {
             app: app(AppState::new(db.clone())),
+            db,
+        }
+    }
+
+    /// The app over `db`, migrated, serving `apps` as the web app.
+    pub async fn serving(db: PgPool, apps: sokkel_webapps::WebApps) -> Client {
+        migrate(&db).await.expect("the migrations run");
+        Client {
+            app: app_serving(AppState::new(db.clone()), apps),
             db,
         }
     }

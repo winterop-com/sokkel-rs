@@ -25,6 +25,9 @@ make server              # the API on http://127.0.0.1:8080
 cd web && bun run dev    # the app on http://localhost:5173, handing /api to the server
 ```
 
+The server also serves the built app at `/`: `make build` builds it into a release binary,
+`target/release/app-name`, that needs nothing beside it.
+
 `make check` runs everything CI runs; `make help` lists the rest.
 
 ## The documents
