@@ -34,8 +34,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.5.1", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.5.1" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.6.0", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.6.0" }
 ```
 
 To try a change to the crates in a product before it is tagged, point Cargo at a checkout:
@@ -46,12 +46,16 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is:
-`"@winterop-com/sokkel-api": "0.5.1"`, with the `@winterop-com` scope pointed at
+`"@winterop-com/sokkel-api": "0.6.0"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
-## Unreleased
+## Upgrading to 0.6.0
 
-A new crate, [`sokkel-webapps`](crates/sokkel-webapps), serves web apps built into the binary
+A new crate, and nothing for an app to change: `sokkel-webapps` is new, and the template now
+serves its web app from the binary with it. The other crates and
+`@winterop-com/sokkel-api` are as they were.
+
+[`sokkel-webapps`](crates/sokkel-webapps) serves web apps built into the binary
 beside the API, so one artifact holds the server and the apps that match it:
 
 - **One app or several**, each under a path (`/`, `/admin/`) or walled off on a host of its own,
