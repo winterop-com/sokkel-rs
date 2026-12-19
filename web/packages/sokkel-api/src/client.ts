@@ -27,8 +27,16 @@ export interface ApiClientOptions {
     requestId?: false | (() => string)
     /** The header the request id goes in; {@link REQUEST_ID_HEADER} by default. */
     requestIdHeader?: string
-    /** Called when the server answers 401 to a request sent with a token: the session has ended. */
+    /**
+     * Called when the server answers 401 to a request sent with a token, or to any request with
+     * `cookieSession`: the session has ended.
+     */
     onUnauthorized?: (response: Response) => void
+    /**
+     * The session rides on a cookie the server set, which the browser sends by itself: a 401 to any
+     * request then means it ended, token or none. Off by default.
+     */
+    cookieSession?: boolean
     /** Headers sent with every request. */
     headers?: HeadersInit
     /** The fetch to use; the global one by default. */
@@ -59,7 +67,9 @@ export function newRequestId(): string {
  * api.use(sessionMiddleware({ token: () => store.get()?.token }))
  * ```
  */
-export function sessionMiddleware(options: Pick<ApiClientOptions, 'token' | 'requestId' | 'requestIdHeader' | 'onUnauthorized'>): Middleware {
+export function sessionMiddleware(
+    options: Pick<ApiClientOptions, 'token' | 'requestId' | 'requestIdHeader' | 'onUnauthorized' | 'cookieSession'>,
+): Middleware {
     const requestId = options.requestId === undefined ? newRequestId : options.requestId
     const header = options.requestIdHeader ?? REQUEST_ID_HEADER
     return {
@@ -70,7 +80,9 @@ export function sessionMiddleware(options: Pick<ApiClientOptions, 'token' | 'req
             return request
         },
         onResponse({ request, response }) {
-            if (response.status === 401 && request.headers.has('Authorization')) options.onUnauthorized?.(response)
+            if (response.status === 401 && (options.cookieSession === true || request.headers.has('Authorization'))) {
+                options.onUnauthorized?.(response)
+            }
             return response
         },
     }

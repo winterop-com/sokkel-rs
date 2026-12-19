@@ -115,6 +115,29 @@ function Header() {
 ```
 
 `setKey` moves the store to another key, for an app that learns its name after the store is made.
+
+### A session in a cookie
+
+A server can keep the session in an `HttpOnly` cookie, which no script on the page can read, so an
+injected one cannot take it. The page then holds no token: it keeps only who is signed in, and the
+browser sends the cookie with every request to its own origin.
+
+```ts
+export const sessions = createSessionStore<Me>({ key: 'shop.admin.session' })
+export const api = createApiClient<paths>({
+    cookieSession: true, // a 401 to any request means the session ended
+    headers: { 'X-App': 'admin' }, // a header the server asks for, so another site cannot send a request with the cookie
+    onUnauthorized: () => sessions.set(null),
+})
+
+sessions.set({ me }) // after signing in: no token
+```
+
+A cookie goes with every request to the server, a request another site starts included, so the
+server guards against that: `SameSite=Strict` on the cookie, and a header of its own the page sends,
+which a form on another site cannot set and its script cannot either without the server's consent.
+The live feed's handshake carries the cookie too: give `useLive` the account's id as its key and an
+`auth` that leaves the token out.
 `deviceLabel()` is the browser's user agent, cut to 120 characters, as a label for a new session.
 
 ## The live feed

@@ -29,6 +29,15 @@ describe('createSessionStore', () => {
         expect(storage.items.has('shop.session')).toBe(false)
     })
 
+    test('keeps a session held in a cookie, with no token, and nothing secret in storage', () => {
+        const storage = memory()
+        const store = createSessionStore<Me>({ key: 'shop.session', storage })
+        store.set({ me: ana.me })
+        expect(store.accountNow()).toBe('a')
+        expect(store.get()?.token).toBeUndefined()
+        expect(storage.items.get('shop.session')).toBe(JSON.stringify({ me: ana.me }))
+    })
+
     test('tells listeners of every change, and account listeners only of another account', () => {
         const store = createSessionStore<Me>({ key: 'k', storage: memory() })
         const changes: string[] = []
