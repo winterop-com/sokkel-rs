@@ -16,8 +16,9 @@ default = ["postgres", "axum"]
 # Without it the crate is the rules alone, with no I/O.
 postgres = ["dep:sqlx", "dep:tokio", "dep:uuid", "chrono/clock"]
 # An extractor for the signed-in account (a bearer token or a cookie),
-# refusing with sokkel-problems' `Problem`.
-axum = ["dep:axum", "dep:sokkel-problems"]
+# refusing with sokkel-problems' `Problem`; the session cookie's headers;
+# a layer guarding against requests another site causes.
+axum = ["dep:axum", "dep:sokkel-problems", "dep:tower"]
 
 [dependencies]
 # Password hashing: argon2id in the PHC string format, which records its
@@ -40,6 +41,9 @@ thiserror = "2"
 # With `axum`: the extractor and its rejections.
 axum = { version = "0.8", default-features = false, optional = true }
 sokkel-problems = { path = "../sokkel-problems", optional = true }
+# With `axum`: the cross-site guard is a tower `Layer` and `Service`, as
+# axum's `Router::layer` takes (axum depends on it already).
+tower = { workspace = true, optional = true }
 
 # With `postgres`: queries and the migrations, without TLS or macros of its
 # own (the application chooses its TLS); hashing off the async threads;
@@ -67,6 +71,10 @@ required-features = ["postgres"]
 
 [[test]]
 name = "extractor"
+required-features = ["axum"]
+
+[[test]]
+name = "guard"
 required-features = ["axum"]
 
 [lints]

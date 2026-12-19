@@ -126,7 +126,7 @@ browser sends the cookie with every request to its own origin.
 export const sessions = createSessionStore<Me>({ key: 'shop.admin.session' })
 export const api = createApiClient<paths>({
     cookieSession: true, // a 401 to any request means the session ended
-    headers: { 'X-App': 'admin' }, // a header the server asks for, so another site cannot send a request with the cookie
+    headers: { 'X-Client': 'admin' }, // names the app, so another site cannot send a request the cookie counts on
     onUnauthorized: () => sessions.set(null),
 })
 
@@ -134,8 +134,11 @@ sessions.set({ me }) // after signing in: no token
 ```
 
 A cookie goes with every request to the server, a request another site starts included, so the
-server guards against that: `SameSite=Strict` on the cookie, and a header of its own the page sends,
-which a form on another site cannot set and its script cannot either without the server's consent.
+server must guard against that: `SameSite=Strict` on the cookie, a header of its own the page sends,
+which a form on another site cannot set and its script cannot either without the server's consent,
+and a check of where each request came from. `sokkel-accounts` has both halves for an axum server:
+`SessionCookie` (the cookie, counting only with `X-Client`) and `CrossSiteGuard` (refusing what
+another site's page sends), as the template uses them.
 The live feed's handshake carries the cookie too: give `useLive` the account's id as its key and an
 `auth` that leaves the token out.
 `deviceLabel()` is the browser's user agent, cut to 120 characters, as a label for a new session.

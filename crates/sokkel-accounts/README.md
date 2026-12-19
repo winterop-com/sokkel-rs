@@ -6,12 +6,15 @@ rules and argon2id hashing, opaque session tokens stored hashed, a lockout
 for repeated wrong passwords, role sets over the application's own role
 type, and a first-run claim with a setup code. With the `postgres` feature
 it keeps accounts and sessions in its own tables; with the `axum` feature a
-handler takes the signed-in account as an extractor.
+handler takes the signed-in account as an extractor, a session can ride on
+an `HttpOnly` cookie, and a layer guards against requests another site
+causes.
 
 - [Quick start](#quick-start)
 - [What it does](#what-it-does)
 - [The tables](#the-tables)
 - [Axum](#axum)
+- [Cookies and cross-site requests](#cookies-and-cross-site-requests)
 - [Security notes](#security-notes)
 - [Examples](#examples)
 - [Features and dependencies](#features-and-dependencies)
@@ -123,13 +126,70 @@ fn router(accounts: Accounts<Access>) -> Router {
 }
 ```
 
-`SignedIn` reads `Authorization: Bearer <token>`, or a cookie the state
-names, and asks the state's `Authenticator` (which `Accounts` is; a state
+`SignedIn` reads `Authorization: Bearer <token>`, or the session cookie
+the state names (`Authenticator::session_cookie`), and asks the state's `Authenticator` (which `Accounts` is; a state
 with more in it implements it by handing the token on). Without a live
 session the answer is `401 unauthorized` as an RFC 9457 problem. The
 flows' errors convert to problems with stable codes: `bad_email`,
 `weak_password`, `email_taken`, `bad_credentials`, `locked_out`,
 `bad_setup_code`, `too_many_tries`, `claimed`.
+
+## Cookies and cross-site requests
+
+A session can ride on an `HttpOnly` cookie, which no script on the page
+can read (`@winterop-com/sokkel-api`'s `cookieSession`). A browser sends
+that cookie with every request to the server, whatever page caused it, so
+**a server that accepts a session cookie must add the guard**:
+
+```rust
+use axum::Router;
+use sokkel_accounts::axum::{CrossSiteGuard, SameSite, SessionCookie};
+
+let cookie = SessionCookie::new("session") // session_<client>, per client
+    .path("/api")
+    .same_site(SameSite::Strict);
+// The state's Authenticator returns it from `session_cookie`.
+
+let api = Router::new()
+    // .route(...)
+    .with_state(state)
+    .layer(CrossSiteGuard::new()); // after any CORS layer
+```
+
+- **`SessionCookie`** picks a request's cookie and makes its headers. By
+  default a cookie counts only on a request that names its client in a
+  header (`X-Client: web`, the header's name configurable), and that name
+  picks the cookie (`session_web`), so each app in one browser keeps its
+  own session. `hand_over` puts a new session in the cookie for a request
+  that names its client, and leaves the token in the answer for one that
+  does not (a script); `clear` ends the cookie on signing out; a bearer
+  token, when sent, comes first. The cookie is `HttpOnly`, `SameSite=Lax`
+  (or `Strict`), `Path=/` (or the API's path), `Secure` when the request
+  came over HTTPS (or always, or never), kept 400 days. `handshake_token`
+  takes it on a WebSocket handshake only when `Origin` names `Host`.
+  `without_client_header` makes it one cookie for every request, guarded
+  by the layer alone.
+- **`CrossSiteGuard`** refuses (`403 cross_site`) a request another site
+  caused (`Sec-Fetch-Site` other than `same-origin` or `none`, or else an
+  `Origin` that is not the host) that may change something and carries no
+  bearer token, signing in included; another site's CORS preflights and
+  any answer granting it credentials; and a WebSocket handshake whose
+  `Origin` is not its `Host`. Bearer tokens are not guarded, as no browser
+  sends one by itself. Each part is a setting, and three more are off by
+  default: `strict` (every request from another site, reads and bearer
+  tokens included: for a local proxy that adds a token of its own),
+  `allowed_hosts` (`421 unknown_host` for any other `Host`, against DNS
+  rebinding on loopback and private networks; a name without a port
+  allows any port) and `same_origin_resources`
+  (`Cross-Origin-Resource-Policy: same-origin` on every answer).
+- `from_another_site`, `same_origin` and `host_allowed` are the checks on
+  their own.
+
+Both guards hold only while the API grants no other site CORS consent.
+**Never put a permissive CORS layer (any origin, or credentials) in front
+of routes that read the cookie.** A proxy in front, a development server's
+included, must pass `Host` on as the browser sent it, or WebSocket
+handshakes are refused.
 
 ## Security notes
 
@@ -146,6 +206,8 @@ flows' errors convert to problems with stable codes: `bad_email`,
   `SetupCode` print as `hidden` and have no `Display`. Never log a
   request's `Authorization` or `Cookie` header or a sign-in's body.
 - Lockout counts are per process and lost on a restart.
+- Cookies: set by `SessionCookie` and guarded by `CrossSiteGuard`, as
+  above. Keep requests that change things off `GET`.
 
 ## Examples
 
@@ -160,7 +222,7 @@ flows' errors convert to problems with stable codes: `bad_email`,
 | Feature | Default | Adds |
 |---|---|---|
 | `postgres` | yes | the tables, migrations and flows (sqlx, tokio, uuid) |
-| `axum` | yes | the extractor and problems for the errors (axum, sokkel-problems) |
+| `axum` | yes | the extractor, the session cookie, the cross-site guard and problems for the errors (axum, sokkel-problems, tower) |
 
 The core needs argon2 (hashing), sha2 (token hashes), rand (salts, tokens,
 codes), subtle (constant-time comparison), chrono (session times), serde

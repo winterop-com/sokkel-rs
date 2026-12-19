@@ -1,12 +1,14 @@
 /**
  * The typed client of the App Name API: the generated types (`make api` writes them from the
- * server's OpenAPI document), one fetch client that sends the session's token, the session itself,
- * kept in the browser's storage, and the live feed. The generic parts are
+ * server's OpenAPI document), one fetch client, who is signed in, kept in the browser's storage, and
+ * the live feed. The session itself is in an `HttpOnly` cookie the server sets, which no script on
+ * the page can read: the client names this app in `X-Client`, which the cookie counts only with. The generic parts are
  * `@winterop-com/sokkel-api`'s; what is here names this app's routes, codes and languages.
  */
 import { createApiClient, createSessionStore, deviceLabel, problemIn, ProblemError, type Session as StoredSession } from '@winterop-com/sokkel-api'
 import { useStoredSession } from '@winterop-com/sokkel-api/react'
 
+import { CLIENT } from './client'
 import { problemMessage, type ProblemCode } from './problems'
 import type { components, paths } from './schema'
 
@@ -17,7 +19,7 @@ export type Note = Schemas['Note']
 export type NewNote = Schemas['NewNote']
 export type Health = Schemas['Health']
 
-/** A signed-in session: the bearer token and who it belongs to. */
+/** Who is signed in. The session is in the cookie, so there is no token here. */
 export type Session = StoredSession<Me>
 
 const sessions = createSessionStore<Me>({ key: 'app-name.session' })
@@ -38,10 +40,16 @@ export function useSession(): Session | null {
 }
 
 /**
- * The API client. Paths are the server's, under `/api` on the same origin. A session the server no
- * longer knows signs the app out.
+ * The API client. Paths are the server's, under `/api` on the same origin. The browser sends the
+ * session's cookie, and `X-Client` makes it count; a page on another site cannot send that header,
+ * since the server consents to no other origin. A session the server no longer knows signs the app
+ * out.
  */
-export const api = createApiClient<paths>({ token: () => sessions.get()?.token, onUnauthorized: () => sessions.set(null) })
+export const api = createApiClient<paths>({
+    cookieSession: true,
+    headers: { 'X-Client': CLIENT },
+    onUnauthorized: () => sessions.set(null),
+})
 
 /** An error the API sent, for a `throw` an app's query layer can read: its status, its code, and its words. */
 export class ApiError extends ProblemError<ProblemCode> {}
@@ -55,18 +63,20 @@ export function data<T>(result: { data?: T; error?: unknown; response: Response 
     return result.data
 }
 
-/** Sign in with an email and a password, keeping the session. */
+/** Sign in with an email and a password: the server keeps the session in this app's cookie. */
 export async function signIn(email: string, password: string): Promise<Session> {
     const signed = data(await api.POST('/api/auth/sign-in', { body: { email, password, label: deviceLabel() } }))
-    setSession(signed)
-    return signed
+    const session = { me: signed.me }
+    setSession(session)
+    return session
 }
 
-/** Make an account and sign in to it, keeping the session. */
+/** Make an account and sign in to it: the server keeps the session in this app's cookie. */
 export async function signUp(email: string, password: string): Promise<Session> {
     const signed = data(await api.POST('/api/auth/sign-up', { body: { email, password, label: deviceLabel() } }))
-    setSession(signed)
-    return signed
+    const session = { me: signed.me }
+    setSession(session)
+    return session
 }
 
 /** End this session, here and on the server. */
@@ -93,6 +103,7 @@ export async function writeNote(note: NewNote): Promise<Note> {
     return data(await api.POST('/api/notes', { body: note }))
 }
 
+export { CLIENT } from './client'
 export { problemMessage, PROBLEM_CODES, type ProblemCode } from './problems'
 export { inLanguage, LANGUAGE, LANGUAGES, loadSokkelWords, LOCALE, type Language, type Messages, type Translation } from './language'
 export { type ClientMessage, type LiveStatus, type ServerMessage, useLive } from './live'

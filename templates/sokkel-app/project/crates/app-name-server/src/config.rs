@@ -69,6 +69,18 @@ pub struct Server {
     /// Where the server listens: an address and a port.
     #[setting(default = String::from("127.0.0.1:8080"))]
     pub listen: String,
+    /// Whether the session cookie is always Secure, which a browser keeps
+    /// only over HTTPS. Off, it is Secure when the request came over HTTPS
+    /// (an https Origin, or X-Forwarded-Proto from a proxy in front), so
+    /// plain HTTP by IP address works in development.
+    #[setting(default)]
+    pub secure_cookies: bool,
+    /// The only host names the server answers, such as localhost or
+    /// app.example.org; any other Host is refused (421), against DNS
+    /// rebinding. A name without a port allows any port. Empty, the
+    /// default, answers any.
+    #[setting(default)]
+    pub allowed_hosts: Vec<String>,
 }
 
 /// The Postgres database.

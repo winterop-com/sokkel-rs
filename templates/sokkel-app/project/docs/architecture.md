@@ -14,11 +14,33 @@ What the code is, and where a change goes.
 
 ## A request's path
 
-A handler in `crates/app-name-server/src/http/` reads the request: its body through the
-extractors in `extract.rs` (so a body that does not read is a problem like any other), and for a
-route that needs a session, the bearer token, which `sokkel-accounts`' `SignedIn` extractor turns
+A request passes the guard against requests another site causes first (below). A handler in
+`crates/app-name-server/src/http/` reads it: its body through the extractors in `extract.rs` (so
+a body that does not read is a problem like any other), and for a route that needs a session, the
+bearer token or the web app's session cookie, which `sokkel-accounts`' `SignedIn` extractor turns
 into the caller. It calls one use case of the domain over the Postgres adapter, and turns the
 result into JSON, or a refusal into a problem through the table in `error.rs`.
+
+## Sessions and other sites
+
+The web app keeps no token: signing in with `X-Client: app` puts the session in an `HttpOnly`
+cookie (`app_name_session_app`, `SameSite=Strict`, `Path=/api`) that no script on the page can
+read, and the cookie counts only on a request that sends `X-Client` too. A browser sends the cookie
+whatever page caused the request, so two guards stand in front (`state.rs`, `lib.rs`):
+
+- **The header.** A form on another site cannot set `X-Client`, and its script can only with this
+  server's consent (CORS), which it never gives. **Never add a CORS layer that lets another origin
+  in**: with one, the cookie is that origin's to use.
+- **The guard** (`sokkel-accounts`' `CrossSiteGuard`, in front of every route): a request another
+  site caused (`Sec-Fetch-Site`, or an `Origin` that is not this host) that may change something
+  and has no bearer token is refused (`cross_site`), signing in included, and so is a live feed
+  handshake whose `Origin` is not its `Host`. `server.allowed_hosts` adds a host allowlist (`421
+  unknown_host`), for a server on loopback or a private network.
+
+A proxy in front must pass `Host` on as the browser sent it (the dev server's proxy does, with
+`changeOrigin` off), or the live feed is refused. `Secure` is set on the cookie when the request
+came over HTTPS, or always with `server.secure_cookies`. Scripts, tests and other clients send
+`Authorization: Bearer` instead, which the guard leaves alone.
 
 ## Where a change goes
 
@@ -35,7 +57,7 @@ result into JSON, or a refusal into a problem through the table in `error.rs`.
 
 | Library | Used for |
 |---|---|
-| `sokkel-accounts` | Accounts, passwords, sessions, the sign-in lockout and roles, in its own tables |
+| `sokkel-accounts` | Accounts, passwords, sessions, the sign-in lockout and roles, in its own tables; the session cookie and the guard against requests from other sites |
 | `sokkel-live` | The live feed (`http/live.rs`): a hub with a topic per account, and the WebSocket, driven through the `Feed` trait |
 | `sokkel-problems` | Errors as RFC 9457 problems with stable codes, and their OpenAPI schema |
 | `sokkel-settings` | The typed settings and their example files |

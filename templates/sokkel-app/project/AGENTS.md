@@ -20,6 +20,12 @@ was decided and why. Read both before starting work.
   and a message. Every code is in `docs/api.md`.
 - Settings are one typed struct (`sokkel-settings`); the example files are generated from it
   (`make examples`) and a test fails when they fall behind.
+- The web app's session is in an `HttpOnly` cookie, guarded against requests from other sites
+  (`docs/architecture.md`, "Sessions and other sites"). Never add a CORS layer that lets another
+  origin in, and never take the guard off a route that reads the session.
+- The web app's session is in an `HttpOnly` cookie, guarded against requests from other sites
+  (`docs/architecture.md`, "Sessions and other sites"). Never add a CORS layer that lets another
+  origin in, and never take the guard off a route that reads the session.
 
 ## The web app
 

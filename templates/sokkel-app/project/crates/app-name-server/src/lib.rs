@@ -16,8 +16,10 @@
 //!
 //! # A request's path
 //!
-//! A handler in [`http`] reads the request and, for a route that needs a
-//! session, the bearer token, which `sokkel-accounts`' `SignedIn`
+//! A request passes the guard against requests another site causes
+//! (`sokkel-accounts`' `CrossSiteGuard`) first. A handler in [`http`]
+//! reads it and, for a route that needs a session, the bearer token or
+//! the web app's session cookie, which `sokkel-accounts`' `SignedIn`
 //! extractor turns into the caller. It calls one use case of the domain
 //! over the [`store`], and turns the result into JSON, or a refusal into
 //! a problem with a stable `code`.
@@ -89,7 +91,9 @@ impl utoipa::Modify for BearerAuth {
                     .scheme(HttpAuthScheme::Bearer)
                     .description(Some(
                         "A session's token, from signing up or in. It ends when signed out, \
-                         or after 30 days unused.",
+                         or after 30 days unused. A web app that sends `X-Client` gets its \
+                         session in an `HttpOnly` cookie instead, which counts only on \
+                         requests that send `X-Client` too.",
                     ))
                     .build(),
             ),
@@ -118,7 +122,7 @@ fn unauthorized(api: &mut utoipa::openapi::OpenApi) {
         ))))
         .build();
     let unauthorized = ResponseBuilder::new()
-        .description("No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`).")
+        .description("No session: no `Authorization` header or session cookie, or one that names a session that has ended (`unauthorized`).")
         .content("application/json", problem)
         .build();
     for item in api.paths.paths.values_mut() {
@@ -146,7 +150,10 @@ pub fn api_doc() -> utoipa::openapi::OpenApi {
     split().1
 }
 
-/// The whole service: the API under `/api`, its reference at `/api/docs`.
+/// The whole service: the API under `/api`, its reference at `/api/docs`,
+/// behind the guard against requests another site causes (the web app's
+/// session rides on a cookie, which the browser sends whatever page
+/// caused the request).
 pub fn app(state: AppState) -> Router {
     let (router, api) = split();
     router
@@ -155,6 +162,9 @@ pub fn app(state: AppState) -> Router {
             "/api/openapi.json",
             axum::routing::get(move || async move { axum::Json(api) }),
         )
+        // Outside any CORS layer, were one ever added: it must never
+        // consent to another site's requests, or the cookie is theirs.
+        .layer(state.guard.clone())
         .layer(sokkel_telemetry::http::HttpLayer::new(state.http.clone()))
         .with_state(state)
 }
