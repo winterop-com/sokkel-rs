@@ -95,6 +95,62 @@ async fn a_wrong_token_is_refused_and_closed(db: PgPool) {
     assert_eq!(next(&mut feed).await, Err(Some(CloseCode::Policy)));
 }
 
+/// Sign up `name` as the web app, and the cookie its session is in.
+async fn web_sign_up(c: &Client, name: &str) -> String {
+    let answer = c
+        .call_with(
+            axum::http::Method::POST,
+            "/api/auth/sign-up",
+            &[("x-client", "app"), ("sec-fetch-site", "same-origin")],
+            Some(json!({ "email": format!("{name}@example.org"), "password": "a long enough password" })),
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
+    let set = answer.headers["set-cookie"].to_str().unwrap();
+    set.split_once(';').unwrap().0.to_owned()
+}
+
+/// Open the feed as the web app on the page at `origin`, with `cookie`,
+/// and send an `auth` without a token.
+async fn open_with_cookie(
+    url: &str,
+    origin: &str,
+    cookie: &str,
+) -> Result<Socket, tokio_tungstenite::tungstenite::Error> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let mut request = format!("{url}?client=app").into_client_request().unwrap();
+    let host = request.uri().authority().unwrap().as_str().to_owned();
+    let origin = origin.replace("{host}", &host);
+    request.headers_mut().insert("origin", origin.parse().unwrap());
+    request.headers_mut().insert("cookie", cookie.parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await?;
+    socket
+        .send(Message::text(json!({ "type": "auth" }).to_string()))
+        .await
+        .unwrap();
+    Ok(socket)
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_web_app_opens_its_feed_with_its_cookie_from_its_own_host(db: PgPool) {
+    let c = Client::new(db).await;
+    let url = serve(&c).await;
+    let cookie = web_sign_up(&c, "ada").await;
+
+    let mut feed = open_with_cookie(&url, "http://{host}", &cookie).await.unwrap();
+    assert_eq!(next(&mut feed).await.unwrap()["type"], "ready");
+
+    // A page on another host cannot open it: the handshake is refused.
+    let elsewhere = open_with_cookie(&url, "http://elsewhere.example", &cookie).await;
+    match elsewhere {
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+        other => panic!("expected a refused handshake, got {:?}", other.map(|_| ())),
+    }
+}
+
 #[sqlx::test(migrations = false)]
 async fn the_feed_is_a_websocket(db: PgPool) {
     let c = Client::new(db).await;

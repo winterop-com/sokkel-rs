@@ -27,9 +27,9 @@ export function useWriteNote() {
  * (TanStack Query would otherwise reuse it while the list has no data yet), and fetched anew.
  * Gives the feed's status.
  */
-export function useLiveNotes(token: string | null) {
+export function useLiveNotes(account: string | null) {
     const client = useQueryClient()
-    const { status } = useLive(token, (message) => {
+    const { status } = useLive(account, (message) => {
         if (message.type === 'note' || message.type === 'ready') void fetchNotesAgain(client)
     })
     return status

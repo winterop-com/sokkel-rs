@@ -19,6 +19,7 @@
 //! - [The first-run claim](#the-first-run-claim)
 //! - [Storage in Postgres](#storage-in-postgres)
 //! - [Axum](#axum)
+//! - [Cookies and cross-site requests](#cookies-and-cross-site-requests)
 //! - [Security notes](#security-notes)
 //! - [Features](#features)
 //! - [Not included](#not-included)
@@ -277,8 +278,8 @@
 //! # Axum
 //!
 //! The `axum` feature (on by default) adds [`axum::SignedIn`], an
-//! extractor for the signed-in account: it reads a bearer token, or a
-//! cookie the state names, and asks the state's
+//! extractor for the signed-in account: it reads a bearer token, or the
+//! session cookie the state names, and asks the state's
 //! [`Authenticator`](axum::Authenticator), which
 //! [`postgres::Accounts`] is. A request without a live session gets `401
 //! unauthorized` as an RFC 9457 problem (`sokkel-problems`). Every
@@ -314,6 +315,125 @@
 //! [`Authenticator`](axum::Authenticator) for its state and uses the same
 //! extractor.
 //!
+//! # Cookies and cross-site requests
+//!
+//! A session can ride on an `HttpOnly` cookie instead of a token the page
+//! keeps, so a script injected into the page cannot read it
+//! (`@winterop-com/sokkel-api`'s `cookieSession`). But a browser sends a
+//! cookie with every request to its server, whatever page caused it: a
+//! form on another site that posts to the API carries the session too. **A
+//! server that accepts a session cookie must guard against requests from
+//! other sites**, and the `axum` feature has the parts:
+//!
+//! - [`axum::SessionCookie`] says which cookie a request's session is in,
+//!   and makes the `Set-Cookie` headers that keep and end it (`HttpOnly`,
+//!   `SameSite`, `Path`, `Secure` as set or as the request came, a long
+//!   `Max-Age`). By default a cookie counts only on a request that names
+//!   its client in a header (`X-Client: web`), and that name picks the
+//!   cookie (`session_web`), so each app in one browser keeps its own
+//!   session. A page on another site cannot send that header unless the
+//!   server consents to its script (CORS), so a request it forges carries
+//!   no session. [`hand_over`](axum::SessionCookie::hand_over) puts a new
+//!   session in the cookie for a request that names its client and leaves
+//!   the token in the answer for one that does not (a script),
+//!   [`clear`](axum::SessionCookie::clear) ends the cookie on signing out,
+//!   and a bearer token, when one is sent, comes before any cookie.
+//! - [`axum::CrossSiteGuard`] is a tower layer. It refuses `403
+//!   cross_site` for a request another site caused (`Sec-Fetch-Site`, or
+//!   an `Origin` that is not the host) that may change something and
+//!   carries no bearer token: it may spend the cookie, or open a session
+//!   (signing in). It refuses another site's CORS preflights and any
+//!   answer granting it credentials, and a WebSocket handshake whose
+//!   `Origin` is not its `Host`. Optionally, it refuses every request
+//!   from another site (`strict`), any `Host` not on a list (`421`,
+//!   against DNS rebinding), and sends `Cross-Origin-Resource-Policy:
+//!   same-origin`.
+//! - [`SessionCookie::handshake_token`](axum::SessionCookie::handshake_token)
+//!   takes the cookie on a WebSocket handshake only when its `Origin`
+//!   names its `Host`.
+//!
+//! The two guards hold each other up: the client header keeps the cookie
+//! off any request another site forges, and the guard refuses such a
+//! request outright, for a browser that sends fetch metadata, and with a
+//! cookie that counts without a header. Both hold only while the API
+//! answers no other site's request with CORS consent: **never add a
+//! permissive CORS layer** (one that allows any origin, or credentials) in
+//! front of routes that read the cookie. The guard refuses the
+//! combination it can see: add it after any CORS layer, so a preflight
+//! reaches it first.
+//!
+//! A proxy in front of the server must pass `Host` on as the browser sent
+//! it (a development server's proxy too: Vite's `changeOrigin` off), or
+//! WebSocket handshakes are refused.
+//!
+//! ```
+//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+//! # enum Access { Member }
+//! # impl sokkel_accounts::Role for Access {
+//! #     const ALL: &'static [Access] = &[Access::Member];
+//! #     fn name(self) -> &'static str { "member" }
+//! # }
+//! use axum::extract::State;
+//! use axum::http::{HeaderMap, StatusCode};
+//! use axum::routing::{get, post};
+//! use axum::{Json, Router};
+//! use sokkel_accounts::axum::{Authenticator, CrossSiteGuard, SameSite, SessionCookie, SetCookie, SignedIn};
+//! use sokkel_accounts::postgres::{Accounts, Caller};
+//! use sokkel_problems::Problem;
+//!
+//! #[derive(Clone)]
+//! struct App {
+//!     accounts: Accounts<Access>,
+//!     cookie: SessionCookie,
+//! }
+//!
+//! impl Authenticator for App {
+//!     type Account = Caller<Access>;
+//!
+//!     async fn authenticate(&self, token: &str) -> Result<Option<Caller<Access>>, Problem> {
+//!         Ok(self.accounts.authenticate(token).await?)
+//!     }
+//!
+//!     fn session_cookie(&self) -> Option<&SessionCookie> {
+//!         Some(&self.cookie)
+//!     }
+//! }
+//!
+//! #[derive(serde::Deserialize)]
+//! struct Credentials { email: String, password: String }
+//!
+//! /// The token in the client's cookie, or, for a request naming no
+//! /// client, in the answer.
+//! async fn sign_in(
+//!     State(app): State<App>,
+//!     headers: HeaderMap,
+//!     Json(body): Json<Credentials>,
+//! ) -> Result<(SetCookie, Json<Option<String>>), Problem> {
+//!     let new = app.accounts.sign_in(&body.email, &body.password, "").await?;
+//!     let (cookie, token) = app.cookie.hand_over(&headers, new.token);
+//!     Ok((cookie, Json(token.map(|t| t.into_string()))))
+//! }
+//!
+//! async fn sign_out(
+//!     State(app): State<App>,
+//!     headers: HeaderMap,
+//!     signed_in: SignedIn<Caller<Access>>,
+//! ) -> Result<(SetCookie, StatusCode), Problem> {
+//!     app.accounts.sign_out(signed_in.token().as_str()).await?;
+//!     Ok((app.cookie.clear(&headers), StatusCode::NO_CONTENT))
+//! }
+//!
+//! fn router(accounts: Accounts<Access>) -> Router {
+//!     let cookie = SessionCookie::new("session").path("/api").same_site(SameSite::Strict);
+//!     let api = Router::new()
+//!         .route("/sign-in", post(sign_in))
+//!         .route("/sign-out", post(sign_out))
+//!         .with_state(App { accounts, cookie })
+//!         .layer(CrossSiteGuard::new());
+//!     Router::new().nest("/api", api)
+//! }
+//! ```
+//!
 //! # Security notes
 //!
 //! - **Passwords** are hashed with argon2id (19 MiB, two passes, one lane:
@@ -344,15 +464,19 @@
 //! - **Lockout counts are per process**: with several instances, a
 //!   guesser spread across them gets that many more tries; they are lost
 //!   on a restart.
-//! - **Cookies**, if used, are the application's to set: `HttpOnly`,
-//!   `Secure`, `SameSite=Lax` or stricter, and no state-changing `GET`s.
+//! - **Cookies**, if used, are set by [`axum::SessionCookie`] (`HttpOnly`,
+//!   `SameSite=Lax` or `Strict`, `Secure` over HTTPS) and guarded by
+//!   [`axum::CrossSiteGuard`]: see
+//!   [cookies and cross-site requests](#cookies-and-cross-site-requests).
+//!   Keep requests that change things off `GET`, which the guard lets
+//!   through, and never answer another site's request with CORS consent.
 //!
 //! # Features
 //!
 //! | Feature | Default | What it adds |
 //! |---|---|---|
 //! | `postgres` | yes | [`postgres`]: the tables, their migrations and the flows on them (sqlx, tokio, uuid) |
-//! | `axum` | yes | [`axum`]: the [`SignedIn`](axum::SignedIn) extractor, and problems for the flows' errors (axum, sokkel-problems) |
+//! | `axum` | yes | [`axum`]: the [`SignedIn`](axum::SignedIn) extractor, the [`SessionCookie`](axum::SessionCookie), the [`CrossSiteGuard`](axum::CrossSiteGuard) layer, and problems for the flows' errors (axum, sokkel-problems, tower) |
 //!
 //! Without either, the crate is the rules alone, with no I/O.
 //!

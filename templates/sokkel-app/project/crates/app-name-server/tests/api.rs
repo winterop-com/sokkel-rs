@@ -187,3 +187,112 @@ fn every_code_sent_is_in_the_guide() {
         );
     }
 }
+
+/// A web app's request from its own page: it names itself, and the
+/// browser says the page is this origin's.
+const WEB_APP: [(&str, &str); 3] = [
+    ("x-client", "app"),
+    ("sec-fetch-site", "same-origin"),
+    ("host", "app.example"),
+];
+
+#[sqlx::test(migrations = false)]
+async fn a_web_app_keeps_its_session_in_a_cookie(db: PgPool) {
+    use axum::http::Method;
+
+    let c = Client::new(db).await;
+    let credentials = json!({ "email": "ada@example.org", "password": "a long enough password" });
+    let signed = c
+        .call_with(Method::POST, "/api/auth/sign-up", &WEB_APP, Some(credentials))
+        .await;
+    assert_eq!(signed.status, StatusCode::CREATED, "{}", signed.body);
+    assert!(signed.body.get("token").is_none(), "no token for the page");
+    assert_eq!(signed.body["me"]["email"], "ada@example.org");
+    let set = signed.headers["set-cookie"].to_str().unwrap();
+    let (pair, attributes) = set.split_once("; ").unwrap();
+    let (name, token) = pair.split_once('=').unwrap();
+    assert_eq!(name, "app_name_session_app");
+    assert_eq!(
+        attributes,
+        "Path=/api; Max-Age=34560000; HttpOnly; SameSite=Strict"
+    );
+
+    let cookie = format!("{name}={token}");
+    let with_cookie = |extra: &[(&'static str, &'static str)]| {
+        let mut headers: Vec<(&str, &str)> = vec![("cookie", cookie.as_str())];
+        headers.extend_from_slice(extra);
+        headers
+    };
+    let me = c
+        .call_with(Method::GET, "/api/me", &with_cookie(&WEB_APP), None)
+        .await;
+    assert_eq!(me.status, StatusCode::OK);
+    assert_eq!(me.body["email"], "ada@example.org");
+
+    // Without `X-Client` the cookie does not count.
+    let unnamed = c
+        .call_with(Method::GET, "/api/me", &with_cookie(&[]), None)
+        .await;
+    assert_eq!(unnamed.status, StatusCode::UNAUTHORIZED);
+
+    // A page on another site that posts with the cookie is refused.
+    let forged = c
+        .call_with(
+            Method::POST,
+            "/api/notes",
+            &with_cookie(&[("x-client", "app"), ("sec-fetch-site", "cross-site")]),
+            Some(json!({ "title": "Forged" })),
+        )
+        .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    assert_eq!(forged.body["code"], "cross_site");
+
+    let written = c
+        .call_with(
+            Method::POST,
+            "/api/notes",
+            &with_cookie(&WEB_APP),
+            Some(json!({ "title": "Mine" })),
+        )
+        .await;
+    assert_eq!(written.status, StatusCode::CREATED, "{}", written.body);
+
+    let out = c
+        .call_with(Method::POST, "/api/auth/sign-out", &with_cookie(&WEB_APP), None)
+        .await;
+    assert_eq!(out.status, StatusCode::NO_CONTENT);
+    assert!(
+        out.headers["set-cookie"]
+            .to_str()
+            .unwrap()
+            .starts_with("app_name_session_app=; Path=/api; Max-Age=0;")
+    );
+    let gone = c
+        .call_with(Method::GET, "/api/me", &with_cookie(&WEB_APP), None)
+        .await;
+    assert_eq!(gone.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = false)]
+async fn signing_in_from_another_site_is_refused(db: PgPool) {
+    use axum::http::Method;
+
+    let c = Client::new(db).await;
+    c.sign_up("ada").await;
+    let credentials = json!({ "email": "ada@example.org", "password": "a long enough password" });
+    let forged = c
+        .call_with(
+            Method::POST,
+            "/api/auth/sign-in",
+            &[
+                ("x-client", "app"),
+                ("origin", "https://elsewhere.example"),
+                ("host", "app.example"),
+            ],
+            Some(credentials),
+        )
+        .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    assert_eq!(forged.body["code"], "cross_site");
+    assert!(!forged.headers.contains_key("set-cookie"));
+}

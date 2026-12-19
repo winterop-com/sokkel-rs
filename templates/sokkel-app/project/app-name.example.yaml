@@ -6,6 +6,20 @@ server:
   # Environment: APP_NAME_SERVER__LISTEN
   #listen: "127.0.0.1:8080"
 
+  # Whether the session cookie is always Secure, which a browser keeps
+  # only over HTTPS. Off, it is Secure when the request came over HTTPS
+  # (an https Origin, or X-Forwarded-Proto from a proxy in front), so
+  # plain HTTP by IP address works in development.
+  # Environment: APP_NAME_SERVER__SECURE_COOKIES
+  #secure_cookies: false
+
+  # The only host names the server answers, such as localhost or
+  # app.example.org; any other Host is refused (421), against DNS
+  # rebinding. A name without a port allows any port. Empty, the
+  # default, answers any.
+  # Environment: APP_NAME_SERVER__ALLOWED_HOSTS
+  #allowed_hosts: []
+
 # The Postgres database.
 database:
   # The database's URL, such as postgres://app_name@127.0.0.1:54330/app_name.

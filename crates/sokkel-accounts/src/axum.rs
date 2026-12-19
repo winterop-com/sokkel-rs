@@ -1,11 +1,21 @@
-//! The signed-in account as an axum extractor (the `axum` feature).
+//! The signed-in account as an axum extractor (the `axum` feature), the
+//! session cookie, and the guard against requests another site causes.
 //!
 //! A handler that takes [`SignedIn`] runs only for a request with a live
 //! session: its token read from `Authorization: Bearer <token>`, or from a
 //! cookie, and looked up by the server state's [`Authenticator`]. Any
 //! other request is answered `401 unauthorized` as a
-//! [`Problem`]. See the
-//! [crate guide](crate#axum).
+//! [`Problem`]. [`SessionCookie`] says which cookie a request's session is
+//! in and makes the headers that set and end it; [`CrossSiteGuard`] is the
+//! layer a server whose session rides on a cookie puts in front. See the
+//! [crate guide](crate#axum) and
+//! [cookies and cross-site requests](crate#cookies-and-cross-site-requests).
+
+mod cookie;
+mod guard;
+
+pub use cookie::{SameSite, Secure, SessionCookie, SetCookie};
+pub use guard::{CrossSiteGuard, CrossSiteService, from_another_site, host_allowed, same_origin};
 
 use std::future::Future;
 
@@ -65,13 +75,52 @@ pub trait Authenticator: Send + Sync {
         token: &str,
     ) -> impl Future<Output = Result<Option<Self::Account>, Problem>> + Send;
 
-    /// The cookie a browser's token is read from when a request has no
-    /// bearer token, if any. None by default: bearer tokens only.
+    /// The session cookie a browser's token is read from when a request
+    /// has no bearer token, if any. None by default.
     ///
-    /// A cookie is sent by the browser on its own, so with one set, guard
-    /// against cross-site requests: set it `HttpOnly`, `Secure` and
-    /// `SameSite=Lax` (or `Strict`), and keep requests that change things
-    /// off `GET`.
+    /// Its [`SessionCookie::token`] picks the cookie for each request: by
+    /// default only a request that names its client in a header carries
+    /// one, and the client's name picks which. A cookie is sent by the
+    /// browser whatever page caused the request, so a server with one puts
+    /// [`CrossSiteGuard`] in front of its routes.
+    ///
+    /// ```
+    /// use sokkel_accounts::axum::{Authenticator, SameSite, SessionCookie};
+    /// use sokkel_problems::Problem;
+    ///
+    /// struct App {
+    ///     cookie: SessionCookie,
+    /// }
+    ///
+    /// impl Authenticator for App {
+    ///     type Account = String;
+    ///
+    ///     async fn authenticate(&self, token: &str) -> Result<Option<String>, Problem> {
+    ///         Ok((token == "good").then(|| "ada".to_owned()))
+    ///     }
+    ///
+    ///     fn session_cookie(&self) -> Option<&SessionCookie> {
+    ///         Some(&self.cookie)
+    ///     }
+    /// }
+    ///
+    /// let app = App { cookie: SessionCookie::new("session").path("/api").same_site(SameSite::Strict) };
+    /// # drop(app);
+    /// ```
+    fn session_cookie(&self) -> Option<&SessionCookie> {
+        None
+    }
+
+    /// The name of one cookie a browser's token is read from, on any
+    /// request without a bearer token (and without a
+    /// [`session_cookie`](Authenticator::session_cookie) token), if any.
+    /// None by default.
+    ///
+    /// [`session_cookie`](Authenticator::session_cookie) is the fuller
+    /// form, with the headers that set and end the cookie. A cookie is sent
+    /// by the browser whatever page caused the request, so with one, put
+    /// [`CrossSiteGuard`] in front of the routes, and keep requests that
+    /// change things off `GET`.
     fn cookie_name(&self) -> Option<&str> {
         None
     }
@@ -81,8 +130,10 @@ pub trait Authenticator: Send + Sync {
 /// sign this session out).
 ///
 /// Extracting it reads the token from `Authorization: Bearer <token>`,
-/// or, without one, from the state's [cookie](Authenticator::cookie_name),
-/// and asks the state's [`Authenticator`]. No token, or a token that is
+/// or, without one, from the state's
+/// [session cookie](Authenticator::session_cookie) or
+/// [cookie](Authenticator::cookie_name), and asks the state's
+/// [`Authenticator`]. No token, or a token that is
 /// unknown or has ended, is refused with
 /// [`Problem::unauthorized`](sokkel_problems::Problem::unauthorized)
 /// (401, `unauthorized`).
@@ -173,11 +224,13 @@ where
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Problem> {
-        let token = bearer_token(&parts.headers)
+        let headers = &parts.headers;
+        let token = bearer_token(headers)
+            .or_else(|| state.session_cookie().and_then(|c| c.token(headers)))
             .or_else(|| {
                 state
                     .cookie_name()
-                    .and_then(|name| cookie_token(&parts.headers, name))
+                    .and_then(|name| cookie_token(headers, name))
             })
             .ok_or_else(Problem::unauthorized)?
             .to_owned();

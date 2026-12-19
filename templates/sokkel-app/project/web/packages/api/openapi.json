@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "App Name",
-    "description": "The App Name API. Everything is JSON under `/api`; this reference is served at `/api/docs`, and\nthe document it is drawn from at `/api/openapi.json`.\n\n## Signing in\n\nSign up or in (`POST /api/auth/sign-up`, `POST /api/auth/sign-in`) to get a session's token, and\nsend it with each request as `Authorization: Bearer <token>`. A session ends when signed out\n(`POST /api/auth/sign-out`) or after 30 days unused.\n\n## The live feed\n\n`GET /api/live` is a WebSocket that tells an app of changes as they happen. Browsers cannot set\nheaders on one, so the token comes in the first message, `{\"type\":\"auth\",\"token\":\"...\"}`; the\nserver answers `{\"type\":\"ready\",...}`, then a `note` message for each note of yours written from\nthen on. A refused token gets an `error` message with the code `unauthorized`, and the socket\ncloses. Nothing is replayed: after a reconnect, fetch what is current. The messages are the\n`ServerMessage` and `ClientMessage` schemas.\n\n## Errors\n\nEvery error is an RFC 9457 problem, sent as `application/problem+json`: `type`, `title`,\n`status`, `detail` (words for people, which may change) and `code` (stable: what an app branches\non). Each code has one status.\n\n| Code | Status | Meaning |\n|---|---|---|\n| `bad_request` | 400 | The body, query or path does not read |\n| `bad_title` | 400 | A note's title is empty or longer than 120 characters |\n| `too_long` | 400 | A note's text is longer than 2000 characters |\n| `bad_email` | 400 | Not an email address |\n| `weak_password` | 400 | A new password is under 10 characters |\n| `unauthorized` | 401 | No session, or one that has ended |\n| `bad_credentials` | 401 | The email or the password is wrong |\n| `forbidden` | 403 | The account's roles do not allow it |\n| `not_found` | 404 | No such thing |\n| `email_taken` | 409 | The email has an account already |\n| `locked_out` | 429 | Too many wrong passwords lately; `Retry-After` says how long |\n| `internal` | 500 | Something failed on the server; nothing was saved |\n",
+    "description": "The App Name API. Everything is JSON under `/api`; this reference is served at `/api/docs`, and\nthe document it is drawn from at `/api/openapi.json`.\n\n## Signing in\n\nSign up or in (`POST /api/auth/sign-up`, `POST /api/auth/sign-in`) to get a session's token, and\nsend it with each request as `Authorization: Bearer <token>`. A session ends when signed out\n(`POST /api/auth/sign-out`) or after 30 days unused.\n\nA web app names itself in an `X-Client` header on every request (`X-Client: app`). Signing up or\nin with it puts the session in that app's cookie (`app_name_session_app`: `HttpOnly`,\n`SameSite=Strict`, sent to `/api` only) and leaves the token out of the answer, so no script on\nthe page can read it; the cookie counts only on a request that sends `X-Client` too, and signing\nout clears it. A bearer token, when one is sent, comes before the cookie.\n\nA request another site's page caused (`Sec-Fetch-Site`, or an `Origin` that is not this host)\nthat may change something and has no bearer token is refused with `cross_site`, signing in\nincluded; so is a WebSocket handshake whose `Origin` is not its `Host`. The API answers no\ncross-origin (CORS) request, and must not start to: the cookie's guard relies on it.\n\n## The live feed\n\n`GET /api/live` is a WebSocket that tells an app of changes as they happen. Browsers cannot set\nheaders on one, so the token comes in the first message, `{\"type\":\"auth\",\"token\":\"...\"}`, or, for\na web app whose session is in its cookie, the app is named in the query (`/api/live?client=app`)\nand the first message is `{\"type\":\"auth\"}`; the\nserver answers `{\"type\":\"ready\",...}`, then a `note` message for each note of yours written from\nthen on. A refused token gets an `error` message with the code `unauthorized`, and the socket\ncloses. Nothing is replayed: after a reconnect, fetch what is current. The messages are the\n`ServerMessage` and `ClientMessage` schemas.\n\n## Errors\n\nEvery error is an RFC 9457 problem, sent as `application/problem+json`: `type`, `title`,\n`status`, `detail` (words for people, which may change) and `code` (stable: what an app branches\non). Each code has one status.\n\n| Code | Status | Meaning |\n|---|---|---|\n| `bad_request` | 400 | The body, query or path does not read |\n| `bad_title` | 400 | A note's title is empty or longer than 120 characters |\n| `too_long` | 400 | A note's text is longer than 2000 characters |\n| `bad_email` | 400 | Not an email address |\n| `weak_password` | 400 | A new password is under 10 characters |\n| `unauthorized` | 401 | No session, or one that has ended |\n| `bad_credentials` | 401 | The email or the password is wrong |\n| `forbidden` | 403 | The account's roles do not allow it |\n| `cross_site` | 403 | Another site's page caused the request |\n| `not_found` | 404 | No such thing |\n| `email_taken` | 409 | The email has an account already |\n| `unknown_host` | 421 | The server does not answer that host (`server.allowed_hosts`) |\n| `locked_out` | 429 | Too many wrong passwords lately; `Retry-After` says how long |\n| `internal` | 500 | Something failed on the server; nothing was saved |\n",
     "license": {
       "name": "UNLICENSED",
       "identifier": "UNLICENSED"
@@ -16,8 +16,22 @@
           "account"
         ],
         "summary": "Sign in",
-        "description": "Opens a session for the account with this email and password. Five\nwrong passwords within 15 minutes lock the email for a while.\n\n**Who:** anyone.",
+        "description": "Opens a session for the account with this email and password: in the\nweb app's cookie when `X-Client` names it, otherwise with the token in\nthe answer. Five wrong passwords within 15 minutes lock the email for a\nwhile.\n\n**Who:** anyone.",
         "operationId": "sign_in",
+        "parameters": [
+          {
+            "name": "X-Client",
+            "in": "header",
+            "description": "The web app signing in, such as `app`: its session goes in its cookie",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -31,6 +45,14 @@
         "responses": {
           "200": {
             "description": "Signed in",
+            "headers": {
+              "set-cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The web app's session, `HttpOnly`, when `X-Client` names it"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -68,14 +90,14 @@
           "account"
         ],
         "summary": "Sign out",
-        "description": "Ends this session: its token no longer works.\n\n**Who:** a signed-in account.",
+        "description": "Ends this session: its token no longer works, and a web app's cookie is\ncleared.\n\n**Who:** a signed-in account.",
         "operationId": "sign_out",
         "responses": {
           "204": {
             "description": "Signed out"
           },
           "401": {
-            "description": "No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`).",
+            "description": "No session: no `Authorization` header or session cookie, or one that names a session that has ended (`unauthorized`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -98,8 +120,22 @@
           "account"
         ],
         "summary": "Make an account",
-        "description": "Makes an account with this email and password, as a member, and signs\nit in on this device.\n\n**Who:** anyone.",
+        "description": "Makes an account with this email and password, as a member, and signs\nit in on this device: in the web app's cookie when `X-Client` names it,\notherwise with the token in the answer.\n\n**Who:** anyone.",
         "operationId": "sign_up",
+        "parameters": [
+          {
+            "name": "X-Client",
+            "in": "header",
+            "description": "The web app signing up, such as `app`: its session goes in its cookie",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -113,6 +149,14 @@
         "responses": {
           "201": {
             "description": "The account, signed in",
+            "headers": {
+              "set-cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The web app's session, `HttpOnly`, when `X-Client` names it"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -172,14 +216,35 @@
           "live"
         ],
         "summary": "Open the live feed",
-        "description": "A WebSocket that brings changes as they happen, so the app need not\npoll. Send an `auth` message with the session's token within ten\nseconds; the server answers `ready`, then a `note` message for each\nnote of yours written from then on. A wrong or missing token gets an\n`error` with the code `unauthorized`, and the socket closes (1008). The\nmessages are the `ClientMessage` and `ServerMessage` schemas.\n\n**Who:** a signed-in account, with the token in the first message.",
+        "description": "A WebSocket that brings changes as they happen, so the app need not\npoll. Send an `auth` message with the session's token within ten\nseconds, or, from a web app opened with `client`, an `auth` with none,\nits cookie standing for the session; the server answers `ready`, then a\n`note` message for each note of yours written from then on. A wrong or\nmissing token gets an `error` with the code `unauthorized`, and the\nsocket closes (1008). The messages are the `ClientMessage` and\n`ServerMessage` schemas. A handshake whose `Origin` is not this host is\nrefused.\n\n**Who:** a signed-in account, with the token in the first message or\nthe web app's cookie.",
         "operationId": "live",
+        "parameters": [
+          {
+            "name": "client",
+            "in": "query",
+            "description": "The web app opening it, such as `app`, as in its `X-Client` header: the\nhandshake's cookie for that app stands for the session when the\n`auth` message has no token. A browser sets no header of a page's\nchoosing on a WebSocket, so the app is named here.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "101": {
             "description": "The live feed, as a WebSocket"
           },
           "400": {
             "description": "The request is not a WebSocket upgrade (`bad_request`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The handshake comes from a page on another host (`cross_site`)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -211,7 +276,7 @@
             }
           },
           "401": {
-            "description": "No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`).",
+            "description": "No session: no `Authorization` header or session cookie, or one that names a session that has ended (`unauthorized`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -274,7 +339,7 @@
             }
           },
           "401": {
-            "description": "No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`).",
+            "description": "No session: no `Authorization` header or session cookie, or one that names a session that has ended (`unauthorized`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -329,7 +394,7 @@
             }
           },
           "401": {
-            "description": "No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`).",
+            "description": "No session: no `Authorization` header or session cookie, or one that names a session that has ended (`unauthorized`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -353,14 +418,16 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "The first message: the session's token.",
+            "description": "The first message: the session's token, or none for a web app\nwhose session is in its cookie.",
             "required": [
-              "token",
               "type"
             ],
             "properties": {
               "token": {
-                "type": "string",
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "description": "The bearer token from signing up or in."
               },
               "type": {
@@ -636,7 +703,6 @@
         "type": "object",
         "description": "A session just opened.",
         "required": [
-          "token",
           "me"
         ],
         "properties": {
@@ -645,8 +711,11 @@
             "description": "The account signed in."
           },
           "token": {
-            "type": "string",
-            "description": "The session's bearer token, sent this once: keep it."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session's bearer token, sent this once: keep it. Left out for a\nweb app that named itself in `X-Client`, whose session is in its\ncookie."
           }
         }
       }
@@ -655,7 +724,7 @@
       "bearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A session's token, from signing up or in. It ends when signed out, or after 30 days unused."
+        "description": "A session's token, from signing up or in. It ends when signed out, or after 30 days unused. A web app that sends `X-Client` gets its session in an `HttpOnly` cookie instead, which counts only on requests that send `X-Client` too."
       }
     }
   },

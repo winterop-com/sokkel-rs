@@ -1,10 +1,17 @@
 //! Signing up, in and out, and who is signed in, on `sokkel-accounts`.
+//!
+//! A web app names itself in `X-Client`, such as `app`, and gets its
+//! session in that app's `HttpOnly` cookie rather than in the answer, so
+//! no script on the page can read it; signing out ends the cookie. Any other caller (a
+//! script, a test, a phone app keeping its own token) gets the token in
+//! the answer and sends it as `Authorization: Bearer`, which comes first
+//! when both are sent.
 
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use sokkel_accounts::RoleSet;
-use sokkel_accounts::axum::SignedIn;
+use sokkel_accounts::axum::{SetCookie, SignedIn};
 use sokkel_accounts::postgres::{Account, Caller, NewSession};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -66,37 +73,42 @@ impl From<&Account<Access>> for Me {
 /// A session just opened.
 #[derive(Serialize, ToSchema)]
 pub struct Signed {
-    /// The session's bearer token, sent this once: keep it.
-    pub token: String,
+    /// The session's bearer token, sent this once: keep it. Left out for a
+    /// web app that named itself in `X-Client`, whose session is in its
+    /// cookie.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
     /// The account signed in.
     pub me: Me,
 }
 
-impl From<NewSession<Access>> for Signed {
-    fn from(new: NewSession<Access>) -> Signed {
-        Signed {
-            me: Me::from(&new.account),
-            token: new.token.as_str().to_owned(),
-        }
-    }
+/// A new session handed over: in the web app's cookie, or in the answer.
+fn hand_over(state: &AppState, headers: &HeaderMap, new: NewSession<Access>) -> (SetCookie, Json<Signed>) {
+    let me = Me::from(&new.account);
+    let (cookie, token) = state.cookie.hand_over(headers, new.token);
+    let token = token.map(|t| t.into_string());
+    (cookie, Json(Signed { token, me }))
 }
 
 /// Make an account
 ///
 /// Makes an account with this email and password, as a member, and signs
-/// it in on this device.
+/// it in on this device: in the web app's cookie when `X-Client` names it,
+/// otherwise with the token in the answer.
 ///
 /// **Who:** anyone.
 #[utoipa::path(post, path = "/auth/sign-up", tag = "account", request_body = Credentials,
+    params(("X-Client" = Option<String>, Header, description = "The web app signing up, such as `app`: its session goes in its cookie")),
     responses(
-        (status = CREATED, body = Signed, description = "The account, signed in"),
+        (status = CREATED, body = Signed, description = "The account, signed in", headers(("set-cookie" = String, description = "The web app's session, `HttpOnly`, when `X-Client` names it"))),
         (status = BAD_REQUEST, body = Problem, description = "Not an email address (`bad_email`), or a password under 10 characters (`weak_password`)"),
         (status = CONFLICT, body = Problem, description = "The email has an account already (`email_taken`)"),
     ))]
 async fn sign_up(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<Credentials>,
-) -> ApiResult<(StatusCode, Json<Signed>)> {
+) -> ApiResult<(StatusCode, SetCookie, Json<Signed>)> {
     let new = state
         .accounts
         .sign_up(
@@ -106,45 +118,52 @@ async fn sign_up(
             &body.label,
         )
         .await?;
-    Ok((StatusCode::CREATED, Json(new.into())))
+    let (cookie, signed) = hand_over(&state, &headers, new);
+    Ok((StatusCode::CREATED, cookie, signed))
 }
 
 /// Sign in
 ///
-/// Opens a session for the account with this email and password. Five
-/// wrong passwords within 15 minutes lock the email for a while.
+/// Opens a session for the account with this email and password: in the
+/// web app's cookie when `X-Client` names it, otherwise with the token in
+/// the answer. Five wrong passwords within 15 minutes lock the email for a
+/// while.
 ///
 /// **Who:** anyone.
 #[utoipa::path(post, path = "/auth/sign-in", tag = "account", request_body = Credentials,
+    params(("X-Client" = Option<String>, Header, description = "The web app signing in, such as `app`: its session goes in its cookie")),
     responses(
-        (status = OK, body = Signed, description = "Signed in"),
+        (status = OK, body = Signed, description = "Signed in", headers(("set-cookie" = String, description = "The web app's session, `HttpOnly`, when `X-Client` names it"))),
         (status = UNAUTHORIZED, body = Problem, description = "The email or the password is wrong (`bad_credentials`)"),
         (status = TOO_MANY_REQUESTS, body = Problem, description = "Too many wrong passwords lately (`locked_out`); `Retry-After` says how long"),
     ))]
 async fn sign_in(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<Credentials>,
-) -> ApiResult<Json<Signed>> {
+) -> ApiResult<(SetCookie, Json<Signed>)> {
     let new = state
         .accounts
         .sign_in(&body.email, &body.password, &body.label)
         .await?;
-    Ok(Json(new.into()))
+    Ok(hand_over(&state, &headers, new))
 }
 
 /// Sign out
 ///
-/// Ends this session: its token no longer works.
+/// Ends this session: its token no longer works, and a web app's cookie is
+/// cleared.
 ///
 /// **Who:** a signed-in account.
 #[utoipa::path(post, path = "/auth/sign-out", tag = "account", security(("bearer" = [])),
     responses((status = NO_CONTENT, description = "Signed out")))]
 async fn sign_out(
     State(state): State<AppState>,
+    headers: HeaderMap,
     signed_in: SignedIn<Caller<Access>>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<(SetCookie, StatusCode)> {
     state.accounts.sign_out(signed_in.token().as_str()).await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok((state.cookie.clear(&headers), StatusCode::NO_CONTENT))
 }
 
 /// Who is signed in

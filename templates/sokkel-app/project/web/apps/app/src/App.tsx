@@ -25,7 +25,7 @@ function Frame() {
     const navigate = useNavigate()
     const location = useLocation()
     const health = useHealth()
-    const live = useLiveNotes(session?.token ?? null)
+    const live = useLiveNotes(session?.me.id ?? null)
     const place = location.pathname.slice(1).split('/')[0] ?? ''
     const missing = !['', 'notes'].includes(place)
 

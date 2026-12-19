@@ -1,13 +1,17 @@
 //! What every handler shares, built once at start-up.
 
-use sokkel_accounts::axum::Authenticator;
+use sokkel_accounts::axum::{Authenticator, CrossSiteGuard, SameSite, Secure, SessionCookie};
 use sokkel_accounts::postgres::{Accounts, Caller};
 use sokkel_problems::Problem;
 use sokkel_telemetry::http::HttpMetrics;
 use sqlx::PgPool;
 
 use crate::access::Access;
+use crate::config;
 use crate::http::live::Live;
+
+/// The header a web app names itself in, picking its session cookie.
+pub const CLIENT_HEADER: &str = "x-client";
 
 /// What every handler shares. Cloning it is cheap: each part is shared.
 #[derive(Clone)]
@@ -21,6 +25,13 @@ pub struct AppState {
     /// The live feed's hub: a change published to an account's id
     /// reaches its open feeds (`sokkel-live`).
     pub live: Live,
+    /// The cookie a web app's session is kept in: one per app, named by
+    /// its `X-Client` header (`app_name_session_app`), `HttpOnly`,
+    /// `SameSite=Strict` and sent to `/api` only.
+    pub cookie: SessionCookie,
+    /// What guards every route against requests another site causes: see
+    /// `docs/architecture.md`.
+    pub guard: CrossSiteGuard,
 }
 
 impl AppState {
@@ -40,17 +51,46 @@ impl AppState {
             accounts: Accounts::new(db.clone()),
             http: HttpMetrics::new(meter),
             live: Live::default(),
+            cookie: session_cookie(),
+            guard: CrossSiteGuard::new(),
             db,
         }
     }
+
+    /// The state with the server's settings for the session cookie and
+    /// the hosts it answers.
+    pub fn with_server(mut self, server: &config::Server) -> AppState {
+        if server.secure_cookies {
+            self.cookie = self.cookie.secure(Secure::Always);
+        }
+        self.guard = CrossSiteGuard::new().allowed_hosts(&server.allowed_hosts);
+        self
+    }
+}
+
+/// The session cookie: one per web app, which names itself in `X-Client`,
+/// and counts only on a request that does; `Secure` when the request came
+/// over HTTPS, unless `server.secure_cookies` makes it always.
+fn session_cookie() -> SessionCookie {
+    SessionCookie::new("app_name_session")
+        .client_header(axum::http::HeaderName::from_static(CLIENT_HEADER))
+        .path("/api")
+        .same_site(SameSite::Strict)
 }
 
 /// A session's token to who is asking, for the `SignedIn` extractor: none
-/// for a token that is unknown or has ended.
+/// for a token that is unknown or has ended. The token is the bearer token,
+/// or else the web app's session cookie.
 impl Authenticator for AppState {
     type Account = Caller<Access>;
 
     async fn authenticate(&self, token: &str) -> Result<Option<Caller<Access>>, Problem> {
         Ok(self.accounts.authenticate(token).await?)
+    }
+
+    /// A web app's session cookie, read when a request has no bearer
+    /// token.
+    fn session_cookie(&self) -> Option<&SessionCookie> {
+        Some(&self.cookie)
     }
 }

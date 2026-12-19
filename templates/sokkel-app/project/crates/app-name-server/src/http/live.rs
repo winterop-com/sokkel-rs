@@ -1,6 +1,8 @@
 //! The live feed: one WebSocket per open app, served by `sokkel-live`, so
 //! the app hears of a change without polling. The app sends its token
-//! first; the server answers `ready`, then each change to the account's
+//! first, or, a web app whose session is in its cookie, an `auth` without
+//! one (the handshake carries the cookie, taken only from a page on this
+//! host); the server answers `ready`, then each change to the account's
 //! notes as it happens, from any device. A dropped connection reconnects
 //! and is `ready` again; the app fetches what is current then, so nothing
 //! is replayed.
@@ -14,11 +16,13 @@
 
 use std::time::Duration;
 
-use axum::extract::State;
 use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{Query, State};
+use axum::http::HeaderMap;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use utoipa::IntoParams;
 use sokkel_accounts::postgres::Caller;
 use sokkel_live::socket::{Feed, Refusal, Socket};
 use sokkel_live::{Hub, Outgoing};
@@ -66,11 +70,24 @@ pub enum ServerMessage {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
-    /// The first message: the session's token.
+    /// The first message: the session's token, or none for a web app
+    /// whose session is in its cookie.
     Auth {
         /// The bearer token from signing up or in.
-        token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
     },
+}
+
+/// Who opens the feed.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Opener {
+    /// The web app opening it, such as `app`, as in its `X-Client` header: the
+    /// handshake's cookie for that app stands for the session when the
+    /// `auth` message has no token. A browser sets no header of a page's
+    /// choosing on a WebSocket, so the app is named here.
+    pub client: Option<String>,
 }
 
 /// The live route.
@@ -82,23 +99,36 @@ pub fn router() -> OpenApiRouter<AppState> {
 ///
 /// A WebSocket that brings changes as they happen, so the app need not
 /// poll. Send an `auth` message with the session's token within ten
-/// seconds; the server answers `ready`, then a `note` message for each
-/// note of yours written from then on. A wrong or missing token gets an
-/// `error` with the code `unauthorized`, and the socket closes (1008). The
-/// messages are the `ClientMessage` and `ServerMessage` schemas.
+/// seconds, or, from a web app opened with `client`, an `auth` with none,
+/// its cookie standing for the session; the server answers `ready`, then a
+/// `note` message for each note of yours written from then on. A wrong or
+/// missing token gets an `error` with the code `unauthorized`, and the
+/// socket closes (1008). The messages are the `ClientMessage` and
+/// `ServerMessage` schemas. A handshake whose `Origin` is not this host is
+/// refused.
 ///
-/// **Who:** a signed-in account, with the token in the first message.
-#[utoipa::path(get, path = "/live", tag = "live",
+/// **Who:** a signed-in account, with the token in the first message or
+/// the web app's cookie.
+#[utoipa::path(get, path = "/live", tag = "live", params(Opener),
     responses(
         (status = SWITCHING_PROTOCOLS, description = "The live feed, as a WebSocket"),
         (status = BAD_REQUEST, body = Problem, description = "The request is not a WebSocket upgrade (`bad_request`)"),
+        (status = FORBIDDEN, body = Problem, description = "The handshake comes from a page on another host (`cross_site`)"),
     ))]
 async fn live(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(opener): Query<Opener>,
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
+    // The app's cookie, only from a page on this host: a page elsewhere,
+    // even under the same domain, cannot open its feed.
+    let cookie = state
+        .cookie
+        .handshake_token(&headers, opener.client.as_deref())
+        .map(str::to_owned);
     match ws {
-        Ok(ws) => Socket::new(state.live.clone(), Readers(state))
+        Ok(ws) => Socket::new(state.live.clone(), Readers { state, cookie })
             .hello_within(HELLO_WITHIN)
             .upgrade(ws),
         Err(rejection) => ApiError::from(Problem::bad_request("bad_request", rejection.body_text()))
@@ -106,8 +136,12 @@ async fn live(
     }
 }
 
-/// This server's side of the live feed.
-struct Readers(AppState);
+/// This server's side of the live feed: the state, and the session cookie
+/// the feed was opened with, if any.
+struct Readers {
+    state: AppState,
+    cookie: Option<String>,
+}
 
 impl Feed for Readers {
     /// An account: each account's changes go to its open feeds.
@@ -119,11 +153,15 @@ impl Feed for Readers {
         &self,
         hello: Option<&str>,
     ) -> Result<Caller<Access>, Refusal<ServerMessage>> {
+        // A token in the message comes first; with none, the cookie.
         let token = match hello.map(serde_json::from_str::<ClientMessage>) {
-            Some(Ok(ClientMessage::Auth { token })) => token,
+            Some(Ok(ClientMessage::Auth { token: Some(token) })) => token,
+            Some(Ok(ClientMessage::Auth { token: None })) => {
+                self.cookie.clone().unwrap_or_default()
+            }
             _ => String::new(),
         };
-        match self.0.accounts.authenticate(&token).await {
+        match self.state.accounts.authenticate(&token).await {
             Ok(Some(caller)) => Ok(caller),
             Ok(None) | Err(_) => Err(Refusal::new().with_message(ServerMessage::Error {
                 code: "unauthorized".into(),

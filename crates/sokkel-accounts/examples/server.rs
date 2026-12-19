@@ -1,6 +1,8 @@
 //! An axum server with accounts: claiming a fresh installation, signing
 //! up, in and out, a route for signed-in accounts, one for admins only,
-//! and the lockout after repeated wrong passwords.
+//! and the lockout after repeated wrong passwords. A browser that names
+//! its client (`X-Client: web`) gets its session in an `HttpOnly` cookie
+//! instead of the answer, and the cross-site guard stands in front.
 //!
 //! ```sh
 //! createdb accounts_example
@@ -14,6 +16,8 @@
 //! curl -s localhost:3400/sign-up -H 'content-type: application/json' \
 //!   -d '{"email": "ada@example.org", "password": "correct horse battery"}'
 //! curl -s localhost:3400/me -H "authorization: Bearer <token>"
+//! curl -si localhost:3400/sign-in -H 'x-client: web' -H 'content-type: application/json' \
+//!   -d '{"email": "ada@example.org", "password": "correct horse battery"}'
 //! ```
 //!
 //! `cargo run --example server -- check` instead runs every route once,
@@ -22,12 +26,12 @@
 use std::net::SocketAddr;
 
 use axum::extract::State;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use sokkel_accounts::axum::{Authenticator, SignedIn};
+use sokkel_accounts::axum::{Authenticator, CrossSiteGuard, SessionCookie, SetCookie, SignedIn};
 use sokkel_accounts::postgres::{Account, Accounts, Caller, Error, MIGRATOR, NewSession};
 use sokkel_accounts::{Role, RoleSet, SetupCode};
 use sokkel_problems::Problem;
@@ -55,19 +59,26 @@ impl Role for Access {
     }
 }
 
-/// The server's state: the accounts and the setup code.
+/// The server's state: the accounts, the setup code and the session
+/// cookie.
 #[derive(Clone)]
 struct App {
     accounts: Accounts<Access>,
     setup_code: SetupCode,
+    cookie: SessionCookie,
 }
 
-/// The extractor asks the state who holds a token.
+/// The extractor asks the state who holds a token, and which cookie a
+/// browser's is in.
 impl Authenticator for App {
     type Account = Caller<Access>;
 
     async fn authenticate(&self, token: &str) -> Result<Option<Caller<Access>>, Problem> {
         Ok(self.accounts.authenticate(token).await?)
+    }
+
+    fn session_cookie(&self) -> Option<&SessionCookie> {
+        Some(&self.cookie)
     }
 }
 
@@ -130,26 +141,28 @@ impl From<&Account<Access>> for Me {
     }
 }
 
+/// A session just opened: the token, unless it went into a cookie.
 #[derive(Serialize)]
 struct Signed {
-    token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token: Option<String>,
     me: Me,
 }
 
-impl From<NewSession<Access>> for Signed {
-    fn from(new: NewSession<Access>) -> Signed {
-        Signed {
-            me: Me::from(&new.account),
-            token: new.token.into_string(),
-        }
-    }
+/// The new session handed over: in the client's cookie, or in the answer.
+fn signed(app: &App, headers: &HeaderMap, new: NewSession<Access>) -> (SetCookie, Json<Signed>) {
+    let me = Me::from(&new.account);
+    let (cookie, token) = app.cookie.hand_over(headers, new.token);
+    let token = token.map(|t| t.into_string());
+    (cookie, Json(Signed { token, me }))
 }
 
 /// Anyone signs up, as a member.
 async fn sign_up(
     State(app): State<App>,
+    headers: HeaderMap,
     Json(body): Json<Credentials>,
-) -> Result<(StatusCode, Json<Signed>), ApiError> {
+) -> Result<(StatusCode, SetCookie, Json<Signed>), ApiError> {
     let new = app
         .accounts
         .sign_up(
@@ -159,28 +172,31 @@ async fn sign_up(
             &body.label,
         )
         .await?;
-    Ok((StatusCode::CREATED, Json(new.into())))
+    let (cookie, signed) = signed(&app, &headers, new);
+    Ok((StatusCode::CREATED, cookie, signed))
 }
 
 /// Anyone signs in; five wrong passwords in 15 minutes lock the email.
 async fn sign_in(
     State(app): State<App>,
+    headers: HeaderMap,
     Json(body): Json<Credentials>,
-) -> Result<Json<Signed>, ApiError> {
+) -> Result<(SetCookie, Json<Signed>), ApiError> {
     let new = app
         .accounts
         .sign_in(&body.email, &body.password, &body.label)
         .await?;
-    Ok(Json(new.into()))
+    Ok(signed(&app, &headers, new))
 }
 
-/// The signed-in account ends this session.
+/// The signed-in account ends this session, and its cookie.
 async fn sign_out(
     State(app): State<App>,
+    headers: HeaderMap,
     signed_in: SignedIn<Caller<Access>>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<(SetCookie, StatusCode), ApiError> {
     app.accounts.sign_out(signed_in.token().as_str()).await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok((app.cookie.clear(&headers), StatusCode::NO_CONTENT))
 }
 
 /// The signed-in account.
@@ -205,8 +221,9 @@ async fn admin(signed_in: SignedIn<Caller<Access>>) -> Result<&'static str, Prob
 /// The first admin claims the installation with the setup code.
 async fn claim(
     State(app): State<App>,
+    headers: HeaderMap,
     Json(body): Json<Claim>,
-) -> Result<(StatusCode, Json<Signed>), ApiError> {
+) -> Result<(StatusCode, SetCookie, Json<Signed>), ApiError> {
     let new = app
         .accounts
         .claim(
@@ -218,7 +235,8 @@ async fn claim(
             "",
         )
         .await?;
-    Ok((StatusCode::CREATED, Json(new.into())))
+    let (cookie, signed) = signed(&app, &headers, new);
+    Ok((StatusCode::CREATED, cookie, signed))
 }
 
 fn router(app: App) -> Router {
@@ -230,6 +248,9 @@ fn router(app: App) -> Router {
         .route("/me", get(me))
         .route("/admin", get(admin))
         .with_state(app)
+        // A session cookie is sent whatever page caused the request: refuse
+        // what another site's page makes a browser send.
+        .layer(CrossSiteGuard::new())
 }
 
 #[tokio::main]
@@ -241,6 +262,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = App {
         accounts: Accounts::new(pool),
         setup_code: SetupCode::generate(),
+        cookie: SessionCookie::new("session"),
     };
 
     if std::env::args().nth(1).as_deref() == Some("check") {
@@ -318,6 +340,37 @@ async fn check(app: App) -> Result<(), Box<dyn std::error::Error>> {
     call(&router, "GET", "/me", None, none.clone()).await?;
     let refused = call(&router, "GET", "/admin", Some(&token), none.clone()).await?;
     println!("  {}", refused["detail"]);
+
+    // A browser naming its client gets a cookie, and no token in the answer.
+    let browser = axum::http::Request::post("/sign-in")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-client", "web")
+        .body(axum::body::Body::from(
+            creds("correct horse battery").to_string(),
+        ))?;
+    let response = tower::ServiceExt::oneshot(router.clone(), browser).await?;
+    println!(
+        "POST /sign-in (x-client: web) -> {}, set-cookie: {}",
+        response.status(),
+        response
+            .headers()
+            .get(header::SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split_once(';'))
+            .map(|(pair, rest)| format!(
+                "{}=<token>;{rest}",
+                pair.split('=').next().unwrap_or_default()
+            ))
+            .unwrap_or_default()
+    );
+    // The same from a page on another site is refused.
+    let forged = axum::http::Request::post("/sign-out")
+        .header("sec-fetch-site", "cross-site")
+        .header(header::COOKIE, "session_web=anything")
+        .header("x-client", "web")
+        .body(axum::body::Body::empty())?;
+    let response = tower::ServiceExt::oneshot(router.clone(), forged).await?;
+    println!("POST /sign-out from another site -> {}", response.status());
 
     for _ in 0..5 {
         call(&router, "POST", "/sign-in", None, creds("wrong password")).await?;

@@ -48,14 +48,38 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 `"@winterop-com/sokkel-api": "0.4.1"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
+## Unreleased
+
+`sokkel-accounts` (the `axum` feature) has what a server needs to keep a session in a cookie:
+
+- **An app that uses `cookieSession` must add the guard.** A browser sends the session cookie
+  with every request to the server, whatever page caused it, so a form or script on another site
+  can spend it. Put `CrossSiteGuard` in front of the routes that read it: it refuses a request
+  another site caused (`Sec-Fetch-Site`, or an `Origin` that is not the host) that may change
+  something and carries no bearer token, signing in included, and a WebSocket handshake whose
+  `Origin` is not its `Host`. Never answer another site with CORS consent.
+- **`SessionCookie`** sets and clears the cookie (`HttpOnly`, `SameSite`, `Path`, `Secure`), and
+  by default counts it only on a request that names its client in `X-Client`, one cookie per
+  client. `Authenticator::session_cookie` gives it to the `SignedIn` extractor; `cookie_name`
+  still works as it did.
+- **The template** keeps the web app's session in a cookie (`X-Client: app`, `SameSite=Strict`,
+  `Path=/api`) behind the guard, with `server.secure_cookies` and `server.allowed_hosts`
+  settings. Its dev server's proxy keeps `Host` (`changeOrigin` off), which the live feed's
+  check needs. A project made from an older template can take the same changes from
+  `templates/sokkel-app`.
+
+The crate's guide, "Cookies and cross-site requests", has the details.
+
 ## Upgrading to 0.4.0
 
 `@winterop-com/sokkel-api` can hold a session a server keeps in an `HttpOnly` cookie, with no
 token in the page (its README, "A session in a cookie"). One thing changes:
 
 - **`Session.token` is optional.** Code that reads `session.token` as a `string` now sees
-  `string | undefined`: pass it on as `session?.token ?? null`, as the template does, or give the
-  client `cookieSession` and keep no token. The crates are as they were.
+  `string | undefined`: pass it on as `session?.token ?? null`, or give the client
+  `cookieSession` and keep no token. The crates are as they were.
+- **A server that sets the session cookie must guard against requests from other sites**: see
+  [Unreleased](#unreleased) for `sokkel-accounts`' `CrossSiteGuard` and `SessionCookie`.
 
 ## Upgrading to 0.3.0
 

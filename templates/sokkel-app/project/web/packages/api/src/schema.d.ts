@@ -15,8 +15,10 @@ export interface paths {
         put?: never;
         /**
          * Sign in
-         * @description Opens a session for the account with this email and password. Five
-         *     wrong passwords within 15 minutes lock the email for a while.
+         * @description Opens a session for the account with this email and password: in the
+         *     web app's cookie when `X-Client` names it, otherwise with the token in
+         *     the answer. Five wrong passwords within 15 minutes lock the email for a
+         *     while.
          *
          *     **Who:** anyone.
          */
@@ -38,7 +40,8 @@ export interface paths {
         put?: never;
         /**
          * Sign out
-         * @description Ends this session: its token no longer works.
+         * @description Ends this session: its token no longer works, and a web app's cookie is
+         *     cleared.
          *
          *     **Who:** a signed-in account.
          */
@@ -61,7 +64,8 @@ export interface paths {
         /**
          * Make an account
          * @description Makes an account with this email and password, as a member, and signs
-         *     it in on this device.
+         *     it in on this device: in the web app's cookie when `X-Client` names it,
+         *     otherwise with the token in the answer.
          *
          *     **Who:** anyone.
          */
@@ -107,12 +111,16 @@ export interface paths {
          * Open the live feed
          * @description A WebSocket that brings changes as they happen, so the app need not
          *     poll. Send an `auth` message with the session's token within ten
-         *     seconds; the server answers `ready`, then a `note` message for each
-         *     note of yours written from then on. A wrong or missing token gets an
-         *     `error` with the code `unauthorized`, and the socket closes (1008). The
-         *     messages are the `ClientMessage` and `ServerMessage` schemas.
+         *     seconds, or, from a web app opened with `client`, an `auth` with none,
+         *     its cookie standing for the session; the server answers `ready`, then a
+         *     `note` message for each note of yours written from then on. A wrong or
+         *     missing token gets an `error` with the code `unauthorized`, and the
+         *     socket closes (1008). The messages are the `ClientMessage` and
+         *     `ServerMessage` schemas. A handshake whose `Origin` is not this host is
+         *     refused.
          *
-         *     **Who:** a signed-in account, with the token in the first message.
+         *     **Who:** a signed-in account, with the token in the first message or
+         *     the web app's cookie.
          */
         get: operations["live"];
         put?: never;
@@ -181,7 +189,7 @@ export interface components {
         /** @description What an app sends on the live feed. */
         ClientMessage: {
             /** @description The bearer token from signing up or in. */
-            token: string;
+            token?: string | null;
             /** @enum {string} */
             type: "auth";
         };
@@ -294,8 +302,12 @@ export interface components {
         Signed: {
             /** @description The account signed in. */
             me: components["schemas"]["Me"];
-            /** @description The session's bearer token, sent this once: keep it. */
-            token: string;
+            /**
+             * @description The session's bearer token, sent this once: keep it. Left out for a
+             *     web app that named itself in `X-Client`, whose session is in its
+             *     cookie.
+             */
+            token?: string | null;
         };
     };
     responses: never;
@@ -309,7 +321,10 @@ export interface operations {
     sign_in: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The web app signing in, such as `app`: its session goes in its cookie */
+                "X-Client"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -322,6 +337,8 @@ export interface operations {
             /** @description Signed in */
             200: {
                 headers: {
+                    /** @description The web app's session, `HttpOnly`, when `X-Client` names it */
+                    "set-cookie"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -364,7 +381,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`). */
+            /** @description No session: no `Authorization` header or session cookie, or one that names a session that has ended (`unauthorized`). */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -378,7 +395,10 @@ export interface operations {
     sign_up: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The web app signing up, such as `app`: its session goes in its cookie */
+                "X-Client"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -391,6 +411,8 @@ export interface operations {
             /** @description The account, signed in */
             201: {
                 headers: {
+                    /** @description The web app's session, `HttpOnly`, when `X-Client` names it */
+                    "set-cookie"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -439,7 +461,15 @@ export interface operations {
     };
     live: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The web app opening it, such as `app`, as in its `X-Client` header: the
+                 *     handshake's cookie for that app stands for the session when the
+                 *     `auth` message has no token. A browser sets no header of a page's
+                 *     choosing on a WebSocket, so the app is named here.
+                 */
+                client?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -455,6 +485,15 @@ export interface operations {
             };
             /** @description The request is not a WebSocket upgrade (`bad_request`) */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The handshake comes from a page on another host (`cross_site`) */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -482,7 +521,7 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
-            /** @description No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`). */
+            /** @description No session: no `Authorization` header or session cookie, or one that names a session that has ended (`unauthorized`). */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -523,7 +562,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`). */
+            /** @description No session: no `Authorization` header or session cookie, or one that names a session that has ended (`unauthorized`). */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -565,7 +604,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No session: the `Authorization` header is missing, or names a session that has ended (`unauthorized`). */
+            /** @description No session: no `Authorization` header or session cookie, or one that names a session that has ended (`unauthorized`). */
             401: {
                 headers: {
                     [name: string]: unknown;

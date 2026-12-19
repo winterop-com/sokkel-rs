@@ -17,8 +17,10 @@ export const PROBLEM_CODES = [
     'unauthorized',
     'bad_credentials',
     'forbidden',
+    'cross_site',
     'not_found',
     'email_taken',
+    'unknown_host',
     'locked_out',
     'internal',
 ] as const
