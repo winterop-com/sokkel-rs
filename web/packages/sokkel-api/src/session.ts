@@ -1,13 +1,18 @@
 /**
- * The signed-in session, kept in the browser's storage under the app's own key: the bearer token and
- * who it belongs to, with listeners for any change and for a change of account.
+ * The signed-in session, kept in the browser's storage under the app's own key: who it belongs to,
+ * and the bearer token where the page holds one, with listeners for any change and for a change of
+ * account.
  *
  * @module
  */
 
-/** A signed-in session: the bearer token and the account it belongs to, as the server described it. */
+/**
+ * A signed-in session: the account it belongs to, as the server described it, and its bearer token.
+ * A session the server keeps in an `HttpOnly` cookie, which no script can read, has no token here:
+ * the browser sends the cookie, and the page keeps only who is signed in.
+ */
 export interface Session<Me> {
-    token: string
+    token?: string
     me: Me
 }
 
@@ -68,6 +73,8 @@ function browserStorage(): SessionStorage | null {
  * const sessions = createSessionStore<Me>({ key: 'shop.admin.session' })
  * sessions.onAccountChange(() => queries.clear())
  * sessions.set({ token, me })
+ * // A session in a cookie the server set: no token to keep.
+ * sessions.set({ me })
  * ```
  */
 export function createSessionStore<Me>(options: SessionStoreOptions<Me>): SessionStore<Me> {

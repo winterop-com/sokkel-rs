@@ -72,6 +72,16 @@ describe('createApiClient', () => {
         await api.GET('/api/things/{id}', { params: { path: { id: '1' } } })
         expect(ended).toBe(1)
     })
+
+    test('with a session in a cookie, reports a 401 to any request and sends the headers asked for', async () => {
+        const { seen, fetch } = recording(() => json(401, { type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'Sign in.', code: 'unauthorized' }))
+        let ended = 0
+        const api = createApiClient<paths>({ baseUrl: 'http://api.test', cookieSession: true, headers: { 'X-App': 'admin' }, onUnauthorized: () => (ended += 1), fetch })
+        await api.GET('/api/things/{id}', { params: { path: { id: '1' } } })
+        expect(ended).toBe(1)
+        expect(seen[0]?.headers.has('Authorization')).toBe(false)
+        expect(seen[0]?.headers.get('X-App')).toBe('admin')
+    })
 })
 
 describe('newRequestId', () => {

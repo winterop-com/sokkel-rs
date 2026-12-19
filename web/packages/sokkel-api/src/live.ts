@@ -76,7 +76,11 @@ const OPEN = 1
 export interface LiveOptions<In extends LiveIn, Out extends LiveOut> {
     /** The feed's address, read at each connect: `ws://` or `wss://`. See {@link liveUrl}. */
     url: string | (() => string)
-    /** The session's token, read at each connect; none closes the feed. */
+    /**
+     * The session's token, read at each connect; none closes the feed. For a session in a cookie,
+     * which the socket's handshake carries by itself, any value that names the session signed in now
+     * (the account's id, say), with an `auth` that leaves it out.
+     */
     token: () => string | null | undefined
     /** Called with every message the server sends, the ready and error messages included. */
     onMessage: (message: In) => void
