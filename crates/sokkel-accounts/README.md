@@ -75,9 +75,17 @@ async fn start(pool: sqlx::PgPool) -> Result<(), Error> {
   in lower case: `Ada@Example.org` and `ada@example.org` are one account.
 - **Passwords** keep `PasswordRules` (10 characters or more, 1024 bytes or
   fewer by default; nothing about kinds of characters) and are hashed with
-  argon2id as PHC strings, which record their parameters, so hashes made
-  with other parameters keep verifying. `needs_rehash` says when one is
-  worth hashing again.
+  argon2id under a `HashingPolicy`: 64 MiB of memory, 3 passes and 1 lane
+  by default, each configurable (`HashingPolicy::new(memory_kib, passes,
+  lanes)`, `Accounts::with_hashing_policy`). Hashes are PHC strings, which
+  record their parameters, so hashes made under other policies keep
+  verifying. `needs_rehash` says when one is weaker than the policy (less
+  memory or fewer passes; a stronger one is kept), and signing in stores
+  a new hash then, so a stronger policy reaches each account at its next
+  sign-in. A hash or a verification takes about 100 ms and 64 MiB by
+  default; the Postgres flows run them off the async threads, at most
+  `with_max_concurrent` at once (the machine's threads, at most 4, by
+  default).
 - **Sessions** are random 256-bit tokens; only their SHA-256 is stored. A
   `SessionPolicy` ends one after an idle time (30 days by default), each
   use renewing it, and optionally at a maximum age. Signing out deletes it
@@ -193,10 +201,16 @@ handshakes are refused.
 
 ## Security notes
 
-- Passwords: argon2id (19 MiB, 2 passes, 1 lane), a random salt per hash,
-  only the hash stored, constant-time comparison of the result. An email
-  without an account is refused after the same argon2 work as a wrong
-  password, so timing does not tell which emails have accounts.
+- Passwords: argon2id (by default 64 MiB, 3 passes, 1 lane, above OWASP's
+  minimum), a random salt per hash, only the hash stored, constant-time
+  comparison of the result. An email without an account is refused after
+  the same argon2 work as a wrong password under the policy, so timing
+  does not tell which emails have accounts; an account whose hash was made
+  under an earlier policy answers in that policy's time until its next
+  sign-in hashes it again.
+- Hashing's memory is bounded: at most `max_concurrent` hashes run at once
+  in the Postgres flows (by default 4 at most, so 256 MiB), the rest
+  waiting their turn.
 - Session tokens: 256 bits from the operating system's randomness through
   a cryptographic generator; only the SHA-256 stored, looked up by it, so
   no secret is compared byte by byte and a copy of the database holds no

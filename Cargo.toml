@@ -39,3 +39,11 @@ expect_used = "deny"
 panic = "deny"
 todo = "deny"
 unimplemented = "deny"
+
+# Password hashing unoptimized takes over a second a hash at sokkel-accounts' default (64 MiB,
+# 3 passes), and the tests hash often: build it optimized in development and tests as well.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

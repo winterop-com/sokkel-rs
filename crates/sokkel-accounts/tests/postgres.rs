@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use sokkel_accounts::postgres::{AccountId, Accounts, Error, MIGRATIONS_TABLE, MIGRATOR};
-use sokkel_accounts::{LockoutPolicy, PasswordError, Role, RoleSet, SessionPolicy, SetupCode};
+use sokkel_accounts::{
+    HashingPolicy, LockoutPolicy, PasswordError, Role, RoleSet, SessionPolicy, SetupCode,
+};
 use sqlx::PgPool;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -112,6 +114,72 @@ async fn only_hashes_are_stored(pool: PgPool) {
     );
     assert_eq!(label, "Laptop");
     assert_eq!(format!("{:?}", new.token), "SessionToken(hidden)");
+}
+
+/// The stored password hash of the one account.
+async fn stored_hash(pool: &PgPool) -> String {
+    sqlx::query_scalar("select password_hash from sokkel_accounts")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn new_passwords_are_hashed_under_the_policy(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone());
+    assert_eq!(accounts.hashing_policy(), HashingPolicy::default());
+    let small = HashingPolicy::new(8 * 1024, 1, 1);
+    let accounts = accounts.with_hashing_policy(small);
+    assert_eq!(accounts.hashing_policy(), small);
+    ada(&accounts).await;
+    assert!(
+        stored_hash(&pool)
+            .await
+            .starts_with("$argon2id$v=19$m=8192,t=1,p=1$")
+    );
+}
+
+/// An account made before the default grew: its next sign-in stores a
+/// hash under the default, and later ones keep it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn signing_in_rehashes_a_hash_made_under_the_earlier_default(pool: PgPool) {
+    let earlier = Accounts::<Access>::new(pool.clone()).with_hashing_policy(HashingPolicy::new(
+        19 * 1024,
+        2,
+        1,
+    ));
+    ada(&earlier).await;
+    let old = stored_hash(&pool).await;
+    assert!(old.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+
+    let accounts = Accounts::<Access>::new(pool.clone());
+    let wrong = accounts.sign_in("ada@example.org", "wrong horse", "").await;
+    assert!(matches!(wrong, Err(Error::BadCredentials)));
+    assert_eq!(
+        stored_hash(&pool).await,
+        old,
+        "a wrong password changes nothing"
+    );
+
+    accounts
+        .sign_in("ada@example.org", PASSWORD, "")
+        .await
+        .unwrap();
+    let new = stored_hash(&pool).await;
+    assert!(new.starts_with("$argon2id$v=19$m=65536,t=3,p=1$"), "{new}");
+    assert!(sokkel_accounts::verify_password(PASSWORD, &new));
+
+    accounts
+        .sign_in("ada@example.org", PASSWORD, "")
+        .await
+        .unwrap();
+    assert_eq!(stored_hash(&pool).await, new, "a current hash is kept");
+    // The earlier policy finds the new hash stronger, and keeps it too.
+    earlier
+        .sign_in("ada@example.org", PASSWORD, "")
+        .await
+        .unwrap();
+    assert_eq!(stored_hash(&pool).await, new);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

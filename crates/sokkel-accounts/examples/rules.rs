@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{TimeDelta, Utc};
 use sokkel_accounts::{
-    Email, Lockout, LockoutPolicy, PasswordRules, Role, RoleSet, SessionPolicy, SessionToken,
-    SetupCode, hash_password, verify_password,
+    Email, HashingPolicy, Lockout, LockoutPolicy, PasswordRules, Role, RoleSet, SessionPolicy,
+    SessionToken, SetupCode, hash_password, needs_rehash, verify_password,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -66,6 +66,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(e) => println!("{typed:?}: {e}"),
         }
     }
+
+    // Hashing policies: a hash made under a weaker one (here the earlier
+    // default, 19 MiB and two passes) still verifies, and is worth making
+    // again under the default (64 MiB, three passes) at the next sign-in.
+    let earlier = HashingPolicy::new(19 * 1024, 2, 1).hash("correct horse battery")?;
+    println!(
+        "a hash of 19 MiB: verifies {}, needs a rehash {}",
+        verify_password("correct horse battery", &earlier),
+        needs_rehash(&earlier)
+    );
 
     // Sessions: a token for the client, its hash for storage.
     let token = SessionToken::generate();

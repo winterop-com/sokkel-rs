@@ -112,28 +112,51 @@
 //! A new password keeps the [`PasswordRules`]: at least so many characters
 //! (10 by default) and at most so many bytes (1024), and nothing about
 //! kinds of characters, as NIST SP 800-63B advises. The rules make a
-//! [`Password`], whose `Debug` hides it. [`hash_password`] hashes it with
-//! argon2id and a random salt, as a PHC string that records its own
-//! parameters; [`verify_password`] checks a candidate against such a
-//! string with the parameters it records, so hashes made with other
-//! parameters keep verifying, and [`needs_rehash`] says when one is worth
-//! hashing again after it verifies.
+//! [`Password`], whose `Debug` hides it.
+//!
+//! A [`HashingPolicy`] hashes it with argon2id and a random salt, as a PHC
+//! string that records its own parameters: 64 MiB of memory, 3 passes and
+//! 1 lane by default ([`hash_password`] uses the default).
+//! [`verify_password`] checks a candidate against such a string with the
+//! parameters it records, so hashes made under other policies keep
+//! verifying, and [`HashingPolicy::needs_rehash`] says when one is weaker
+//! than the policy (less memory or fewer passes), so worth hashing again
+//! after it verifies. A stronger one is kept.
 //!
 //! ```
-//! use sokkel_accounts::{PasswordRules, hash_password, verify_password};
+//! use sokkel_accounts::{HashingPolicy, PasswordRules, verify_password};
 //!
 //! let rules = PasswordRules::default();
 //! assert!(rules.check("hunter2").is_err());
 //! let password = rules.check("correct horse battery")?;
-//! let stored = hash_password(password.reveal())?; // "$argon2id$v=19$m=19456,t=2,p=1$..."
+//!
+//! let policy = HashingPolicy::default(); // argon2id, 64 MiB, 3 passes, 1 lane
+//! let stored = policy.hash(password.reveal())?; // "$argon2id$v=19$m=65536,t=3,p=1$..."
 //! assert!(verify_password("correct horse battery", &stored));
 //! assert!(!verify_password("correct horse", &stored));
+//! assert!(!policy.needs_rehash(&stored));
+//!
+//! // A hash made under the default up to 0.4.1 (19 MiB, 2 passes) still
+//! // verifies, and is weaker than the policy now.
+//! let earlier = HashingPolicy::new(19 * 1024, 2, 1).hash("correct horse battery")?;
+//! assert!(verify_password("correct horse battery", &earlier));
+//! assert!(policy.needs_rehash(&earlier));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! Hashing and verifying take tens of milliseconds on purpose; an async
-//! server runs them off its request threads (`spawn_blocking`), as the
-//! `postgres` flows do.
+//! Hashing and verifying take about 100 ms each and fill the policy's
+//! memory, on purpose. An async server runs them off its request threads
+//! (`spawn_blocking`) and only so many at once, as the `postgres` flows
+//! do: at most [`max_concurrent`](HashingPolicy::max_concurrent) (the
+//! machine's threads, at most 4, by default), the rest waiting their
+//! turn.
+//!
+//! [`postgres::Accounts`] hashes under its
+//! [hashing policy](postgres::Accounts::with_hashing_policy), and a
+//! sign-in whose stored hash is weaker than it stores a new hash of the
+//! password. A stronger policy, the default's included, thus reaches each
+//! account at its next sign-in; accounts that do not sign in keep the
+//! hash they had, which keeps verifying.
 //!
 //! # Sessions
 //!
@@ -436,13 +459,23 @@
 //!
 //! # Security notes
 //!
-//! - **Passwords** are hashed with argon2id (19 MiB, two passes, one lane:
-//!   OWASP's minimum) and a random 16-byte salt per hash. Only the hash is
-//!   stored. Verification compares in constant time (the `argon2` crate's).
-//!   An email with no account is refused after the same argon2 work as a
-//!   wrong password ([`verify_password_or_dummy`]), so timing does not
-//!   tell which emails have accounts; the refusal itself never says which
-//!   part was wrong.
+//! - **Passwords** are hashed with argon2id (by default 64 MiB, three
+//!   passes, one lane: above OWASP's minimum of 19 MiB and two) and a
+//!   random 16-byte salt per hash. Only the hash is stored. Verification
+//!   compares in constant time (the `argon2` crate's). An email with no
+//!   account is refused after the same argon2 work as a wrong password
+//!   under the [`HashingPolicy`]
+//!   ([`verify_or_dummy`](HashingPolicy::verify_or_dummy)), so timing does
+//!   not tell which emails have accounts; the refusal itself never says
+//!   which part was wrong. An account whose hash was made under another
+//!   policy (an earlier default) is refused in that policy's time until
+//!   its next sign-in hashes it again, so until then timing can tell such
+//!   an account from no account.
+//! - **Hashing's memory is bounded**: each hash or verification fills the
+//!   policy's memory (64 MiB by default) while it runs, and the `postgres`
+//!   flows run at most [`max_concurrent`](HashingPolicy::max_concurrent)
+//!   at once (4 at most by default, so 256 MiB), queueing the rest: a
+//!   flood of sign-ins waits its turn rather than exhausting memory.
 //! - **Session tokens** are 256 bits from the operating system's
 //!   randomness through a cryptographic generator. Only their SHA-256 is
 //!   stored, so a copy of the database holds no working token. A session
@@ -510,7 +543,7 @@ pub mod doc_support;
 pub use email::{Email, EmailError};
 pub use lockout::{Lockout, LockoutPolicy};
 pub use password::{
-    HashError, Password, PasswordError, PasswordRules, hash_password, needs_rehash,
+    HashError, HashingPolicy, Password, PasswordError, PasswordRules, hash_password, needs_rehash,
     verify_password, verify_password_or_dummy,
 };
 pub use role::{Role, RoleSet, UnknownRole};

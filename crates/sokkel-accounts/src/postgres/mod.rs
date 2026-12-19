@@ -21,10 +21,11 @@ use uuid::Uuid;
 
 pub use migrate::{MIGRATIONS_TABLE, MIGRATOR};
 
-use crate::password::{hash_password, verify_password_or_dummy};
+use tokio::sync::Semaphore;
+
 use crate::{
-    Email, HashError, Lockout, LockoutPolicy, PasswordError, PasswordRules, Role, RoleSet,
-    SessionPolicy, SessionToken, SetupCode, session,
+    Email, HashError, HashingPolicy, Lockout, LockoutPolicy, PasswordError, PasswordRules, Role,
+    RoleSet, SessionPolicy, SessionToken, SetupCode, session,
 };
 
 /// An account's id: a UUID v7, so ids sort by when they were made.
@@ -338,10 +339,12 @@ impl Error {
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// Accounts in Postgres, with the rules they keep: the password rules, how
-/// long sessions last, and the sign-in and claim lockouts.
+/// passwords are hashed, how long sessions last, and the sign-in and claim
+/// lockouts.
 ///
-/// Cheap to clone; clones share the pool and the lockouts' counts, so make
-/// one at start-up and hand it around (or put it in the server's state).
+/// Cheap to clone; clones share the pool, the lockouts' counts and the
+/// limit on hashes at once, so make one at start-up and hand it around (or
+/// put it in the server's state).
 /// Generic over the application's [`Role`] type.
 ///
 /// ```
@@ -355,13 +358,14 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// #     fn name(self) -> &'static str { "member" }
 /// # }
 /// use std::time::Duration;
-/// use sokkel_accounts::{LockoutPolicy, PasswordRules, SessionPolicy};
+/// use sokkel_accounts::{HashingPolicy, LockoutPolicy, PasswordRules, SessionPolicy};
 /// use sokkel_accounts::postgres::{Accounts, MIGRATOR};
 ///
 /// MIGRATOR.run(&pool).await?;
 /// let day = Duration::from_secs(24 * 3600);
 /// let accounts = Accounts::<R>::new(pool)
 ///     .with_password_rules(PasswordRules::new(12, 1024))
+///     .with_hashing_policy(HashingPolicy::new(64 * 1024, 3, 1).with_max_concurrent(2))
 ///     .with_session_policy(SessionPolicy::new(14 * day).with_max_age(90 * day))
 ///     .with_lockout_policy(LockoutPolicy::new(5, Duration::from_secs(15 * 60)));
 /// assert_eq!(accounts.password_rules().min_chars(), 12);
@@ -370,6 +374,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub struct Accounts<R: Role> {
     pool: PgPool,
     rules: PasswordRules,
+    hashing: Hashing,
     sessions: SessionPolicy,
     sign_in: Arc<Lockout>,
     claim: Arc<Lockout>,
@@ -381,6 +386,7 @@ impl<R: Role> Clone for Accounts<R> {
         Accounts {
             pool: self.pool.clone(),
             rules: self.rules,
+            hashing: self.hashing.clone(),
             sessions: self.sessions,
             sign_in: Arc::clone(&self.sign_in),
             claim: Arc::clone(&self.claim),
@@ -393,6 +399,7 @@ impl<R: Role> fmt::Debug for Accounts<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Accounts")
             .field("rules", &self.rules)
+            .field("hashing", &self.hashing.policy)
             .field("sessions", &self.sessions)
             .field("lockout", &self.sign_in.policy())
             .finish_non_exhaustive()
@@ -425,17 +432,49 @@ fn roles_of<R: Role>(id: Uuid, names: &[String]) -> Result<RoleSet<R>> {
     RoleSet::from_names(names).map_err(|e| Error::Corrupt(format!("account {id}: {e}")))
 }
 
-/// The work `f` on a thread for blocking work: hashing is slow on purpose.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
-    tokio::task::spawn_blocking(f)
+/// Hashing under a policy, at most so many at once, each off the async
+/// threads: a hash is slow and fills the policy's memory on purpose.
+#[derive(Clone)]
+struct Hashing {
+    policy: HashingPolicy,
+    permits: Arc<Semaphore>,
+}
+
+impl Hashing {
+    fn new(policy: HashingPolicy) -> Hashing {
+        Hashing {
+            policy,
+            permits: Arc::new(Semaphore::new(policy.max_concurrent())),
+        }
+    }
+
+    /// The work `f` (hashing or verifying) on a thread for blocking work,
+    /// once fewer than the policy's most are running. The turn is held
+    /// until `f` returns, even if the caller stops waiting.
+    async fn run<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&HashingPolicy) -> T + Send + 'static,
+    ) -> Result<T> {
+        let turn = Arc::clone(&self.permits)
+            .acquire_owned()
+            .await
+            .map_err(|_| Error::Hashing(HashError))?;
+        let policy = self.policy;
+        tokio::task::spawn_blocking(move || {
+            let done = f(&policy);
+            drop(turn);
+            done
+        })
         .await
         .map_err(|_| Error::Hashing(HashError))
+    }
 }
 
 impl<R: Role> Accounts<R> {
     /// Accounts on `pool`, with the default rules: passwords of 10
-    /// characters or more, sessions that lapse after 30 days unused, and
-    /// 5 wrong passwords (or setup codes) in 15 minutes locking.
+    /// characters or more, hashed with argon2id at 64 MiB and 3 passes,
+    /// sessions that lapse after 30 days unused, and 5 wrong passwords (or
+    /// setup codes) in 15 minutes locking.
     ///
     /// ```no_run
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -453,6 +492,7 @@ impl<R: Role> Accounts<R> {
         Accounts {
             pool,
             rules: PasswordRules::default(),
+            hashing: Hashing::new(HashingPolicy::default()),
             sessions: SessionPolicy::default(),
             sign_in: Arc::new(Lockout::default()),
             claim: Arc::new(Lockout::default()),
@@ -478,6 +518,31 @@ impl<R: Role> Accounts<R> {
     /// ```
     pub fn with_password_rules(mut self, rules: PasswordRules) -> Accounts<R> {
         self.rules = rules;
+        self
+    }
+
+    /// The same, with this policy for hashing passwords: new passwords
+    /// are hashed under it, and a password whose stored hash is
+    /// [weaker](HashingPolicy::needs_rehash) is hashed again when it signs
+    /// in. It also sets how many hashes run at once.
+    ///
+    /// ```no_run
+    /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    /// # enum R { Member }
+    /// # impl sokkel_accounts::Role for R {
+    /// #     const ALL: &'static [R] = &[R::Member];
+    /// #     fn name(self) -> &'static str { "member" }
+    /// # }
+    /// # fn f(pool: sqlx::PgPool) {
+    /// use sokkel_accounts::HashingPolicy;
+    ///
+    /// // 128 MiB and 4 passes, at most two at once: 256 MiB at most.
+    /// let accounts = sokkel_accounts::postgres::Accounts::<R>::new(pool)
+    ///     .with_hashing_policy(HashingPolicy::new(128 * 1024, 4, 1).with_max_concurrent(2));
+    /// # }
+    /// ```
+    pub fn with_hashing_policy(mut self, policy: HashingPolicy) -> Accounts<R> {
+        self.hashing = Hashing::new(policy);
         self
     }
 
@@ -566,6 +631,23 @@ impl<R: Role> Accounts<R> {
         self.rules
     }
 
+    /// How passwords are hashed.
+    ///
+    /// ```no_run
+    /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    /// # enum R { Member }
+    /// # impl sokkel_accounts::Role for R {
+    /// #     const ALL: &'static [R] = &[R::Member];
+    /// #     fn name(self) -> &'static str { "member" }
+    /// # }
+    /// # fn f(accounts: sokkel_accounts::postgres::Accounts<R>) {
+    /// assert_eq!(accounts.hashing_policy().memory_kib(), 64 * 1024);
+    /// # }
+    /// ```
+    pub fn hashing_policy(&self) -> HashingPolicy {
+        self.hashing.policy
+    }
+
     /// How long sessions last.
     ///
     /// ```no_run
@@ -604,8 +686,9 @@ impl<R: Role> Accounts<R> {
     /// device labelled `label`.
     ///
     /// Refused with [`Error::BadEmail`], [`Error::WeakPassword`] or
-    /// [`Error::EmailTaken`]. The password is hashed before the account is
-    /// written, off the async threads.
+    /// [`Error::EmailTaken`]. The password is hashed under the
+    /// [hashing policy](Accounts::with_hashing_policy) before the account
+    /// is written, off the async threads.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -688,7 +771,10 @@ impl<R: Role> Accounts<R> {
     ) -> Result<NewSession<R>> {
         let email = Email::parse(email).map_err(|_| Error::BadEmail)?;
         let password = self.rules.check(password).map_err(Error::WeakPassword)?;
-        let hash = blocking(move || hash_password(password.reveal())).await??;
+        let hash = self
+            .hashing
+            .run(move |policy| policy.hash(password.reveal()))
+            .await??;
         let mut tx = conn.begin().await?;
         let account = add_account(&mut tx, email, &hash, roles).await?;
         let token = open_session(&mut *tx, account.id, label).await?;
@@ -706,6 +792,11 @@ impl<R: Role> Accounts<R> {
     /// the email is refused with [`Error::LockedOut`], without a check of
     /// the password, until the window has passed. A success clears the
     /// count.
+    ///
+    /// A success whose stored hash is weaker than the
+    /// [hashing policy](Accounts::with_hashing_policy) (made under an
+    /// earlier one) stores a new hash of the password under the current
+    /// one, so existing accounts move to a stronger policy as they sign in.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -760,14 +851,37 @@ impl<R: Role> Accounts<R> {
             None => (None, None),
         };
         let candidate = password.to_owned();
-        let verified =
-            blocking(move || verify_password_or_dummy(&candidate, hash.as_deref())).await?;
+        let (verified, rehashed) = self
+            .hashing
+            .run(move |policy| {
+                let verified = policy.verify_or_dummy(&candidate, hash.as_deref());
+                // A weaker hash is replaced while the password is at hand.
+                // Failing to hash it leaves the old one, for the next time.
+                let rehashed = hash
+                    .filter(|old| verified && policy.needs_rehash(old))
+                    .and_then(|old| Some((old, policy.hash(&candidate).ok()?)));
+                (verified, rehashed)
+            })
+            .await?;
         let Some(row) = row.filter(|_| verified) else {
             self.sign_in.record_failure(&key);
             return Err(Error::BadCredentials);
         };
         self.sign_in.clear(&key);
         let account = account(row)?;
+        if let Some((old, new)) = rehashed {
+            // Only over the hash that was verified, so a change made
+            // meanwhile is not undone.
+            sqlx::query(
+                "update sokkel_accounts set password_hash = $1
+                 where id = $2 and password_hash = $3",
+            )
+            .bind(new)
+            .bind(account.id.0)
+            .bind(old)
+            .execute(&self.pool)
+            .await?;
+        }
         let token = open_session(&self.pool, account.id, label).await?;
         Ok(NewSession { token, account })
     }
@@ -1157,7 +1271,10 @@ impl<R: Role> Accounts<R> {
         }
         let email = Email::parse(email).map_err(|_| Error::BadEmail)?;
         let password = self.rules.check(password).map_err(Error::WeakPassword)?;
-        let hash = blocking(move || hash_password(password.reveal())).await??;
+        let hash = self
+            .hashing
+            .run(move |policy| policy.hash(password.reveal()))
+            .await??;
         let mut tx = self.pool.begin().await?;
         // Two claims at once: the second waits here until the first
         // commits, then finds the installation claimed.
@@ -1266,4 +1383,58 @@ async fn open_session(
     .execute(db)
     .await?;
     Ok(token)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn no_more_hashes_run_at_once_than_the_policy_allows() {
+        let hashing = Hashing::new(HashingPolicy::new(8 * 1024, 1, 1).with_max_concurrent(2));
+        let running = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let tasks: Vec<_> = (0..8)
+            .map(|_| {
+                let (hashing, running, most) = (hashing.clone(), running.clone(), most.clone());
+                tokio::spawn(async move {
+                    hashing
+                        .run(move |policy| {
+                            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                            most.fetch_max(now, Ordering::SeqCst);
+                            let hashed = policy.hash("correct horse");
+                            std::thread::sleep(Duration::from_millis(20));
+                            running.fetch_sub(1, Ordering::SeqCst);
+                            hashed
+                        })
+                        .await
+                })
+            })
+            .collect();
+        for task in tasks {
+            assert!(task.await.unwrap().unwrap().is_ok());
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 2);
+        assert_eq!(hashing.permits.available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_turn_is_held_until_the_work_is_done_even_if_no_one_waits() {
+        let hashing = Hashing::new(HashingPolicy::default().with_max_concurrent(1));
+        let (started, wait) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let run = hashing.run(move |_| {
+            let _ = started.send(());
+            let _ = held.recv();
+        });
+        let abandoned = tokio::time::timeout(Duration::from_millis(50), run).await;
+        assert!(abandoned.is_err());
+        wait.recv().unwrap();
+        assert_eq!(hashing.permits.available_permits(), 0);
+        release.send(()).unwrap();
+        let turn = tokio::time::timeout(Duration::from_secs(5), hashing.permits.acquire()).await;
+        assert!(turn.is_ok());
+    }
 }
