@@ -27,7 +27,7 @@ It is published to GitHub Packages, as sokkel-ui is. With the `@winterop-com` sc
 packages in `NODE_AUTH_TOKEN`):
 
 ```json
-{ "dependencies": { "@winterop-com/sokkel-api": "0.4.1" } }
+{ "dependencies": { "@winterop-com/sokkel-api": "0.5.0" } }
 ```
 
 It is TypeScript, read by the app's bundler (Vite) and type checker as it is.

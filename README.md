@@ -33,8 +33,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.4.1", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.4.1" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.5.0", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.5.0" }
 ```
 
 To try a change to the crates in a product before it is tagged, point Cargo at a checkout:
@@ -45,10 +45,15 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is:
-`"@winterop-com/sokkel-api": "0.4.1"`, with the `@winterop-com` scope pointed at
+`"@winterop-com/sokkel-api": "0.5.0"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
-## Unreleased
+## Upgrading to 0.5.0
+
+`sokkel-accounts` guards a session kept in a cookie and hashes passwords more strongly. Two things
+change for an app: one that uses `cookieSession` must add `CrossSiteGuard`, and stored password
+hashes are upgraded at the next sign-in, at a higher cost for each. `@winterop-com/sokkel-api`'s
+code is as it was; its README now names the `X-Client` header `SessionCookie` looks for.
 
 `sokkel-accounts` (the `axum` feature) has what a server needs to keep a session in a cookie:
 
@@ -94,7 +99,8 @@ token in the page (its README, "A session in a cookie"). One thing changes:
   `string | undefined`: pass it on as `session?.token ?? null`, or give the client
   `cookieSession` and keep no token. The crates are as they were.
 - **A server that sets the session cookie must guard against requests from other sites**: see
-  [Unreleased](#unreleased) for `sokkel-accounts`' `CrossSiteGuard` and `SessionCookie`.
+  [Upgrading to 0.5.0](#upgrading-to-050) for `sokkel-accounts`' `CrossSiteGuard` and
+  `SessionCookie`.
 
 ## Upgrading to 0.3.0
 
