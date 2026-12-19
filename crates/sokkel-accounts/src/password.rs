@@ -1,7 +1,8 @@
-//! Passwords: the rules a new one must meet, and hashing with argon2id.
+//! Passwords: the rules a new one must meet, and hashing with argon2id
+//! under a [`HashingPolicy`].
 
 use std::fmt;
-use std::sync::LazyLock;
+use std::num::NonZeroUsize;
 
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
@@ -163,9 +164,9 @@ impl fmt::Debug for Password {
     }
 }
 
-/// Hashing a password failed. With the fixed parameters this crate uses
-/// it does not happen in practice; it is an error rather than a panic all
-/// the same.
+/// Hashing a password failed. With the parameters a [`HashingPolicy`]
+/// allows it does not happen in practice; it is an error rather than a
+/// panic all the same.
 ///
 /// ```
 /// use sokkel_accounts::HashError;
@@ -176,49 +177,302 @@ impl fmt::Debug for Password {
 #[error("hashing a password failed")]
 pub struct HashError;
 
-/// The hash to store for `password`: argon2id with a random 16-byte salt,
-/// as a PHC string (`$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`).
+/// How passwords are hashed: argon2id's memory, passes and lanes, and how
+/// many hashes the `postgres` flows run at once.
 ///
-/// It hashes whatever it is given: check a new password with
-/// [`PasswordRules::check`] first, and pass [`Password::reveal`].
+/// - **Memory** (KiB): what one hash fills, and what makes guessing
+///   costly on hardware built for it.
+/// - **Passes**: how many times it is filled.
+/// - **Lanes**: how many independent parts it is split into. This crate
+///   computes them one after another, so more lanes add no speed, only a
+///   parameter an attacker could use.
+/// - **At most so many at once**: each hash and each verification holds
+///   its memory while it runs, so the `postgres` flows run at most this
+///   many together and queue the rest. By default, as many as the machine
+///   has threads, and at most 4 (256 MiB with the default memory).
 ///
-/// The parameters are the `argon2` crate's defaults, the minimum OWASP
-/// recommends: 19 MiB of memory, two passes, one lane. Hashing takes tens
-/// of milliseconds on purpose, so in an async program run it off the
-/// threads that serve requests (`tokio::task::spawn_blocking`); the
-/// `postgres` flows do.
+/// The default is argon2id with 64 MiB, 3 passes and 1 lane, above
+/// OWASP's minimum (19 MiB, 2 passes, which this crate used up to 0.4.1).
+/// A hash then takes about 100 ms on a current machine (the earlier
+/// default, under 20 ms), on purpose; so does checking a password. Hashes made
+/// with other parameters keep verifying, since a hash records its own;
+/// [`needs_rehash`](HashingPolicy::needs_rehash) says when one is weaker
+/// than the policy, and signing in hashes such a password again.
+///
+/// ```
+/// use sokkel_accounts::HashingPolicy;
+///
+/// let policy = HashingPolicy::new(64 * 1024, 3, 1);
+/// assert_eq!(policy, HashingPolicy::default());
+///
+/// let hash = policy.hash("correct horse")?;
+/// assert!(hash.starts_with("$argon2id$v=19$m=65536,t=3,p=1$"));
+/// # Ok::<(), sokkel_accounts::HashError>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HashingPolicy {
+    memory_kib: u32,
+    passes: u32,
+    lanes: u32,
+    max_concurrent: Option<NonZeroUsize>,
+}
+
+/// The most hashes at once by default, whatever the machine's threads.
+const DEFAULT_MAX_CONCURRENT: usize = 4;
+
+impl HashingPolicy {
+    /// Argon2id with `memory_kib` KiB of memory, `passes` passes and
+    /// `lanes` lanes, at most as many at once as the default.
+    ///
+    /// Out-of-range values are raised to what argon2 accepts: at least
+    /// one pass, one to 2^24 - 1 lanes, and at least 8 KiB per lane.
+    ///
+    /// ```
+    /// use sokkel_accounts::HashingPolicy;
+    ///
+    /// let policy = HashingPolicy::new(19 * 1024, 2, 1);
+    /// assert_eq!((policy.memory_kib(), policy.passes(), policy.lanes()), (19456, 2, 1));
+    ///
+    /// let raised = HashingPolicy::new(0, 0, 0);
+    /// assert_eq!((raised.memory_kib(), raised.passes(), raised.lanes()), (8, 1, 1));
+    /// ```
+    pub const fn new(memory_kib: u32, passes: u32, lanes: u32) -> HashingPolicy {
+        let lanes = if lanes < argon2::Params::MIN_P_COST {
+            argon2::Params::MIN_P_COST
+        } else if lanes > argon2::Params::MAX_P_COST {
+            argon2::Params::MAX_P_COST
+        } else {
+            lanes
+        };
+        let least_memory = 8 * lanes;
+        HashingPolicy {
+            memory_kib: if memory_kib < least_memory {
+                least_memory
+            } else {
+                memory_kib
+            },
+            passes: if passes < argon2::Params::MIN_T_COST {
+                argon2::Params::MIN_T_COST
+            } else {
+                passes
+            },
+            lanes,
+            max_concurrent: None,
+        }
+    }
+
+    /// The same, running at most `max` hashes at once in the `postgres`
+    /// flows. At least one; zero counts as one.
+    ///
+    /// ```
+    /// use sokkel_accounts::HashingPolicy;
+    ///
+    /// let policy = HashingPolicy::default().with_max_concurrent(2);
+    /// assert_eq!(policy.max_concurrent(), 2);
+    /// assert_eq!(HashingPolicy::default().with_max_concurrent(0).max_concurrent(), 1);
+    /// ```
+    pub const fn with_max_concurrent(mut self, max: usize) -> HashingPolicy {
+        self.max_concurrent = match NonZeroUsize::new(max) {
+            Some(max) => Some(max),
+            None => Some(NonZeroUsize::MIN),
+        };
+        self
+    }
+
+    /// The memory one hash fills, in KiB.
+    ///
+    /// ```
+    /// assert_eq!(sokkel_accounts::HashingPolicy::default().memory_kib(), 64 * 1024);
+    /// ```
+    pub const fn memory_kib(&self) -> u32 {
+        self.memory_kib
+    }
+
+    /// How many passes over the memory.
+    ///
+    /// ```
+    /// assert_eq!(sokkel_accounts::HashingPolicy::default().passes(), 3);
+    /// ```
+    pub const fn passes(&self) -> u32 {
+        self.passes
+    }
+
+    /// How many lanes the memory is split into.
+    ///
+    /// ```
+    /// assert_eq!(sokkel_accounts::HashingPolicy::default().lanes(), 1);
+    /// ```
+    pub const fn lanes(&self) -> u32 {
+        self.lanes
+    }
+
+    /// How many hashes the `postgres` flows run at once: as set, or else
+    /// the machine's threads (`std::thread::available_parallelism`), at
+    /// most 4.
+    ///
+    /// ```
+    /// use sokkel_accounts::HashingPolicy;
+    ///
+    /// let default = HashingPolicy::default().max_concurrent();
+    /// assert!((1..=4).contains(&default));
+    /// assert_eq!(HashingPolicy::default().with_max_concurrent(8).max_concurrent(), 8);
+    /// ```
+    pub fn max_concurrent(&self) -> usize {
+        match self.max_concurrent {
+            Some(max) => max.get(),
+            None => std::thread::available_parallelism()
+                .map_or(1, NonZeroUsize::get)
+                .min(DEFAULT_MAX_CONCURRENT),
+        }
+    }
+
+    /// The hash to store for `password`: argon2id with this policy's
+    /// parameters and a random 16-byte salt, as a PHC string
+    /// (`$argon2id$v=19$m=65536,t=3,p=1$<salt>$<hash>`).
+    ///
+    /// It hashes whatever it is given: check a new password with
+    /// [`PasswordRules::check`] first, and pass [`Password::reveal`].
+    /// It takes a while and fills the policy's memory on purpose, so in an
+    /// async program run it off the threads that serve requests
+    /// (`tokio::task::spawn_blocking`); the `postgres` flows do, at most
+    /// [`max_concurrent`](HashingPolicy::max_concurrent) at once.
+    ///
+    /// ```
+    /// use sokkel_accounts::{HashingPolicy, PasswordRules, verify_password};
+    ///
+    /// let policy = HashingPolicy::new(8 * 1024, 1, 1); // small, for the example
+    /// let password = PasswordRules::default().check("correct horse")?;
+    /// let hash = policy.hash(password.reveal())?;
+    /// assert!(hash.starts_with("$argon2id$v=19$m=8192,t=1,p=1$"));
+    /// assert!(verify_password("correct horse", &hash));
+    /// assert_ne!(hash, policy.hash(password.reveal())?, "a new salt each time");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn hash(&self, password: &str) -> Result<String, HashError> {
+        let mut salt = [0u8; 16];
+        rand::rng().fill_bytes(&mut salt);
+        self.argon2()?
+            .hash_password_with_salt(password.as_bytes(), &salt)
+            .map(|hash| hash.to_string())
+            .map_err(|_| HashError)
+    }
+
+    /// Whether `hash` is weaker than this policy, so it is worth hashing
+    /// the password again after it verifies: not argon2id version 19, or
+    /// less memory or fewer passes than the policy's. A hash that does not
+    /// read needs it too.
+    ///
+    /// A hash with more memory or more passes than the policy is not
+    /// weaker, and is kept: lowering the policy saves work on new hashes
+    /// but takes no strength from stored ones. Lanes do not count either
+    /// way, since this crate computes them one after another and they do
+    /// not change what a guess costs.
+    ///
+    /// ```
+    /// use sokkel_accounts::HashingPolicy;
+    ///
+    /// let small = HashingPolicy::new(8 * 1024, 1, 1);
+    /// let hash = small.hash("correct horse")?;
+    /// assert!(!small.needs_rehash(&hash));
+    /// assert!(HashingPolicy::new(16 * 1024, 1, 1).needs_rehash(&hash), "less memory");
+    /// assert!(HashingPolicy::new(8 * 1024, 2, 1).needs_rehash(&hash), "fewer passes");
+    /// assert!(!HashingPolicy::new(4 * 1024, 1, 1).needs_rehash(&hash), "stronger is kept");
+    /// assert!(small.needs_rehash("not a hash"));
+    /// # Ok::<(), sokkel_accounts::HashError>(())
+    /// ```
+    pub fn needs_rehash(&self, hash: &str) -> bool {
+        let Ok(hash) = PasswordHash::new(hash) else {
+            return true;
+        };
+        if hash.algorithm != argon2::Algorithm::Argon2id.ident()
+            || hash.version != Some(argon2::Version::V0x13.into())
+        {
+            return true;
+        }
+        match argon2::Params::try_from(&hash) {
+            Ok(made_with) => {
+                made_with.m_cost() < self.memory_kib || made_with.t_cost() < self.passes
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// [`verify_password`] when there is a hash, and otherwise the same
+    /// work as hashing under this policy, returning false.
+    ///
+    /// For signing in: an email with no account then takes as long to
+    /// refuse as a wrong password for one whose hash was made under this
+    /// policy, so timing does not tell which emails have accounts. A hash
+    /// made under other parameters takes as long as those take, until the
+    /// next sign-in hashes it again.
+    ///
+    /// ```
+    /// use sokkel_accounts::HashingPolicy;
+    ///
+    /// let policy = HashingPolicy::new(8 * 1024, 1, 1);
+    /// let hash = policy.hash("correct horse")?;
+    /// assert!(policy.verify_or_dummy("correct horse", Some(&hash)));
+    /// assert!(!policy.verify_or_dummy("correct horse", None));
+    /// # Ok::<(), sokkel_accounts::HashError>(())
+    /// ```
+    pub fn verify_or_dummy(&self, candidate: &str, hash: Option<&str>) -> bool {
+        match hash {
+            Some(hash) => verify_password(candidate, hash),
+            None => {
+                // Hashing costs what verifying a hash of these parameters
+                // does: the same argon2 work, then a comparison.
+                let _ = self.hash(candidate);
+                false
+            }
+        }
+    }
+
+    /// The hasher for this policy.
+    fn argon2(&self) -> Result<Argon2<'static>, HashError> {
+        let params = argon2::Params::new(self.memory_kib, self.passes, self.lanes, None)
+            .map_err(|_| HashError)?;
+        Ok(Argon2::new(
+            argon2::Algorithm::Argon2id,
+            argon2::Version::V0x13,
+            params,
+        ))
+    }
+}
+
+impl Default for HashingPolicy {
+    fn default() -> HashingPolicy {
+        HashingPolicy::new(64 * 1024, 3, 1)
+    }
+}
+
+/// The hash to store for `password`, under the default [`HashingPolicy`]
+/// (argon2id, 64 MiB, 3 passes, 1 lane): [`HashingPolicy::hash`].
 ///
 /// ```
 /// use sokkel_accounts::{PasswordRules, hash_password, verify_password};
 ///
 /// let password = PasswordRules::default().check("correct horse")?;
 /// let hash = hash_password(password.reveal())?;
-/// assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+/// assert!(hash.starts_with("$argon2id$v=19$m=65536,t=3,p=1$"));
 /// assert!(verify_password("correct horse", &hash));
-/// assert_ne!(hash, hash_password(password.reveal())?, "a new salt each time");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn hash_password(password: &str) -> Result<String, HashError> {
-    let mut salt = [0u8; 16];
-    rand::rng().fill_bytes(&mut salt);
-    Argon2::default()
-        .hash_password_with_salt(password.as_bytes(), &salt)
-        .map(|hash| hash.to_string())
-        .map_err(|_| HashError)
+    HashingPolicy::default().hash(password)
 }
 
 /// Whether `candidate` is the password `hash` was made from.
 ///
 /// `hash` is a PHC string; its own algorithm and parameters are used, so a
-/// hash made with other argon2 parameters, or an older version of this
+/// hash made under any [`HashingPolicy`], or by an older version of this
 /// crate, still verifies. A hash that does not read is a mismatch. The
 /// comparison of the computed hash takes as long whether or not it
-/// matches. As slow as hashing: see [`hash_password`].
+/// matches. As slow as hashing with the hash's own parameters.
 ///
 /// ```
-/// use sokkel_accounts::{hash_password, verify_password};
+/// use sokkel_accounts::{HashingPolicy, verify_password};
 ///
-/// let hash = hash_password("correct horse")?;
+/// let hash = HashingPolicy::new(8 * 1024, 1, 1).hash("correct horse")?;
 /// assert!(verify_password("correct horse", &hash));
 /// assert!(!verify_password("wrong horse", &hash));
 /// assert!(!verify_password("correct horse", "not a hash"));
@@ -232,20 +486,7 @@ pub fn verify_password(candidate: &str, hash: &str) -> bool {
     })
 }
 
-/// A hash of no one's password, made once, for [`verify_password_or_dummy`].
-static DUMMY: LazyLock<Option<String>> = LazyLock::new(|| {
-    let mut bytes = [0u8; 32];
-    rand::rng().fill_bytes(&mut bytes);
-    let text: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    hash_password(&text).ok()
-});
-
-/// [`verify_password`] when there is a hash, and otherwise the same work
-/// against a hash of no one's password, returning false.
-///
-/// For signing in: an email with no account then takes as long to refuse
-/// as a wrong password for one that has, so timing does not tell which
-/// emails have accounts.
+/// [`HashingPolicy::verify_or_dummy`] under the default policy.
 ///
 /// ```
 /// use sokkel_accounts::{hash_password, verify_password_or_dummy};
@@ -256,43 +497,24 @@ static DUMMY: LazyLock<Option<String>> = LazyLock::new(|| {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn verify_password_or_dummy(candidate: &str, hash: Option<&str>) -> bool {
-    match hash {
-        Some(hash) => verify_password(candidate, hash),
-        None => {
-            if let Some(dummy) = DUMMY.as_deref() {
-                let _ = verify_password(candidate, dummy);
-            }
-            false
-        }
-    }
+    HashingPolicy::default().verify_or_dummy(candidate, hash)
 }
 
-/// Whether `hash` was made with other parameters than [`hash_password`]
-/// uses now, so it is worth hashing the password again after it verifies.
-/// A hash that does not read needs it too.
+/// [`HashingPolicy::needs_rehash`] under the default policy: true for a
+/// hash made with less than 64 MiB or fewer than 3 passes, such as one
+/// made by this crate up to 0.4.1 (19 MiB, 2 passes).
 ///
 /// ```
 /// use sokkel_accounts::{hash_password, needs_rehash};
 ///
 /// let hash = hash_password("correct horse")?;
 /// assert!(!needs_rehash(&hash));
-/// // The same password hashed with one pass instead of two.
-/// assert!(needs_rehash("$argon2id$v=19$m=19456,t=1,p=1$c29tZXNhbHQ$H6QEMgkaVR0aJwgkZB2l2A"));
+/// // Made with the earlier default, 19 MiB and two passes.
+/// assert!(needs_rehash("$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$H6QEMgkaVR0aJwgkZB2l2A"));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn needs_rehash(hash: &str) -> bool {
-    let Ok(hash) = PasswordHash::new(hash) else {
-        return true;
-    };
-    let current = argon2::Params::default();
-    let made_with = argon2::Params::try_from(&hash);
-    hash.algorithm != argon2::Algorithm::Argon2id.ident()
-        || hash.version != Some(argon2::Version::V0x13.into())
-        || made_with.is_err()
-        || made_with.is_ok_and(|p| {
-            (p.m_cost(), p.t_cost(), p.p_cost())
-                != (current.m_cost(), current.t_cost(), current.p_cost())
-        })
+    HashingPolicy::default().needs_rehash(hash)
 }
 
 #[cfg(test)]
@@ -325,46 +547,103 @@ mod tests {
         );
     }
 
-    /// A hash made by the code this crate was extracted from, which must
-    /// keep verifying: stored hashes outlive the code that made them.
+    /// The earlier default, what this crate hashed with up to 0.4.1.
+    const EARLIER: HashingPolicy = HashingPolicy::new(19 * 1024, 2, 1);
+
+    /// A small policy, to keep the tests fast.
+    const SMALL: HashingPolicy = HashingPolicy::new(8 * 1024, 1, 1);
+
     #[test]
-    fn an_existing_argon2_hash_verifies() {
+    fn the_default_is_argon2id_with_64_mib_and_three_passes() {
+        let policy = HashingPolicy::default();
+        assert_eq!(
+            (policy.memory_kib(), policy.passes(), policy.lanes()),
+            (65536, 3, 1)
+        );
+        assert!((1..=DEFAULT_MAX_CONCURRENT).contains(&policy.max_concurrent()));
         let hash = hash_password("correct horse").unwrap();
-        let parsed = PasswordHash::new(&hash).unwrap();
+        assert!(hash.starts_with("$argon2id$v=19$m=65536,t=3,p=1$"));
+        assert!(verify_password("correct horse", &hash));
+        assert!(!needs_rehash(&hash));
+    }
+
+    /// A hash made by the code this crate was extracted from (the argon2
+    /// crate's defaults), which must keep verifying: stored hashes outlive
+    /// the code that made them. It is weaker than the default now.
+    #[test]
+    fn an_existing_argon2_hash_verifies_and_asks_for_a_rehash() {
         let earlier = Argon2::default()
-            .hash_password_with_salt(b"correct horse", &parsed.salt.unwrap())
+            .hash_password_with_salt(b"correct horse", b"sixteen byte salt")
             .unwrap()
             .to_string();
-        assert_eq!(earlier, hash);
+        assert!(earlier.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
         assert!(verify_password("correct horse", &earlier));
-        assert!(!needs_rehash(&earlier));
+        assert!(needs_rehash(&earlier));
+        assert!(!EARLIER.needs_rehash(&earlier));
     }
 
     /// A hash kept from an earlier version: it verifies for as long as
-    /// this crate exists.
+    /// this crate exists, and the default policy asks for it again.
     #[test]
     fn a_stored_hash_keeps_verifying() {
         let stored = "$argon2id$v=19$m=19456,t=2,p=1$5gxuw2tiUr7SFyOj6eVsJA$TdM6LP+ZfCJ2Z6QsG6XfhAjYjXtqvsJkXA557WE6OIw";
         assert!(verify_password("correct horse battery", stored));
         assert!(!verify_password("correct horse batterY", stored));
-        assert!(!needs_rehash(stored));
+        assert!(needs_rehash(stored));
+        assert!(!EARLIER.needs_rehash(stored));
     }
 
     #[test]
-    fn other_parameters_still_verify_and_ask_for_a_rehash() {
-        let params = argon2::Params::new(8 * 1024, 1, 1, None).unwrap();
-        let weak = Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-        let hash = weak
-            .hash_password_with_salt(b"correct horse", b"sixteen byte salt")
-            .unwrap()
-            .to_string();
+    fn weaker_hashes_ask_for_a_rehash_and_stronger_ones_do_not() {
+        let hash = HashingPolicy::new(16 * 1024, 2, 1)
+            .hash("correct horse")
+            .unwrap();
         assert!(verify_password("correct horse", &hash));
-        assert!(needs_rehash(&hash));
-        assert!(needs_rehash("garbage"));
+        assert!(!HashingPolicy::new(16 * 1024, 2, 1).needs_rehash(&hash));
+        assert!(HashingPolicy::new(17 * 1024, 2, 1).needs_rehash(&hash));
+        assert!(HashingPolicy::new(16 * 1024, 3, 1).needs_rehash(&hash));
+        assert!(!SMALL.needs_rehash(&hash), "more memory and passes");
+        assert!(
+            !HashingPolicy::new(16 * 1024, 2, 2).needs_rehash(&hash),
+            "lanes do not count"
+        );
+        assert!(SMALL.needs_rehash("garbage"));
+    }
+
+    #[test]
+    fn other_algorithms_ask_for_a_rehash() {
+        let params = argon2::Params::new(64 * 1024, 3, 1, None).unwrap();
+        for (algorithm, version) in [
+            (argon2::Algorithm::Argon2i, argon2::Version::V0x13),
+            (argon2::Algorithm::Argon2id, argon2::Version::V0x10),
+        ] {
+            let hash = Argon2::new(algorithm, version, params.clone())
+                .hash_password_with_salt(b"correct horse", b"sixteen byte salt")
+                .unwrap()
+                .to_string();
+            assert!(verify_password("correct horse", &hash));
+            assert!(SMALL.needs_rehash(&hash), "{hash}");
+        }
+    }
+
+    #[test]
+    fn out_of_range_parameters_are_raised() {
+        let policy = HashingPolicy::new(10, 0, 4);
+        assert_eq!(
+            (policy.memory_kib(), policy.passes(), policy.lanes()),
+            (32, 1, 4)
+        );
+        assert!(policy.hash("correct horse").is_ok());
+        assert_eq!(HashingPolicy::new(8, 1, u32::MAX).lanes(), 0xFF_FFFF);
+        assert_eq!(SMALL.with_max_concurrent(0).max_concurrent(), 1);
+        assert_eq!(SMALL.with_max_concurrent(3).max_concurrent(), 3);
     }
 
     #[test]
     fn no_account_is_a_mismatch() {
+        assert!(!SMALL.verify_or_dummy("anything", None));
+        let hash = SMALL.hash("anything").unwrap();
+        assert!(SMALL.verify_or_dummy("anything", Some(&hash)));
         assert!(!verify_password_or_dummy("anything", None));
     }
 }

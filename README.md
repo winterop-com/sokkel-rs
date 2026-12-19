@@ -70,6 +70,21 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 
 The crate's guide, "Cookies and cross-site requests", has the details.
 
+`sokkel-accounts` hashes passwords under a `HashingPolicy`, and the default is stronger:
+
+- **Argon2id with 64 MiB, 3 passes and 1 lane**, where it was the argon2 crate's default of 19
+  MiB and 2 passes (OWASP's minimum). `HashingPolicy::new(memory_kib, passes, lanes)` and
+  `Accounts::with_hashing_policy` set another; `hash_password`, `needs_rehash` and
+  `verify_password_or_dummy` keep working, under the default.
+- **Existing hashes are upgraded at the next sign-in.** They keep verifying; a sign-in whose
+  stored hash is weaker than the policy (less memory or fewer passes) stores a new one. A
+  stronger hash is kept, so lowering the policy takes nothing from stored hashes. Until an
+  account signs in, a wrong password for it is refused in the old hash's time, which timing can
+  tell from an email with no account.
+- **Each hash and each verification costs about 64 MiB and 100 ms** (under 20 ms before), signing
+  in included. The Postgres flows run at most `max_concurrent` at once (the machine's threads,
+  at most 4: 256 MiB) and queue the rest; `with_max_concurrent` sets it.
+
 ## Upgrading to 0.4.0
 
 `@winterop-com/sokkel-api` can hold a session a server keeps in an `HttpOnly` cookie, with no
