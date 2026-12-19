@@ -18,6 +18,7 @@ sokkel-live = { path = "@SOKKEL_CRATES@/sokkel-live" }
 sokkel-problems = { path = "@SOKKEL_CRATES@/sokkel-problems", features = ["utoipa"] }
 sokkel-settings = { path = "@SOKKEL_CRATES@/sokkel-settings" }
 sokkel-telemetry = { path = "@SOKKEL_CRATES@/sokkel-telemetry" }
+sokkel-webapps = { path = "@SOKKEL_CRATES@/sokkel-webapps" }
 
 anyhow = "1"
 axum = { version = "0.8", features = ["macros", "ws"] }

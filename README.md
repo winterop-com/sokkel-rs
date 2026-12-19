@@ -18,6 +18,7 @@ template that starts a new product on them. The front half is
 | [`sokkel-live`](crates/sokkel-live) | Live updates for web clients: topics, a hub that fans messages out through bounded buffers, a relay between servers (Postgres `LISTEN`/`NOTIFY`), a JSON envelope, and an axum WebSocket handler with heartbeats and close codes |
 | [`sokkel-roads`](crates/sokkel-roads) | Street graphs from OpenStreetMap: shortest and fastest routes by A*, snapping to streets, street names, a compact file format, and an Overpass fetcher |
 | [`sokkel-jobs`](crates/sokkel-jobs) | A durable background job queue on Postgres: typed jobs, workers, retries and schedules, enqueued in the caller's own transaction |
+| [`sokkel-webapps`](crates/sokkel-webapps) | Web apps built into the binary, served beside the API: client routes to `index.html`, missing files `404`, hashed assets cached for good, apps under paths or on hosts of their own, and a Content-Security-Policy on every page that lets in its inline scripts by hash |
 
 Each crate's README and crate documentation is its guide, with runnable examples
 (`cargo run -p sokkel-settings --example basic`). Integrations (axum, utoipa, Postgres) are
@@ -47,6 +48,33 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is:
 `"@winterop-com/sokkel-api": "0.5.1"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
+
+## Unreleased
+
+A new crate, [`sokkel-webapps`](crates/sokkel-webapps), serves web apps built into the binary
+beside the API, so one artifact holds the server and the apps that match it:
+
+- **One app or several**, each under a path (`/`, `/admin/`) or walled off on a host of its own,
+  which then serves only its apps. A build is compiled in with rust-embed's derive (re-exported,
+  so a program needs no dependency of its own) or given in memory.
+- **Client routes get `index.html`; a missing file is `404`**: anything under `assets/` and any
+  name with an extension (but under the routes an app names), and anything under `/api`, so an old
+  chunk or a mistyped API path is never answered with a page.
+- **Caching**: hashed files under `assets/` are kept a year (`immutable`), everything else is
+  `no-cache`, with an `ETag` and `304`.
+- **A Content-Security-Policy on every page**, from a `Policy` builder: the build's scripts and
+  each inline script of the page by its SHA-256 (read at start-up, and again for a rebuilt page),
+  `connect-src 'self'` plus what the app adds (a map's tiles), `frame-ancestors 'none'`. Pages
+  also carry `Referrer-Policy`, `Cross-Origin-Opener-Policy` and `X-Frame-Options`; every file
+  `nosniff` and `Cross-Origin-Resource-Policy: same-origin`, as `CrossSiteGuard`'s
+  `same_origin_resources` sends. The crate's guide says how it sits with `CrossSiteGuard` and
+  `SessionCookie`.
+
+**The template** serves its web app's build at `/` (`src/web.rs`), inside the guard, so
+`server.allowed_hosts` covers the page too; `make build` builds the app and a release binary with
+it compiled in. Until the app is built the server serves the API alone. A project made from an
+older template can take `src/web.rs`, the `app_serving` split in `lib.rs` and `tests/web.rs` from
+`templates/sokkel-app`.
 
 ## Upgrading to 0.5.1
 

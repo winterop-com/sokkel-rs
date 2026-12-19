@@ -1,6 +1,6 @@
-//! The App Name server: one HTTP service over Postgres. [`app`] builds the
-//! router; [`api_doc`] the OpenAPI document the web app's types are
-//! generated from.
+//! The App Name server: one HTTP service over Postgres, and the web app
+//! built into it. [`app`] builds the router; [`api_doc`] the OpenAPI
+//! document the web app's types are generated from.
 //!
 //! This crate is the program, not the rules: those are in
 //! `app-name-domain`, with no I/O. This crate is everything around them.
@@ -13,6 +13,7 @@
 //! | [`state`] | [`AppState`], what every handler shares |
 //! | [`config`] | The server's [`config::Settings`], from defaults, `.env`, `app-name.toml` or `app-name.yaml`, a secrets directory and the environment |
 //! | [`telemetry`] | The log, and OpenTelemetry export over OTLP when an endpoint is set |
+//! | [`web`] | The web app's build, compiled in and served at `/` (`sokkel-webapps`) |
 //!
 //! # A request's path
 //!
@@ -22,7 +23,9 @@
 //! the web app's session cookie, which `sokkel-accounts`' `SignedIn`
 //! extractor turns into the caller. It calls one use case of the domain
 //! over the [`store`], and turns the result into JSON, or a refusal into
-//! a problem with a stable `code`.
+//! a problem with a stable `code`. A request no route under `/api`
+//! answers goes to the web app ([`web`]): a file of its build, or its
+//! page with its Content-Security-Policy, or `404`.
 //!
 //! # The binary
 //!
@@ -45,8 +48,10 @@ pub mod http;
 pub mod state;
 pub mod store;
 pub mod telemetry;
+pub mod web;
 
 use axum::Router;
+use sokkel_webapps::WebApps;
 use utoipa::OpenApi;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa_axum::router::OpenApiRouter;
@@ -151,10 +156,16 @@ pub fn api_doc() -> utoipa::openapi::OpenApi {
 }
 
 /// The whole service: the API under `/api`, its reference at `/api/docs`,
-/// behind the guard against requests another site causes (the web app's
-/// session rides on a cookie, which the browser sends whatever page
-/// caused the request).
+/// and the web app's build at `/` ([`web::apps`]), behind the guard
+/// against requests another site causes (the web app's session rides on
+/// a cookie, which the browser sends whatever page caused the request).
 pub fn app(state: AppState) -> Router {
+    app_serving(state, web::apps())
+}
+
+/// [`app`] serving `apps` as the web app: what tests serve a build of
+/// their own with.
+pub fn app_serving(state: AppState, apps: WebApps) -> Router {
     let (router, api) = split();
     router
         .merge(Scalar::with_url("/api/docs", api.clone()))
@@ -162,6 +173,9 @@ pub fn app(state: AppState) -> Router {
             "/api/openapi.json",
             axum::routing::get(move || async move { axum::Json(api) }),
         )
+        // What no route answers: a file of the web app, or its page. Inside
+        // the guard, so its host list covers the pages too.
+        .fallback_service(apps)
         // Outside any CORS layer, were one ever added: it must never
         // consent to another site's requests, or the cookie is theirs.
         .layer(state.guard.clone())

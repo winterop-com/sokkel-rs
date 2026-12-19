@@ -59,6 +59,21 @@ cd web && bun run dev    # the app on http://localhost:5173
 `make demo` does all of it on a database of its own (`app_name_demo`), with a demo account, and
 stops it all on Ctrl-C.
 
+## The web app in the binary
+
+The server serves the web app's build at `/`, beside the API (`src/web.rs`, on `sokkel-webapps`):
+`bun run build` in `web/` writes it to `web/apps/app/dist`, and `make build` builds it and then a
+release binary, `target/release/app-name`, with the files compiled in. A debug build (`make
+server`) reads them from the folder, so after `bun run build` the server shows the new build
+without building again; before the app is built it serves the API alone. During development the
+dev server (`bun run dev`) is quicker, as it reloads on every change.
+
+The page is `no-cache` and its files under `assets/`, named after their contents, are kept a year.
+A path under `/api` the API does not answer is `404`, never the page. The page carries a
+Content-Security-Policy: the build's scripts and its inline one by its hash, requests to this host
+alone, and no page may frame it. An app that loads from another host (a map's tiles) names it in
+`web::policy`.
+
 ## Commands
 
 `make help` lists them. The binary, `app-name`, has these:
