@@ -33,8 +33,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.3.0", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.3.0" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.4.0", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.4.0" }
 ```
 
 To try a change to the crates in a product before it is tagged, point Cargo at a checkout:
@@ -45,8 +45,17 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is:
-`"@winterop-com/sokkel-api": "0.3.0"`, with the `@winterop-com` scope pointed at
+`"@winterop-com/sokkel-api": "0.4.0"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
+
+## Upgrading to 0.4.0
+
+`@winterop-com/sokkel-api` can hold a session a server keeps in an `HttpOnly` cookie, with no
+token in the page (its README, "A session in a cookie"). One thing changes:
+
+- **`Session.token` is optional.** Code that reads `session.token` as a `string` now sees
+  `string | undefined`: pass it on as `session?.token ?? null`, as the template does, or give the
+  client `cookieSession` and keep no token. The crates are as they were.
 
 ## Upgrading to 0.3.0
 
