@@ -2,7 +2,7 @@
 //! linked to the request that started it.
 //!
 //! ```sh
-//! cargo run -p sokkel-telemetry --example server
+//! cargo run -p sokkel-telemetry --example http_spans
 //! curl -s http://127.0.0.1:3080/items/7
 //! curl -s -X POST http://127.0.0.1:3080/reports   # starts work in the background
 //! curl -s http://127.0.0.1:3080/broken            # a 500: its span is marked failed
@@ -23,13 +23,13 @@ use sokkel_telemetry::http::{HttpLayer, HttpMetrics};
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let telemetry = sokkel_telemetry::init(
-        Config::new("server-example")
+        Config::new("http-spans-example")
             .with_version(env!("CARGO_PKG_VERSION"))
-            .with_default_log_filter("server=info,warn")
-            .with_default_export_filter("server=info,warn"),
+            .with_default_log_filter("http_spans=info,warn")
+            .with_default_export_filter("http_spans=info,warn"),
     );
 
-    let metrics = HttpMetrics::new(&opentelemetry::global::meter("server-example"));
+    let metrics = HttpMetrics::new(&opentelemetry::global::meter("http-spans-example"));
     let app = Router::new()
         .route("/items/{id}", get(item))
         .route("/reports", post(report))

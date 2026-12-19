@@ -14,7 +14,7 @@
 //! - [Features](#features)
 //!
 //! Runnable programs are in the crate's `examples/` directory: `export`
-//! (`cargo run --example export`) and `server`.
+//! (`cargo run --example export`) and `http_spans`.
 //!
 //! # Quick start
 //!

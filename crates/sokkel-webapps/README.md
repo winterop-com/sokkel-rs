@@ -186,7 +186,7 @@ Runnable programs in [`examples/`](examples):
 
 | Example | Shows |
 |---|---|
-| `server` | An API and an embedded build on one address, behind the cross-site guard; `cargo run -p sokkel-webapps --example server` |
+| `embedded` | An API and an embedded build on one address, behind the cross-site guard; `cargo run -p sokkel-webapps --example embedded` |
 | `hosts` | A shop at `/` and an admin app on a host of its own, and what a few requests get; `cargo run -p sokkel-webapps --example hosts` |
 
 ## Features and dependencies

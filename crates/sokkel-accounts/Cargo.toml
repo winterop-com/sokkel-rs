@@ -63,7 +63,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"]
 tower = { version = "0.5", features = ["util"] }
 
 [[example]]
-name = "server"
+name = "sign_in"
 required-features = ["postgres", "axum"]
 
 [[test]]

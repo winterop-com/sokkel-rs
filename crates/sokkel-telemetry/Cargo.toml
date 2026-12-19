@@ -47,7 +47,7 @@ axum.workspace = true
 workspace = true
 
 [[example]]
-name = "server"
+name = "http_spans"
 required-features = ["axum", "tokio"]
 
 [[test]]
