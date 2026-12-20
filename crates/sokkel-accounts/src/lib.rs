@@ -8,7 +8,9 @@
 //! application's own role type, and the setup code of a first-run claim.
 //! With the `postgres` feature the crate keeps accounts and sessions in
 //! its own tables and runs the flows on them; with the `axum` feature a
-//! handler takes the signed-in account as an extractor.
+//! handler takes the signed-in account as an extractor; with the
+//! `access-tokens` feature one service issues short-lived signed access
+//! tokens that other services check without storage.
 //!
 //! - [Quick start](#quick-start)
 //! - [Emails](#emails)
@@ -20,15 +22,19 @@
 //! - [Storage in Postgres](#storage-in-postgres)
 //! - [Axum](#axum)
 //! - [Cookies and cross-site requests](#cookies-and-cross-site-requests)
+//! - [Access tokens](#access-tokens)
 //! - [Security notes](#security-notes)
 //! - [Features](#features)
 //! - [Not included](#not-included)
 //!
 //! Runnable programs are in the crate's `examples/` directory:
-//! `cargo run --example rules` (no database) and `cargo run --example
+//! `cargo run --example rules` (no database), `cargo run --example
 //! sign_in` (an axum server with sign-up, sign-in, a protected route and
 //! the lockout, with `DATABASE_URL` pointing at a database it may create
-//! tables in).
+//! tables in), and, with `--features access-tokens`, `access_tokens` (a
+//! central and a regional service exchanging and taking access tokens,
+//! and a key rotated) and `access_keys` (a new signing key, or the public
+//! key of the one in use).
 //!
 //! # Quick start
 //!
@@ -165,7 +171,9 @@
 //! Bearer <token>` or in a cookie. The client gets it once; storage keeps
 //! only its [`TokenHash`] (SHA-256), and finds the session by it. Signing
 //! out deletes the session, at once: there is no signed token to wait out,
-//! as there would be with a JWT.
+//! as there would be with a JWT. (The [access tokens](#access-tokens) of
+//! the `access-tokens` feature are such signed tokens, and last minutes
+//! for that reason.)
 //!
 //! A [`SessionPolicy`] says how long a session lasts: it lapses after an
 //! idle time unused (30 days by default), each use renewing it (sliding
@@ -461,6 +469,152 @@
 //! }
 //! ```
 //!
+//! # Access tokens
+//!
+//! An application split into one central service (accounts, sign-in,
+//! sessions) and several services each with a database of its own needs
+//! those services to know who is signed in without asking the central one
+//! on each request. The `access-tokens` feature adds [`access`]:
+//!
+//! - The central service's [`access::Issuer`] holds an Ed25519
+//!   [`SigningKey`](access::SigningKey) (from the environment or a secret
+//!   store) and a list of the audiences (services) it issues for. It turns
+//!   a signed-in session into an [`AccessToken`](access::AccessToken) for
+//!   one audience, good for a few minutes: 5 by default, at most 60.
+//! - The token is a compact JWS signed with EdDSA: a header naming the key
+//!   (`kid`), and claims naming the account (`sub`), its email, display
+//!   name and roles, the issuer (`iss`), the audience (`aud`), and when it
+//!   was issued and expires (`iat`, `nbf`, `exp`).
+//! - Each other service's [`access::Verifier`] holds the issuer's public
+//!   keys, by key id, and checks a token's signature, issuer, audience and
+//!   times with no storage and no call to the central service. It answers
+//!   the token's [`Claims`](access::Claims), or a
+//!   [`VerifyError`](access::VerifyError) naming the check that failed.
+//!
+//! With `axum`, [`SignedIn`](axum::SignedIn) takes an access token sent
+//! as `Authorization: Bearer <token>` the same way as a session, when the
+//! state's [`Authenticator::access_token`](axum::Authenticator::access_token)
+//! checks it; the handler gets the account and checks roles as before. A
+//! state takes:
+//!
+//! - **sessions only**: `access_token` left out, as every state written
+//!   before it;
+//! - **access tokens only**: `authenticate` answers `Ok(None)`, and
+//!   `access_token` asks the verifier; a service with no accounts of its
+//!   own;
+//! - **both**: each does its part, and a bearer token shaped as a JWS
+//!   (three parts, two dots, which a session token never is) goes to
+//!   `access_token`.
+//!
+//! On the central service, the [`exchange`](axum::exchange) handler
+//! trades the request's session (a bearer session token or the cookie) for
+//! a token for the audience the body names, refusing an audience the
+//! issuer does not know (`400 unknown_audience`), a request without a
+//! session (`401`), and one signed in by an access token, so a token
+//! cannot buy a newer one.
+//!
+//! ```
+//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+//! # enum Access { Member, Admin }
+//! # impl sokkel_accounts::Role for Access {
+//! #     const ALL: &'static [Access] = &[Access::Member, Access::Admin];
+//! #     fn name(self) -> &'static str { match self { Access::Member => "member", Access::Admin => "admin" } }
+//! # }
+//! use std::sync::Arc;
+//!
+//! use axum::{Router, routing::{get, post}};
+//! use sokkel_accounts::access::{
+//!     Claims, Issuer, KeyError, PUBLIC_KEYS_VAR, PublicKey, SIGNING_KEY_VAR, SigningKey, Subject,
+//!     Verifier, VerifyError,
+//! };
+//! use sokkel_accounts::axum::{Authenticator, Exchange, SignedIn, exchange};
+//! use sokkel_accounts::postgres::{Accounts, Caller};
+//! use sokkel_problems::Problem;
+//!
+//! // The central service: sessions, and the issuer.
+//! #[derive(Clone)]
+//! struct Central {
+//!     accounts: Accounts<Access>,
+//!     issuer: Arc<Issuer>,
+//! }
+//!
+//! impl Authenticator for Central {
+//!     type Account = Caller<Access>;
+//!
+//!     async fn authenticate(&self, token: &str) -> Result<Option<Caller<Access>>, Problem> {
+//!         Ok(self.accounts.authenticate(token).await?)
+//!     }
+//! }
+//!
+//! impl Exchange for Central {
+//!     type Role = Access;
+//!
+//!     fn issuer(&self) -> &Issuer {
+//!         &self.issuer
+//!     }
+//!
+//!     async fn subject(&self, caller: &Caller<Access>) -> Result<Option<Subject<Access>>, Problem> {
+//!         let account = self.accounts.account(caller.account).await?;
+//!         Ok(account.map(Subject::from)) // .with_name(..) from the application's tables
+//!     }
+//! }
+//!
+//! fn central(accounts: Accounts<Access>) -> Result<Router, KeyError> {
+//!     let key = SigningKey::from_env(SIGNING_KEY_VAR)?;
+//!     let issuer = Issuer::new(key, "https://accounts.example.org", ["orders-eu", "orders-us"]);
+//!     Ok(Router::new()
+//!         .route("/access-token", post(exchange::<Central>))
+//!         .with_state(Central { accounts, issuer: Arc::new(issuer) }))
+//! }
+//!
+//! // A regional service: its own database, no sessions, the public keys.
+//! #[derive(Clone)]
+//! struct Orders {
+//!     verifier: Arc<Verifier>,
+//! }
+//!
+//! impl Authenticator for Orders {
+//!     type Account = Claims<Access>;
+//!
+//!     async fn authenticate(&self, _session: &str) -> Result<Option<Claims<Access>>, Problem> {
+//!         Ok(None) // no sessions here
+//!     }
+//!
+//!     fn access_token(&self, token: &str) -> Option<Result<Claims<Access>, VerifyError>> {
+//!         Some(self.verifier.verify(token))
+//!     }
+//! }
+//!
+//! async fn my_orders(signed_in: SignedIn<Claims<Access>>) -> Result<String, Problem> {
+//!     signed_in.account.require(Access::Member)?;
+//!     Ok(format!("the orders of {}", signed_in.account.email))
+//! }
+//!
+//! fn orders() -> Result<Router, KeyError> {
+//!     let keys = PublicKey::list_from_env(PUBLIC_KEYS_VAR)?;
+//!     let verifier = Verifier::new("https://accounts.example.org", "orders-eu").with_keys(keys);
+//!     Ok(Router::new()
+//!         .route("/orders", get(my_orders))
+//!         .with_state(Orders { verifier: Arc::new(verifier) }))
+//! }
+//! ```
+//!
+//! **Signing out** ends the session at once, but a token issued before
+//! lives until it expires: nothing recalls it, as no service asks the
+//! central one. Keep lifetimes to a few minutes, so a signed-out client,
+//! or an account whose roles were taken, loses access within them; a
+//! client asks for a new token when it gets `401 token_expired`.
+//!
+//! **Keys** come from the environment (`ACCESS_TOKEN_SIGNING_KEY` on the
+//! central service, `ACCESS_TOKEN_PUBLIC_KEYS` on the others, by
+//! convention: [`access::SIGNING_KEY_VAR`], [`access::PUBLIC_KEYS_VAR`])
+//! or a secret store, as base64url text, never from a file in a
+//! repository. `cargo run -p sokkel-accounts --example access_keys
+//! --features access-tokens` makes a key and prints it with its public key
+//! and key id. **To rotate** it: add the new public key to every verifier,
+//! switch the issuer to the new key, and remove the old public key once
+//! the last token it signed has expired (at most an hour later).
+//!
 //! # Security notes
 //!
 //! - **Passwords** are hashed with argon2id (by default 64 MiB, three
@@ -488,11 +642,22 @@
 //!   guessed from it.
 //! - **Setup codes** (60 bits) are compared in constant time and are
 //!   guarded by the lockout.
+//! - **Access tokens** are signed with Ed25519 (`ed25519-dalek`, strict
+//!   verification: no malleable signatures, no weak keys); a verifier
+//!   accepts `EdDSA` and nothing else, so `none` and `HS256` (keyed with
+//!   the public key) are refused before any key is used, and it reads the
+//!   claims only once the signature holds. Tokens over 4 KiB are not read.
+//!   The signing key prints as `hidden`, is zeroed when dropped, and never
+//!   leaves the issuing service; a verifier holds public keys only, so a
+//!   regional service that is broken into cannot mint tokens. A token is
+//!   good until it expires, whatever happens to the session: see
+//!   [access tokens](#access-tokens).
 //! - **What is hashed:** passwords (argon2id) and session tokens
 //!   (SHA-256). **What is stored in the clear:** emails, role names,
 //!   session labels and times.
 //! - **What is logged:** nothing by this crate. [`Password`],
-//!   [`SessionToken`] and [`SetupCode`] print as `hidden` with `Debug` and
+//!   [`SessionToken`] and [`SetupCode`] (and, with `access-tokens`, the
+//!   signing key and access tokens) print as `hidden` with `Debug` and
 //!   have no `Display`, so they do not reach a log by accident. A server
 //!   error converted to a problem logs its cause (a database error), which
 //!   holds no password or token: queries bind them as parameters, which
@@ -514,8 +679,9 @@
 //! |---|---|---|
 //! | `postgres` | yes | [`postgres`]: the tables, their migrations and the flows on them (sqlx, tokio, uuid) |
 //! | `axum` | yes | [`axum`]: the [`SignedIn`](axum::SignedIn) extractor, the [`SessionCookie`](axum::SessionCookie), the [`CrossSiteGuard`](axum::CrossSiteGuard) layer, and problems for the flows' errors (axum, sokkel-problems, tower) |
+//! | `access-tokens` | no | `access`: the issuer, the verifier and the keys of signed access tokens; with `axum`, access tokens in [`SignedIn`](axum::SignedIn) and the `exchange` handler (ed25519-dalek, base64, serde_json, uuid) |
 //!
-//! Without either, the crate is the rules alone, with no I/O.
+//! Without any, the crate is the rules alone, with no I/O.
 //!
 //! # Not included
 //!
@@ -526,9 +692,17 @@
 //! - **A list of an account's sessions** to end one by one.
 //! - **Multi-factor sign-in**, passkeys and sign-in with other providers.
 //! - **A lockout shared between processes** (in the database or a cache).
+//! - **Recalling an access token** before it expires (a list of revoked
+//!   tokens every service would have to ask), refresh tokens, and a JWKS
+//!   endpoint publishing the public keys: they are handed to the services
+//!   as settings.
 
 #![warn(missing_docs)]
 
+#[cfg(feature = "access-tokens")]
+pub mod access;
+#[cfg(any(feature = "postgres", feature = "access-tokens"))]
+mod account_id;
 #[cfg(feature = "axum")]
 pub mod axum;
 mod email;
@@ -544,6 +718,8 @@ mod setup;
 #[doc(hidden)]
 pub mod doc_support;
 
+#[cfg(any(feature = "postgres", feature = "access-tokens"))]
+pub use account_id::AccountId;
 pub use email::{Email, EmailError};
 pub use lockout::{Lockout, LockoutPolicy};
 pub use password::{

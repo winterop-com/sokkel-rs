@@ -1,7 +1,7 @@
 [package]
 name = "sokkel-accounts"
 version.workspace = true
-description = "Accounts for HTTP services: normalized emails, password rules and argon2id hashing, opaque sessions stored hashed, sign-in lockout, app-defined roles and a first-run claim, with Postgres storage and an axum extractor"
+description = "Accounts for HTTP services: normalized emails, password rules and argon2id hashing, opaque sessions stored hashed, sign-in lockout, app-defined roles, a first-run claim and short-lived signed access tokens, with Postgres storage and an axum extractor"
 keywords = ["accounts", "authentication", "sessions", "argon2", "axum"]
 categories = ["authentication", "web-programming::http-server", "database"]
 readme = "README.md"
@@ -19,6 +19,12 @@ postgres = ["dep:sqlx", "dep:tokio", "dep:uuid", "chrono/clock"]
 # refusing with sokkel-problems' `Problem`; the session cookie's headers;
 # a layer guarding against requests another site causes.
 axum = ["dep:axum", "dep:sokkel-problems", "dep:tower"]
+# Short-lived signed access tokens (a JWS signed with Ed25519): an issuer
+# on the service that keeps the accounts, a verifier on services that only
+# need to know who is signed in, without storage. With `axum`, the
+# extractor takes them as bearer tokens and a handler exchanges a session
+# for one.
+access-tokens = ["dep:ed25519-dalek", "dep:base64", "dep:serde_json", "dep:uuid", "chrono/clock", "axum?/json"]
 
 [dependencies]
 # Password hashing: argon2id in the PHC string format, which records its
@@ -38,6 +44,17 @@ subtle = "2"
 # The error types' messages.
 thiserror = "2"
 
+# With `access-tokens`: Ed25519 signatures (dalek-cryptography's, constant
+# time, the signing key zeroed on drop; `verify_strict` refuses malleable
+# signatures and weak keys). A JWS of one algorithm is a few lines of
+# base64url and JSON, so no JWT library: the format, and every check, is
+# this crate's own, and nothing but EdDSA can be accepted.
+ed25519-dalek = { version = "3", optional = true }
+# With `access-tokens`: the JWS's base64url parts, and keys as text.
+base64 = { version = "0.23", optional = true }
+# With `access-tokens`: the JWS's header and claims.
+serde_json = { version = "1", optional = true }
+
 # With `axum`: the extractor and its rejections.
 axum = { version = "0.8", default-features = false, optional = true }
 sokkel-problems = { path = "../sokkel-problems", optional = true }
@@ -48,7 +65,7 @@ tower = { workspace = true, optional = true }
 # With `postgres`: queries and the migrations, without TLS or macros of its
 # own (the application chooses its TLS); hashing off the async threads,
 # a semaphore limiting how many hashes run at once; account ids (v7,
-# ordered by time).
+# ordered by time; with `access-tokens`, a token's subject).
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "uuid", "chrono"], optional = true }
 tokio = { version = "1", features = ["rt", "sync"], optional = true }
 uuid = { version = "1", features = ["v7", "serde"], optional = true }
@@ -66,6 +83,14 @@ tower = { version = "0.5", features = ["util"] }
 name = "sign_in"
 required-features = ["postgres", "axum"]
 
+[[example]]
+name = "access_keys"
+required-features = ["access-tokens"]
+
+[[example]]
+name = "access_tokens"
+required-features = ["axum", "access-tokens"]
+
 [[test]]
 name = "postgres"
 required-features = ["postgres"]
@@ -77,6 +102,18 @@ required-features = ["axum"]
 [[test]]
 name = "guard"
 required-features = ["axum"]
+
+[[test]]
+name = "access"
+required-features = ["access-tokens"]
+
+[[test]]
+name = "access_axum"
+required-features = ["axum", "access-tokens"]
+
+[[test]]
+name = "exchange"
+required-features = ["postgres", "axum", "access-tokens"]
 
 [lints]
 workspace = true

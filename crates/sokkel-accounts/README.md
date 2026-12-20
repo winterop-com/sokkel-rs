@@ -8,13 +8,15 @@ type, and a first-run claim with a setup code. With the `postgres` feature
 it keeps accounts and sessions in its own tables; with the `axum` feature a
 handler takes the signed-in account as an extractor, a session can ride on
 an `HttpOnly` cookie, and a layer guards against requests another site
-causes.
+causes. With the `access-tokens` feature, one service issues short-lived
+signed access tokens that other services check without storage.
 
 - [Quick start](#quick-start)
 - [What it does](#what-it-does)
 - [The tables](#the-tables)
 - [Axum](#axum)
 - [Cookies and cross-site requests](#cookies-and-cross-site-requests)
+- [Access tokens](#access-tokens)
 - [Security notes](#security-notes)
 - [Examples](#examples)
 - [Features and dependencies](#features-and-dependencies)
@@ -90,6 +92,9 @@ async fn start(pool: sqlx::PgPool) -> Result<(), Error> {
   `SessionPolicy` ends one after an idle time (30 days by default), each
   use renewing it, and optionally at a maximum age. Signing out deletes it
   at once; signing out everywhere deletes all of an account's.
+- **Access tokens** (`access-tokens`): Ed25519-signed tokens (a compact
+  JWS) that one service issues from a session and others verify with its
+  public keys alone, for a few minutes each.
 - **The lockout** counts wrong passwords per normalized email: 5 within 15
   minutes (both parameters) lock that email until the oldest of them is
   15 minutes old, whatever the password. A success clears the count.
@@ -208,6 +213,72 @@ of routes that read the cookie.** A proxy in front, a development server's
 included, must pass `Host` on as the browser sent it, or WebSocket
 handshakes are refused.
 
+## Access tokens
+
+For an application split into one central service (accounts, sign-in,
+sessions) and several services with databases of their own, which must
+know who is signed in without asking the central one on each request. The
+`access-tokens` feature (off by default) adds the `access` module:
+
+```toml
+# The central service
+sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.0", features = ["access-tokens"] }
+# A service that only checks tokens: no Postgres from this crate
+sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.0", default-features = false, features = ["axum", "access-tokens"] }
+```
+
+- **The token** is a compact JWS signed with EdDSA (Ed25519). Header:
+  `{"alg":"EdDSA","typ":"at+jwt","kid":"<key id>"}`, the key id being the
+  key's RFC 7638 thumbprint. Claims: `iss`, `sub` (the account id), `aud`,
+  `iat`, `nbf`, `exp`, `email`, `name` (if any) and `roles` (role names,
+  if any).
+- **`Issuer`** (central): an Ed25519 `SigningKey`, the issuer's name, and
+  the audiences it issues for; `issue(&subject, audience, minutes)` refuses
+  any other audience. A token lasts 1 to 60 minutes (`Issuer::MAX_MINUTES`);
+  the exchange gives 5 (`Issuer::DEFAULT_MINUTES`) unless asked otherwise.
+- **`Verifier`** (every other service): the issuer's public keys by key
+  id, the expected issuer and its own audience, and a leeway for clocks
+  (30 seconds by default). `verify::<Role>(token)` checks the length (at
+  most 4 KiB), the form, that the algorithm is EdDSA (`none`, `HS256` and
+  the rest are refused), the signature with the key `kid` names, the
+  issuer, the audience, expiry and not-before, and answers the `Claims` or
+  a `VerifyError` naming the check that failed. Role names the service's
+  role type does not know are left out.
+- **Axum:** `SignedIn` takes an access token sent as `Authorization:
+  Bearer` the same way as a session, when the state implements
+  `Authenticator::access_token` (`Some(self.verifier.verify(token))`):
+  no database on that path. A state takes sessions only (as before),
+  tokens only (`authenticate` answers `Ok(None)`), or both (a bearer
+  token shaped as a JWS goes to the verifier). `Claims::require(role)`
+  answers `403` as `Caller::require` does; an expired token is `401
+  token_expired`, any other refusal `401 unauthorized`.
+- **Exchange:** on the central service, `post(exchange::<State>)` trades
+  the request's session (bearer session token or cookie) for a token: the
+  body is `{"audience": "orders-eu", "minutes": 5}` (`minutes` optional),
+  the answer `{"access_token", "token_type": "Bearer", "expires_in"}`. The
+  state implements `Exchange` (the issuer, and the `Subject` for a
+  signed-in account: its id, email, name and roles). An unknown audience
+  is `400 unknown_audience`, no session `401`, and a request signed in by
+  an access token `401`: a token cannot buy a newer one.
+
+**Signing out** ends the session at once, but a token already issued is
+good until it expires: keep lifetimes to a few minutes, and have clients
+ask for a new token on `401 token_expired`.
+
+**Keys** come from the environment or a secret store as base64url text,
+never from a file in a repository: `SigningKey::from_env(SIGNING_KEY_VAR)`
+(`ACCESS_TOKEN_SIGNING_KEY`) on the central service,
+`PublicKey::list_from_env(PUBLIC_KEYS_VAR)` (`ACCESS_TOKEN_PUBLIC_KEYS`,
+comma separated) on the others, or `from_base64` on text a settings loader
+read. `cargo run -p sokkel-accounts --example access_keys --features
+access-tokens` makes a key and prints it with its public key and key id
+(with `ACCESS_TOKEN_SIGNING_KEY` set, only the public key and id).
+
+**Rotating the key:** add the new public key to every verifier (beside
+the old one), switch the issuer to the new signing key, and once the last
+token signed with the old key has expired (at most an hour), remove the
+old public key.
+
 ## Security notes
 
 - Passwords: argon2id (by default 64 MiB, 3 passes, 1 lane, above OWASP's
@@ -225,6 +296,11 @@ handshakes are refused.
   no secret is compared byte by byte and a copy of the database holds no
   working token.
 - Setup codes: 60 bits, compared in constant time, guarded by the lockout.
+- Access tokens: Ed25519 with strict verification (no malleable
+  signatures, no weak keys); only `EdDSA` is accepted, the claims are read
+  only after the signature holds, and tokens over 4 KiB are not read. The
+  signing key stays on the issuing service (zeroed when dropped, `hidden`
+  in `Debug`); verifiers hold public keys only.
 - Nothing is logged by this crate. `Password`, `SessionToken` and
   `SetupCode` print as `hidden` and have no `Display`. Never log a
   request's `Authorization` or `Cookie` header or a sign-in's body.
@@ -239,6 +315,13 @@ handshakes are refused.
   sign-in, sign-out, a route for signed-in accounts, an admin-only route
   and the lockout (with `Retry-After`). Needs `DATABASE_URL`;
   `-- check` runs every route once in-process and exits.
+- `cargo run --example access_tokens --features access-tokens`: a central
+  and a regional service in one process, a session exchanged for an
+  access token the regional one takes without storage, an unknown
+  audience refused, and the key rotated. No database.
+- `cargo run --example access_keys --features access-tokens`: a new
+  signing key with its public key and key id, or the public key and id of
+  the one in `ACCESS_TOKEN_SIGNING_KEY`.
 
 ## Features and dependencies
 
@@ -246,6 +329,7 @@ handshakes are refused.
 |---|---|---|
 | `postgres` | yes | the tables, migrations and flows (sqlx, tokio, uuid) |
 | `axum` | yes | the extractor, the session cookie, the cross-site guard and problems for the errors (axum, sokkel-problems, tower) |
+| `access-tokens` | no | the access tokens' issuer, verifier and keys; with `axum`, tokens in the extractor and the exchange handler (ed25519-dalek, base64, serde_json, uuid) |
 
 The core needs argon2 (hashing), sha2 (token hashes), rand (salts, tokens,
 codes), subtle (constant-time comparison), chrono (session times), serde
@@ -255,5 +339,7 @@ and thiserror. Without features it does no I/O.
 
 Changing or resetting a password and verifying an email (they need mail
 and a token flow of their own), disabling an account, listing an
-account's sessions, multi-factor sign-in and passkeys, and a lockout
-shared between processes.
+account's sessions, multi-factor sign-in and passkeys, a lockout
+shared between processes, and, for access tokens, recalling one before it
+expires, refresh tokens and a JWKS endpoint (the public keys are
+settings).
