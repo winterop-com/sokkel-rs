@@ -34,8 +34,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.6.0", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.6.0" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.0", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.0" }
 ```
 
 To try a change to the crates in a product before it is tagged, point Cargo at a checkout:
@@ -46,15 +46,19 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is:
-`"@winterop-com/sokkel-api": "0.6.0"`, with the `@winterop-com` scope pointed at
+`"@winterop-com/sokkel-api": "0.7.0"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
-## Unreleased
+## Upgrading to 0.7.0
 
-`sokkel-accounts` gains short-lived signed access tokens, behind a new feature, `access-tokens`
-(off by default), for an application split into one central service that keeps the accounts and
-several services, each with its own database, that need to know who is signed in without asking
-it. Nothing for an app to change unless it wants them.
+A new feature, and nothing for an app to change: `sokkel-accounts` can issue and check short-lived
+signed access tokens, behind `access-tokens` (off by default), and three examples are renamed. A
+state that implements `Authenticator` itself compiles as before. The template and
+`@winterop-com/sokkel-api` are as they were.
+
+The access tokens are for an application split into one central service that keeps the accounts
+and several services, each with its own database, that need to know who is signed in without
+asking it.
 
 - **The token** is a compact JWS signed with EdDSA (Ed25519, `ed25519-dalek`): a `kid` header
   (the key's RFC 7638 thumbprint), and the account (`sub`), its email, display name and roles, the
