@@ -13,7 +13,7 @@ template that starts a new product on them. The front half is
 | [`sokkel-problems`](crates/sokkel-problems) | HTTP API errors as RFC 9457 problem details: a status, a stable code to branch on, a message, field errors; axum responses and an OpenAPI schema |
 | [`sokkel-money`](crates/sokkel-money) | Money as integer minor units of an ISO 4217 currency: arithmetic that refuses mixed currencies, splits that add up, basis points, decimals |
 | [`sokkel-ledger`](crates/sokkel-ledger) | Double-entry books on sokkel-money: accounts the program names, entries that cannot be built unbalanced, balances, statements and reversals, with Postgres storage |
-| [`sokkel-accounts`](crates/sokkel-accounts) | Accounts: normalized emails, password rules and argon2id hashing, opaque sessions stored hashed, sign-in lockout, app-defined roles and a first-run claim, with Postgres storage and an axum extractor |
+| [`sokkel-accounts`](crates/sokkel-accounts) | Accounts: normalized emails, password rules and argon2id hashing, opaque sessions stored hashed, sign-in lockout, app-defined roles, a first-run claim and short-lived signed access tokens for other services, with Postgres storage and an axum extractor |
 | [`sokkel-telemetry`](crates/sokkel-telemetry) | Logs, traces and metrics set up once: a log on stderr, and OpenTelemetry over OTLP when an endpoint is set, with an axum layer |
 | [`sokkel-live`](crates/sokkel-live) | Live updates for web clients: topics, a hub that fans messages out through bounded buffers, a relay between servers (Postgres `LISTEN`/`NOTIFY`), a JSON envelope, and an axum WebSocket handler with heartbeats and close codes |
 | [`sokkel-roads`](crates/sokkel-roads) | Street graphs from OpenStreetMap: shortest and fastest routes by A*, snapping to streets, street names, a compact file format, and an Overpass fetcher |
@@ -50,6 +50,34 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 `https://npm.pkg.github.com`.
 
 ## Unreleased
+
+`sokkel-accounts` gains short-lived signed access tokens, behind a new feature, `access-tokens`
+(off by default), for an application split into one central service that keeps the accounts and
+several services, each with its own database, that need to know who is signed in without asking
+it. Nothing for an app to change unless it wants them.
+
+- **The token** is a compact JWS signed with EdDSA (Ed25519, `ed25519-dalek`): a `kid` header
+  (the key's RFC 7638 thumbprint), and the account (`sub`), its email, display name and roles, the
+  issuer, the audience, and when it was issued and expires.
+- **`access::Issuer`**, on the central service, signs one from a signed-in session for an
+  audience on its list, for 1 to 60 minutes (5 by default in the exchange). Its key comes from
+  the environment (`ACCESS_TOKEN_SIGNING_KEY` by convention) or a secret store;
+  `cargo run -p sokkel-accounts --example access_keys --features access-tokens` makes one.
+- **`access::Verifier`**, on every other service, holds the public keys by key id
+  (`ACCESS_TOKEN_PUBLIC_KEYS`, several for rotation) and checks the algorithm (EdDSA only), the
+  signature, the issuer, the audience, expiry and not-before, answering the claims or a
+  `VerifyError` naming the check that failed. No storage, no call to the central service.
+- **Axum:** `SignedIn` takes an access token as `Authorization: Bearer` when the state's
+  `Authenticator::access_token` (new, none by default) checks it, so a handler takes the account
+  the same way as with a session; a state takes sessions, tokens or both. `SignedIn` has
+  `is_access_token`. The `exchange` handler, on the central service, trades a session for a token
+  (`400 unknown_audience` for an audience the issuer does not know, `401` without a session).
+- `AccountId` is now also `sokkel_accounts::AccountId` (still `postgres::AccountId`), as a token
+  names the account without the `postgres` feature.
+
+Signing out ends a session at once, but a token lives until it expires: keep lifetimes to a few
+minutes. To rotate the key, add the new public key to every verifier, switch the issuer, then
+remove the old key. The template is one service and does not use them.
 
 Three examples are renamed, so no two crates build an example of the same name: `sokkel-accounts`'
 `server` is now `sign_in`, `sokkel-telemetry`'s is `http_spans` and `sokkel-webapps`' is

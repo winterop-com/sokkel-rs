@@ -3,7 +3,9 @@
 //!
 //! A handler that takes [`SignedIn`] runs only for a request with a live
 //! session: its token read from `Authorization: Bearer <token>`, or from a
-//! cookie, and looked up by the server state's [`Authenticator`]. Any
+//! cookie, and looked up by the server state's [`Authenticator`]; or, with
+//! the `access-tokens` feature, a signed access token as the bearer token,
+//! checked by the state's verifier without storage. Any
 //! other request is answered `401 unauthorized` as a
 //! [`Problem`]. [`SessionCookie`] says which cookie a request's session is
 //! in and makes the headers that set and end it; [`CrossSiteGuard`] is the
@@ -12,9 +14,13 @@
 //! [cookies and cross-site requests](crate#cookies-and-cross-site-requests).
 
 mod cookie;
+#[cfg(feature = "access-tokens")]
+mod exchange;
 mod guard;
 
 pub use cookie::{SameSite, Secure, SessionCookie, SetCookie};
+#[cfg(feature = "access-tokens")]
+pub use exchange::{Exchange, ExchangeRequest, ExchangeResponse, exchange};
 pub use guard::{CrossSiteGuard, CrossSiteService, from_another_site, host_allowed, same_origin};
 
 use std::future::Future;
@@ -29,6 +35,13 @@ use crate::SessionToken;
 
 /// What turns a session token into the account behind it: implemented by
 /// the server's state, so [`SignedIn`] can extract it.
+///
+/// A state takes sessions, access tokens (the `access-tokens` feature), or
+/// both: [`authenticate`](Authenticator::authenticate) looks a session up,
+/// and `access_token`, which takes none by default, checks a signed
+/// access token without storage. A service that
+/// keeps no sessions answers `Ok(None)` from `authenticate`; see the
+/// [crate guide](crate#access-tokens).
 ///
 /// With the `postgres` feature,
 /// [`postgres::Accounts`](crate::postgres::Accounts) implements it, so a
@@ -68,8 +81,9 @@ pub trait Authenticator: Send + Sync {
     /// What a handler gets for a live session: who is asking.
     type Account: Send;
 
-    /// The account holding `token`, or none for a token that is unknown
-    /// or has ended. An error is the server's failure, answered as is.
+    /// The account holding the session `token`, or none for a token that
+    /// is unknown or has ended (and always none for a state that keeps no
+    /// sessions). An error is the server's failure, answered as is.
     fn authenticate(
         &self,
         token: &str,
@@ -124,6 +138,58 @@ pub trait Authenticator: Send + Sync {
     fn cookie_name(&self) -> Option<&str> {
         None
     }
+
+    /// The account a signed access token is about (the `access-tokens`
+    /// feature), or none when the state takes no access tokens, as by
+    /// default.
+    ///
+    /// [`SignedIn`] asks it for a bearer token shaped as a JWS (three
+    /// parts, two dots; a session token never is), and asks
+    /// [`authenticate`](Authenticator::authenticate) for any other. No
+    /// storage is involved: a [`Verifier`](crate::access::Verifier) checks
+    /// the token with the issuer's public keys. A refused token is `401`
+    /// (`token_expired` when it has expired, so the client gets a new one).
+    /// Access tokens are read from the `Authorization` header only, never
+    /// from a cookie.
+    ///
+    /// ```
+    /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    /// # enum Access { Member }
+    /// # impl sokkel_accounts::Role for Access {
+    /// #     const ALL: &'static [Access] = &[Access::Member];
+    /// #     fn name(self) -> &'static str { "member" }
+    /// # }
+    /// use sokkel_accounts::access::{Claims, Verifier, VerifyError};
+    /// use sokkel_accounts::axum::Authenticator;
+    /// use sokkel_problems::Problem;
+    ///
+    /// /// A service with a database of its own, and no sessions: who is
+    /// /// signed in comes from the access token alone.
+    /// #[derive(Clone)]
+    /// struct Orders {
+    ///     verifier: Verifier,
+    /// }
+    ///
+    /// impl Authenticator for Orders {
+    ///     type Account = Claims<Access>;
+    ///
+    ///     async fn authenticate(&self, _session: &str) -> Result<Option<Claims<Access>>, Problem> {
+    ///         Ok(None) // no sessions here
+    ///     }
+    ///
+    ///     fn access_token(&self, token: &str) -> Option<Result<Claims<Access>, VerifyError>> {
+    ///         Some(self.verifier.verify(token))
+    ///     }
+    /// }
+    /// ```
+    #[cfg(feature = "access-tokens")]
+    fn access_token(
+        &self,
+        token: &str,
+    ) -> Option<Result<Self::Account, crate::access::VerifyError>> {
+        let _ = token;
+        None
+    }
 }
 
 /// The signed-in account behind a request, and its session's token (to
@@ -136,7 +202,10 @@ pub trait Authenticator: Send + Sync {
 /// [`Authenticator`]. No token, or a token that is
 /// unknown or has ended, is refused with
 /// [`Problem::unauthorized`](sokkel_problems::Problem::unauthorized)
-/// (401, `unauthorized`).
+/// (401, `unauthorized`). A bearer access token goes to
+/// `Authenticator::access_token` instead, when the state takes them (the
+/// `access-tokens` feature), and the handler gets the account the same
+/// way.
 ///
 /// ```
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -171,11 +240,14 @@ pub struct SignedIn<A> {
     /// Who is asking, as the [`Authenticator`] gave it.
     pub account: A,
     token: SessionToken,
+    access: bool,
 }
 
 impl<A> SignedIn<A> {
     /// The session's token, as the request sent it: to sign this session
-    /// out.
+    /// out. For a request signed in by an access token, it is that token's
+    /// text, which names no session (see
+    /// [`is_access_token`](SignedIn::is_access_token)).
     ///
     /// ```
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -215,6 +287,22 @@ impl<A> SignedIn<A> {
     pub fn into_parts(self) -> (A, SessionToken) {
         (self.account, self.token)
     }
+
+    /// Whether the request was signed in by an access token (the
+    /// `access-tokens` feature) rather than a session: there is then no
+    /// session to sign out, and the `exchange` handler refuses it, so a
+    /// token cannot buy a newer one.
+    ///
+    /// ```
+    /// use sokkel_accounts::axum::SignedIn;
+    ///
+    /// fn by_session(signed_in: &SignedIn<u64>) -> bool {
+    ///     !signed_in.is_access_token()
+    /// }
+    /// ```
+    pub fn is_access_token(&self) -> bool {
+        self.access
+    }
 }
 
 impl<S> FromRequestParts<S> for SignedIn<S::Account>
@@ -225,6 +313,16 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Problem> {
         let headers = &parts.headers;
+        #[cfg(feature = "access-tokens")]
+        if let Some(bearer) = bearer_token(headers).filter(|t| crate::access::looks_like_jws(t))
+            && let Some(verified) = state.access_token(bearer)
+        {
+            return Ok(SignedIn {
+                account: verified?,
+                token: SessionToken::from(bearer),
+                access: true,
+            });
+        }
         let token = bearer_token(headers)
             .or_else(|| state.session_cookie().and_then(|c| c.token(headers)))
             .or_else(|| {
@@ -241,6 +339,7 @@ where
         Ok(SignedIn {
             account,
             token: SessionToken::from(token),
+            access: false,
         })
     }
 }
@@ -384,5 +483,88 @@ mod postgres {
             "{} Wait {minutes} {unit}.",
             detail.trim_end_matches(" Try again later.")
         )
+    }
+}
+
+#[cfg(feature = "access-tokens")]
+mod access {
+    use axum::http::StatusCode;
+    use sokkel_problems::Problem;
+
+    use crate::Role;
+    use crate::access::{Claims, IssueError, VerifyError};
+
+    impl<R: Role> Claims<R> {
+        /// [`Problem::forbidden`] (403, `forbidden`) unless the token's
+        /// roles allow what `role` may do.
+        ///
+        /// ```
+        /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        /// # enum Access { Member, Admin }
+        /// # impl sokkel_accounts::Role for Access {
+        /// #     const ALL: &'static [Access] = &[Access::Member, Access::Admin];
+        /// #     fn name(self) -> &'static str { match self { Access::Member => "member", Access::Admin => "admin" } }
+        /// # }
+        /// use sokkel_accounts::access::Claims;
+        /// use sokkel_accounts::axum::SignedIn;
+        /// use sokkel_problems::Problem;
+        ///
+        /// async fn admin_only(signed_in: SignedIn<Claims<Access>>) -> Result<&'static str, Problem> {
+        ///     signed_in.account.require(Access::Admin)?; // 403 otherwise
+        ///     Ok("welcome")
+        /// }
+        /// ```
+        pub fn require(&self, role: R) -> Result<(), Problem> {
+            if self.may(role) {
+                Ok(())
+            } else {
+                Err(Problem::forbidden())
+            }
+        }
+    }
+
+    /// `401`: `token_expired` for an expired token, so the client knows to
+    /// get a new one, and `unauthorized` for every other refusal, which
+    /// says no more about why.
+    ///
+    /// ```
+    /// use sokkel_accounts::access::VerifyError;
+    /// use sokkel_problems::Problem;
+    ///
+    /// let problem = Problem::from(VerifyError::Expired);
+    /// assert_eq!((problem.status().as_u16(), problem.code()), (401, "token_expired"));
+    /// assert_eq!(Problem::from(VerifyError::Signature).code(), "unauthorized");
+    /// ```
+    impl From<VerifyError> for Problem {
+        fn from(error: VerifyError) -> Problem {
+            match error {
+                VerifyError::Expired => {
+                    Problem::new(StatusCode::UNAUTHORIZED, "token_expired", error.to_string())
+                }
+                _ => Problem::unauthorized(),
+            }
+        }
+    }
+
+    /// The refusals as `400` with stable codes (`unknown_audience`,
+    /// `bad_lifetime`); the failures as `500 internal`, their cause logged
+    /// and not sent.
+    ///
+    /// ```
+    /// use sokkel_accounts::access::IssueError;
+    /// use sokkel_problems::Problem;
+    ///
+    /// let problem = Problem::from(IssueError::UnknownAudience("billing".into()));
+    /// assert_eq!((problem.status().as_u16(), problem.code()), (400, "unknown_audience"));
+    /// ```
+    impl From<IssueError> for Problem {
+        fn from(error: IssueError) -> Problem {
+            let detail = error.to_string();
+            match error {
+                IssueError::UnknownAudience(_) => Problem::bad_request("unknown_audience", detail),
+                IssueError::Lifetime(_) => Problem::bad_request("bad_lifetime", detail),
+                error => Problem::internal().with_cause(error),
+            }
+        }
     }
 }

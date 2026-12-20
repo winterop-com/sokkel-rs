@@ -14,11 +14,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use serde::{Deserialize, Serialize};
 use sqlx::{Connection, PgConnection, PgExecutor, PgPool};
 use thiserror::Error;
 use uuid::Uuid;
 
+pub use crate::AccountId;
 pub use migrate::{MIGRATIONS_TABLE, MIGRATOR};
 
 use tokio::sync::Semaphore;
@@ -27,50 +27,6 @@ use crate::{
     Email, HashError, HashingPolicy, Lockout, LockoutPolicy, PasswordError, PasswordRules, Role,
     RoleSet, SessionPolicy, SessionToken, SetupCode, session,
 };
-
-/// An account's id: a UUID v7, so ids sort by when they were made.
-///
-/// ```
-/// use sokkel_accounts::postgres::AccountId;
-/// use uuid::Uuid;
-///
-/// let id = AccountId::new(Uuid::nil());
-/// assert_eq!(id.to_string(), "00000000-0000-0000-0000-000000000000");
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct AccountId(Uuid);
-
-impl AccountId {
-    /// The account with this UUID.
-    ///
-    /// ```
-    /// use sokkel_accounts::postgres::AccountId;
-    ///
-    /// let id = AccountId::new(uuid::Uuid::max());
-    /// assert_eq!(id.uuid(), uuid::Uuid::max());
-    /// ```
-    pub const fn new(id: Uuid) -> AccountId {
-        AccountId(id)
-    }
-
-    /// The UUID.
-    ///
-    /// ```
-    /// use sokkel_accounts::postgres::AccountId;
-    ///
-    /// assert!(AccountId::new(uuid::Uuid::nil()).uuid().is_nil());
-    /// ```
-    pub const fn uuid(self) -> Uuid {
-        self.0
-    }
-}
-
-impl fmt::Display for AccountId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
 
 /// An account as stored: its id, email, roles and when it was made. Its
 /// password's hash stays in the database.
