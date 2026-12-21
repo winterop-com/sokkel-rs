@@ -34,8 +34,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.0", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.0" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.1", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.1" }
 ```
 
 To try a change to the crates in a product before it is tagged, point Cargo at a checkout:
@@ -46,13 +46,15 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is:
-`"@winterop-com/sokkel-api": "0.7.0"`, with the `@winterop-com` scope pointed at
+`"@winterop-com/sokkel-api": "0.7.1"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
-## Unreleased
+## Upgrading to 0.7.1
 
-`sokkel-accounts`' `CrossSiteGuard` can count origins on other sites as the server's own, and
-nothing changes for an app that does not ask for it: the list is empty by default.
+A patch to `sokkel-accounts`' cross-site guard, and nothing for an app to change:
+`CrossSiteGuard` can count origins on other sites as the server's own, with a list that is empty
+by default, so a guard built as before behaves as before. The template and
+`@winterop-com/sokkel-api` are as they were.
 
 - **`allowed_origins([...])`** is for a server whose API is called from its own apps' pages on
   other origins, which CORS lets in, with bearer tokens rather than cookies. A signed-out page
