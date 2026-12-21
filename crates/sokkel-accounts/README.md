@@ -200,6 +200,26 @@ let api = Router::new()
   same but serving no host for an empty list, for settings that must fail
   closed; and `same_origin_resources`
   (`Cross-Origin-Resource-Policy: same-origin` on every answer).
+- **`allowed_origins`** names origins on other sites whose requests count
+  as the server's own: its apps' pages elsewhere, which CORS lets call the
+  API, usually with a bearer token. A page there that is signed out has no
+  token to send, and its `POST` would be refused as from another site.
+  With its origin listed, it passes every check as a request from the
+  server's own site would, WebSocket handshakes included:
+
+  ```rust
+  let guard = CrossSiteGuard::new()
+      .allowed_origins(["https://app.example.com", "http://localhost:5173"])?;
+  ```
+
+  The match is exact on scheme, host and port, case ignored, with a
+  default port (80, 443) the same as none, so `https://app.example.com`
+  lets in neither `http://`, another port nor `www.app.example.com`. An
+  entry that is not an origin (a path, a wildcard, another scheme) is a
+  `BadOrigin` naming it. Only `Origin` is read, not `Referer`, and the host
+  list still applies. Empty, the default, counts none. **List only origins
+  you trust like your own pages**: a browser may send the server's cookies
+  with their requests too, as `SameSite` allows.
 - To be strict about the API alone, layer a strict guard on the API's
   router and a plain one around everything:
   `api.layer(guard.clone().strict(true))`, then

@@ -21,7 +21,9 @@ mod guard;
 pub use cookie::{SameSite, Secure, SessionCookie, SetCookie};
 #[cfg(feature = "access-tokens")]
 pub use exchange::{Exchange, ExchangeRequest, ExchangeResponse, exchange};
-pub use guard::{CrossSiteGuard, CrossSiteService, from_another_site, host_allowed, same_origin};
+pub use guard::{
+    BadOrigin, CrossSiteGuard, CrossSiteService, from_another_site, host_allowed, same_origin,
+};
 
 use std::future::Future;
 
