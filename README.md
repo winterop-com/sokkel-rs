@@ -49,6 +49,26 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 `"@winterop-com/sokkel-api": "0.7.0"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
+## Unreleased
+
+`sokkel-accounts`' `CrossSiteGuard` can count origins on other sites as the server's own, and
+nothing changes for an app that does not ask for it: the list is empty by default.
+
+- **`allowed_origins([...])`** is for a server whose API is called from its own apps' pages on
+  other origins, which CORS lets in, with bearer tokens rather than cookies. A signed-out page
+  there has no token to send, so its `POST` was refused as from another site (`403 cross_site`).
+  A request whose `Origin` is on the list now passes every check as one from the server's own
+  site would: writes, CORS preflights, WebSocket handshakes and `strict`. Only `Origin` is read,
+  not `Referer`, and `allowed_hosts` still applies.
+- **The match is exact** on scheme, host and port, case ignored, with a default port (80 for
+  `http`, 443 for `https`) the same as none: `https://app.example.com` lets in neither
+  `http://app.example.com`, `https://app.example.com:8443` nor `https://www.app.example.com`.
+- **It returns a `Result`**: an entry that is not an origin (a path, a wildcard, another scheme,
+  `null`) is refused when the guard is built, as a `BadOrigin` that names it.
+- **List only origins you trust like your own pages.** A browser may send the server's cookies
+  with their requests too, as `SameSite` allows (a sibling under the same domain gets a `Lax` or
+  `Strict` cookie), and a script injected into a listed page could act with them.
+
 ## Upgrading to 0.7.0
 
 A new feature, and nothing for an app to change: `sokkel-accounts` can issue and check short-lived

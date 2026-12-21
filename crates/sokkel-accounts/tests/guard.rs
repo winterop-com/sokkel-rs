@@ -566,3 +566,228 @@ async fn resources_are_kept_to_this_origin_when_asked() {
         "same-origin"
     );
 }
+
+/// A guard that counts the server's own app on another site as its own.
+fn with_own_app() -> CrossSiteGuard {
+    CrossSiteGuard::new()
+        .allowed_origins(["https://app.example.com", "http://localhost:5173"])
+        .unwrap()
+}
+
+/// A signed-out page's request, with neither a cookie nor a bearer token.
+fn signed_out(origin: &'static str, site: &'static str) -> Vec<(&'static str, &'static str)> {
+    vec![HOST, ("origin", origin), ("sec-fetch-site", site)]
+}
+
+#[tokio::test]
+async fn a_write_from_an_allowed_origin_passes() {
+    for (origin, site) in [
+        ("https://app.example.com", "cross-site"),
+        ("https://app.example.com", "same-site"),
+        ("http://localhost:5173", "cross-site"),
+    ] {
+        let answer = send(
+            app(with_own_app()),
+            Method::POST,
+            "/api/sign-in",
+            &signed_out(origin, site),
+        )
+        .await;
+        assert_eq!(
+            (answer.status, answer.body.as_str()),
+            (StatusCode::OK, "good"),
+            "{origin} {site}"
+        );
+    }
+    let without_fetch_metadata = send(
+        app(with_own_app()),
+        Method::POST,
+        "/api/whoami",
+        &[HOST, SESSION, CLIENT, ("origin", "https://app.example.com")],
+    )
+    .await;
+    assert_eq!(without_fetch_metadata.status, StatusCode::OK);
+    let preflight = send(
+        app(with_own_app()),
+        Method::OPTIONS,
+        "/api/sign-in",
+        &[
+            HOST,
+            ("origin", "https://app.example.com"),
+            ("sec-fetch-site", "cross-site"),
+            ("access-control-request-method", "POST"),
+        ],
+    )
+    .await;
+    assert_ne!(preflight.status, StatusCode::FORBIDDEN, "a preflight too");
+}
+
+#[tokio::test]
+async fn a_write_from_an_origin_not_listed_is_still_refused() {
+    for guard in [CrossSiteGuard::new(), with_own_app()] {
+        let answer = send(
+            app(guard),
+            Method::POST,
+            "/api/sign-in",
+            &signed_out("https://evil.example", "cross-site"),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN);
+        assert_eq!(code(&answer), "cross_site");
+    }
+    let default = send(
+        app(CrossSiteGuard::new()),
+        Method::POST,
+        "/api/sign-in",
+        &signed_out("https://app.example.com", "cross-site"),
+    )
+    .await;
+    assert_eq!(default.status, StatusCode::FORBIDDEN, "none by default");
+    let cleared = with_own_app()
+        .allowed_origins(Vec::<String>::new())
+        .unwrap();
+    let answer = send(
+        app(cleared),
+        Method::POST,
+        "/api/sign-in",
+        &signed_out("https://app.example.com", "cross-site"),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "the last list wins");
+}
+
+#[tokio::test]
+async fn an_allowed_origin_matches_in_any_case_and_with_its_default_port() {
+    let written = CrossSiteGuard::new()
+        .allowed_origins(["HTTPS://App.Example.com:443", "http://Localhost:80"])
+        .unwrap();
+    for origin in [
+        "https://app.example.com",
+        "https://APP.example.com",
+        "https://app.example.com:443",
+        "http://localhost",
+    ] {
+        let answer = send(
+            app(written.clone()),
+            Method::POST,
+            "/api/sign-in",
+            &signed_out(origin, "cross-site"),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK, "{origin}");
+    }
+}
+
+#[tokio::test]
+async fn a_lookalike_of_an_allowed_origin_is_refused() {
+    for origin in [
+        "http://app.example.com",
+        "https://app.example.com:8443",
+        "https://www.app.example.com",
+        "https://example.com",
+        "https://app.example.com.evil.example",
+        "https://evilapp.example.com",
+        "http://localhost:5174",
+        "https://localhost:5173",
+        "http://localhost",
+        "null",
+        "https://app.example.com/",
+    ] {
+        let answer = send(
+            app(with_own_app()),
+            Method::POST,
+            "/api/sign-in",
+            &signed_out(origin, "cross-site"),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{origin}");
+    }
+}
+
+#[tokio::test]
+async fn a_referer_without_an_origin_is_not_matched() {
+    let answer = send(
+        app(with_own_app()),
+        Method::POST,
+        "/api/sign-in",
+        &[
+            HOST,
+            ("referer", "https://app.example.com/start"),
+            ("sec-fetch-site", "cross-site"),
+        ],
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_websocket_handshake_opens_from_an_allowed_origin() {
+    let handshake = |origin: &'static str| {
+        vec![
+            ("upgrade", "websocket"),
+            ("connection", "upgrade"),
+            HOST,
+            ("origin", origin),
+            ("sec-fetch-site", "cross-site"),
+        ]
+    };
+    for (origin, status) in [
+        ("https://app.example.com", StatusCode::OK),
+        ("https://APP.example.com:443", StatusCode::OK),
+        ("https://www.app.example.com", StatusCode::FORBIDDEN),
+        ("http://app.example.com", StatusCode::FORBIDDEN),
+        ("https://evil.example", StatusCode::FORBIDDEN),
+    ] {
+        let answer = send(
+            app(with_own_app()),
+            Method::GET,
+            "/api/live",
+            &handshake(origin),
+        )
+        .await;
+        assert_eq!(answer.status, status, "{origin}");
+    }
+    let default = send(
+        app(CrossSiteGuard::new()),
+        Method::GET,
+        "/api/live",
+        &handshake("https://app.example.com"),
+    )
+    .await;
+    assert_eq!(default.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_allowed_origin_does_not_open_a_host_not_served() {
+    let guard = with_own_app().only_hosts(["api.example.com"]);
+    let answer = send(
+        app(guard),
+        Method::POST,
+        "/api/sign-in",
+        &signed_out("https://app.example.com", "cross-site"),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::MISDIRECTED_REQUEST);
+}
+
+#[test]
+fn an_entry_that_is_not_an_origin_is_refused_by_name() {
+    for entry in [
+        "app.example.com",
+        "https://app.example.com/",
+        "https://*.example.com",
+        "ftp://app.example.com",
+        "null",
+        "https://app.example.com:99999",
+    ] {
+        let bad = CrossSiteGuard::new()
+            .allowed_origins(["https://ok.example.com", entry])
+            .unwrap_err();
+        assert_eq!(bad.origin(), entry);
+        assert!(
+            bad.to_string()
+                .starts_with(&format!("{entry:?} is not an origin: ")),
+            "{bad}"
+        );
+    }
+}

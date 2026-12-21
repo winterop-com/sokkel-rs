@@ -13,6 +13,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use sokkel_problems::Problem;
+use thiserror::Error;
 use tower::{Layer, Service};
 
 use super::bearer_token;
@@ -31,7 +32,10 @@ const SEC_FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
 /// `Sec-Fetch-Site` when the browser sends it (only `same-origin` and
 /// `none` pass; `same-site`, a sibling under the same domain, does not),
 /// otherwise an `Origin` that is not the request's own host. A request
-/// with neither did not come from a browser, and passes.
+/// with neither did not come from a browser, and passes. A request whose
+/// `Origin` is on [`allowed_origins`](CrossSiteGuard::allowed_origins),
+/// empty by default, counts as from this site, whatever `Sec-Fetch-Site`
+/// says.
 ///
 /// By default ([`new`](CrossSiteGuard::new)) it refuses, with `403
 /// cross_site` as a [`Problem`]:
@@ -88,6 +92,8 @@ struct Rules {
     strict: bool,
     /// The `Host`s served; `None` serves any.
     hosts: Option<Vec<String>>,
+    /// The origins of other sites counted as this site's own.
+    origins: Vec<Origin>,
     corp: bool,
 }
 
@@ -114,6 +120,7 @@ impl CrossSiteGuard {
                 websockets: true,
                 strict: false,
                 hosts: None,
+                origins: Vec::new(),
                 corp: false,
             }),
         }
@@ -239,6 +246,64 @@ impl CrossSiteGuard {
         self.with(|r| r.hosts = Some(hosts))
     }
 
+    /// Origins on other sites whose requests count as this site's own:
+    /// for a server whose API is called from its own apps' pages on other
+    /// origins, which CORS lets in. Empty, the default, counts none. The
+    /// list replaces any set before.
+    ///
+    /// The other sites' pages usually send a bearer token, which the guard
+    /// does not stand in the way of. A page there with no token to send,
+    /// one before signing in, posts without one, and the guard refuses it
+    /// as from another site. A request whose `Origin` is on this list
+    /// passes as one from this site would: its writes and CORS preflights,
+    /// answers that grant it credentials, WebSocket handshakes, and
+    /// [`strict`](CrossSiteGuard::strict). The browser sets `Origin`, and
+    /// a page cannot forge it. A request without an `Origin` is judged as
+    /// before (the guard does not read `Referer`), and so is any `Host`
+    /// that [`allowed_hosts`](CrossSiteGuard::allowed_hosts) refuses.
+    ///
+    /// Each entry is an origin as a browser sends it, `http://` or
+    /// `https://`, a host and a port if it is not the default:
+    /// `https://app.example.com`, `http://localhost:5173`, `http://[::1]:8080`.
+    /// The match is exact on scheme, host and port, with case ignored and
+    /// the default port (80 for `http`, 443 for `https`) the same as none:
+    /// `https://app.example.com` lets in neither `http://app.example.com`,
+    /// `https://app.example.com:8443` nor `https://www.app.example.com`.
+    /// An entry that is not an origin (a path, a wildcard, another scheme,
+    /// `null`) is refused with [`BadOrigin`], naming it.
+    ///
+    /// **List only origins you trust like your own pages.** A browser may
+    /// send this server's cookies with their requests too, as `SameSite`
+    /// allows: a sibling under the same domain gets a `SameSite=Lax` or
+    /// `Strict` cookie, another site only a `SameSite=None` one. A script
+    /// injected into a listed page could then act with them.
+    /// [`SessionCookie::handshake_token`](super::SessionCookie::handshake_token)
+    /// still takes a cookie only from the server's own origin.
+    ///
+    /// ```
+    /// use sokkel_accounts::axum::CrossSiteGuard;
+    ///
+    /// let guard = CrossSiteGuard::new()
+    ///     .allowed_origins(["https://app.example.com", "http://localhost:5173"])?;
+    /// assert!(CrossSiteGuard::new().allowed_origins(["https://*.example.com"]).is_err());
+    /// # drop(guard);
+    /// # Ok::<(), sokkel_accounts::axum::BadOrigin>(())
+    /// ```
+    pub fn allowed_origins<I, O>(self, origins: I) -> Result<CrossSiteGuard, BadOrigin>
+    where
+        I: IntoIterator<Item = O>,
+        O: Into<String>,
+    {
+        let origins = origins
+            .into_iter()
+            .map(|origin| {
+                let origin = origin.into();
+                Origin::parse(&origin).map_err(|reason| BadOrigin { origin, reason })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(self.with(|r| r.origins = origins))
+    }
+
     /// Whether every answer carries `Cross-Origin-Resource-Policy:
     /// same-origin`: off by default. A browser sends no `Origin` for an
     /// `<img>`, `<script>` or `<link>`, so such a request from a page on
@@ -268,9 +333,11 @@ impl Rules {
         {
             return (Some(unknown_host()), false);
         }
-        let elsewhere = elsewhere(headers, host);
+        let listed = self.listed(headers);
+        let elsewhere = !listed && elsewhere(headers, host);
         if self.websockets && is_websocket(headers) {
-            let foreign_origin = headers.contains_key(ORIGIN) && !origin_names(headers, host);
+            let foreign_origin =
+                !listed && headers.contains_key(ORIGIN) && !origin_names(headers, host);
             if elsewhere || foreign_origin {
                 return (Some(cross_site()), true);
             }
@@ -283,6 +350,149 @@ impl Rules {
                 && (is_preflight(request)
                     || changes(request.method()) && bearer_token(headers).is_none()));
         (refused.then(cross_site), true)
+    }
+
+    /// Whether the request's `Origin` is on the list of other sites'
+    /// origins counted as this site's own.
+    fn listed(&self, headers: &HeaderMap) -> bool {
+        !self.origins.is_empty()
+            && header_str(headers, &ORIGIN)
+                .and_then(|origin| Origin::parse(origin).ok())
+                .is_some_and(|origin| self.origins.contains(&origin))
+    }
+}
+
+/// An entry of [`CrossSiteGuard::allowed_origins`] that is not an origin:
+/// what was written, and why it is not one.
+///
+/// ```
+/// use sokkel_accounts::axum::CrossSiteGuard;
+///
+/// let bad = CrossSiteGuard::new()
+///     .allowed_origins(["https://app.example.com/"])
+///     .unwrap_err();
+/// assert_eq!(bad.origin(), "https://app.example.com/");
+/// assert_eq!(
+///     bad.to_string(),
+///     "\"https://app.example.com/\" is not an origin: an origin has no path, query or fragment"
+/// );
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("{origin:?} is not an origin: {reason}")]
+pub struct BadOrigin {
+    origin: String,
+    reason: &'static str,
+}
+
+impl BadOrigin {
+    /// The entry as it was written.
+    ///
+    /// ```
+    /// use sokkel_accounts::axum::CrossSiteGuard;
+    ///
+    /// let bad = CrossSiteGuard::new().allowed_origins(["app.example.com"]).unwrap_err();
+    /// assert_eq!(bad.origin(), "app.example.com");
+    /// ```
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    /// Why it is not an origin.
+    ///
+    /// ```
+    /// use sokkel_accounts::axum::CrossSiteGuard;
+    ///
+    /// let bad = CrossSiteGuard::new().allowed_origins(["ftp://files.example.com"]).unwrap_err();
+    /// assert_eq!(bad.reason(), "the scheme is not http or https");
+    /// ```
+    pub fn reason(&self) -> &str {
+        self.reason
+    }
+}
+
+/// An `http` or `https` origin, lowercase, with the scheme's default port
+/// left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Origin {
+    https: bool,
+    host: String,
+    port: Option<u16>,
+}
+
+impl Origin {
+    /// An origin as a browser sends it in `Origin`, or why the text is
+    /// not one.
+    fn parse(text: &str) -> Result<Origin, &'static str> {
+        let text = text.to_ascii_lowercase();
+        let (scheme, rest) = text
+            .split_once("://")
+            .ok_or("it has no scheme (write https://app.example.com)")?;
+        let https = match scheme {
+            "https" => true,
+            "http" => false,
+            _ => return Err("the scheme is not http or https"),
+        };
+        if rest.contains(['/', '?', '#']) {
+            return Err("an origin has no path, query or fragment");
+        }
+        if rest.contains('@') {
+            return Err("an origin has no user or password");
+        }
+        if rest.contains('*') {
+            return Err("an origin has no wildcard: list each one");
+        }
+        let (host, port) = match rest.strip_prefix('[') {
+            Some(inside) => {
+                let (address, after) = inside
+                    .split_once(']')
+                    .ok_or("an IPv6 address is not closed with ]")?;
+                let ipv6 = |b: u8| b.is_ascii_hexdigit() || b == b':' || b == b'.';
+                if address.is_empty() || !address.bytes().all(ipv6) {
+                    return Err("the host is not an IPv6 address");
+                }
+                let port = match after {
+                    "" => None,
+                    after => Some(
+                        after
+                            .strip_prefix(':')
+                            .ok_or("only a port may follow the host")?,
+                    ),
+                };
+                (&rest[..address.len() + 2], port)
+            }
+            None => match rest.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (rest, None),
+            },
+        };
+        let name = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_');
+        if host.is_empty() {
+            return Err("it has no host");
+        }
+        if !host.starts_with('[') && !host.bytes().all(name) {
+            return Err(
+                "the host is not a host name or address (write a name that is not ASCII in its xn-- form)",
+            );
+        }
+        let port = match port {
+            None => None,
+            Some(port) => {
+                let number = port
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+                    .then(|| port.parse::<u16>().ok())
+                    .flatten()
+                    .filter(|p| *p != 0)
+                    .ok_or("the port is not a number from 1 to 65535")?;
+                let default = if https { 443 } else { 80 };
+                (number != default).then_some(number)
+            }
+        };
+        Ok(Origin {
+            https,
+            host: host.to_owned(),
+            port,
+        })
     }
 }
 
@@ -653,6 +863,52 @@ mod tests {
             "box.private.example",
             "Box.Private.example:8080"
         ));
+    }
+
+    #[test]
+    fn origins_are_read_lowercase_without_the_default_port() {
+        let origin = |text: &str| Origin::parse(text).unwrap();
+        assert_eq!(
+            origin("HTTPS://App.Example.com:443"),
+            origin("https://app.example.com")
+        );
+        assert_eq!(origin("http://localhost:80"), origin("http://localhost"));
+        assert_ne!(origin("http://localhost:443"), origin("http://localhost"));
+        assert_ne!(
+            origin("https://app.example.com"),
+            origin("http://app.example.com")
+        );
+        assert_eq!(origin("http://[::1]:8080").port, Some(8080));
+        assert_eq!(origin("http://[::1]").host, "[::1]");
+        assert_eq!(origin("http://127.0.0.1:5173").host, "127.0.0.1");
+    }
+
+    #[test]
+    fn what_is_not_an_origin_is_refused() {
+        for text in [
+            "",
+            "null",
+            "app.example.com",
+            "ftp://app.example.com",
+            "https://",
+            "https://app.example.com/",
+            "https://app.example.com/path",
+            "https://app.example.com?q",
+            "https://user@app.example.com",
+            "https://*.example.com",
+            "https://app.example.com:",
+            "https://app.example.com:0",
+            "https://app.example.com:65536",
+            "https://app.example.com:+80",
+            "https://app.example.com:80:80",
+            "https://app example.com",
+            " https://app.example.com",
+            "https://[::1",
+            "https://[]",
+            "https://[::1]x",
+        ] {
+            assert!(Origin::parse(text).is_err(), "{text:?}");
+        }
     }
 
     #[test]

@@ -383,6 +383,18 @@
 //!   `only_hosts`, where it serves none), and sends
 //!   `Cross-Origin-Resource-Policy: same-origin`. To be strict about the
 //!   API alone, layer a strict guard on its router.
+//! - [`allowed_origins`](axum::CrossSiteGuard::allowed_origins) names
+//!   origins on other sites that count as the server's own: its apps'
+//!   pages elsewhere, which CORS lets call the API. A request whose
+//!   `Origin` is on the list passes every check as one from the server's
+//!   own site would, so a page there that is signed out, and has no
+//!   bearer token to send, can still post. The match is exact on scheme,
+//!   host and port (case ignored, a default port the same as none), and
+//!   an entry that is not an origin is refused when the guard is built
+//!   ([`BadOrigin`](axum::BadOrigin)). The list is empty by default.
+//!   **List only origins you trust like your own pages**: a browser may
+//!   send the server's cookies with their requests too, as `SameSite`
+//!   allows.
 //! - [`SessionCookie::handshake_token`](axum::SessionCookie::handshake_token)
 //!   takes the cookie on a WebSocket handshake only when its `Origin`
 //!   names its `Host`.
