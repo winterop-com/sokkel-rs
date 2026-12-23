@@ -3,12 +3,14 @@
 
 use std::borrow::Cow;
 use std::future::{Future, pending, ready};
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
-use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout, timeout_at};
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, timeout, timeout_at};
 
 use crate::envelope::Outgoing;
 use crate::hub::{Hub, RecvError, Subscription, Topic};
@@ -91,6 +93,76 @@ pub trait Feed: Send + Sync + 'static {
         ready(Reply::none())
     }
 
+    /// Whether `caller` may still read the feed, asked again every
+    /// [`Socket::recheck_every`] while the connection is open (never,
+    /// unless that is set). Without it a connection keeps the caller
+    /// [`authenticate`](Feed::authenticate) found for its whole life, and
+    /// outlives a sign-out or a removed role.
+    ///
+    /// - `Ok(None)`, the default: unchanged.
+    /// - `Ok(Some(caller))`: the caller is replaced, and later calls get
+    ///   the new one. The topics are not asked again: a caller whose
+    ///   topics should change is refused, and reconnects.
+    /// - `Err(refusal)`: the refusal's message is sent, the socket closes
+    ///   with its close (1008 by default, as for a refused hello) and the
+    ///   connection ends with [`Ended::Revoked`].
+    ///
+    /// A recheck runs beside the connection, not in its way: published
+    /// messages, the client's messages and pings go on while it runs. One
+    /// still running when the next is due is dropped, the caller kept,
+    /// and the next one started; a feed that would rather close on a slow
+    /// check puts its own timeout around it and refuses.
+    ///
+    /// ```
+    /// use std::collections::HashSet;
+    /// use std::sync::{Arc, Mutex};
+    /// use sokkel_live::socket::{Feed, Refusal};
+    /// use sokkel_live::Outgoing;
+    ///
+    /// /// A feed for signed-in sessions, closed when the session signs out.
+    /// struct Sessions { signed_in: Arc<Mutex<HashSet<String>>> }
+    ///
+    /// impl Sessions {
+    ///     fn signed_in(&self, session: &str) -> bool {
+    ///         self.signed_in.lock().is_ok_and(|set| set.contains(session))
+    ///     }
+    /// }
+    ///
+    /// impl Feed for Sessions {
+    ///     type Topic = String;
+    ///     type Message = String;
+    ///     type Caller = String; // the session
+    ///
+    ///     async fn authenticate(&self, hello: Option<&str>) -> Result<String, Refusal<String>> {
+    ///         match hello {
+    ///             Some(session) if self.signed_in(session) => Ok(session.to_owned()),
+    ///             _ => Err(Refusal::new()),
+    ///         }
+    ///     }
+    ///
+    ///     async fn recheck(&self, session: &String) -> Result<Option<String>, Refusal<String>> {
+    ///         if self.signed_in(session) {
+    ///             Ok(None)
+    ///         } else {
+    ///             Err(Refusal::new().with_message("signed out".into()))
+    ///         }
+    ///     }
+    ///
+    ///     async fn topics(&self, _session: &String) -> Vec<String> { vec!["news".into()] }
+    ///
+    ///     fn encode(&self, out: Outgoing<'_, String, String>) -> Option<String> {
+    ///         Some(out.message().clone())
+    ///     }
+    /// }
+    /// ```
+    fn recheck(
+        &self,
+        caller: &Self::Caller,
+    ) -> impl Future<Output = Result<Option<Self::Caller>, Refusal<Self::Message>>> + Send {
+        let _ = caller;
+        ready(Ok(None))
+    }
+
     /// The text frame for a message, published or sent to this client
     /// alone; `None` skips it. [`Outgoing::to_json`] writes the crate's
     /// [envelope](crate::Envelope).
@@ -162,8 +234,9 @@ impl Close {
     }
 }
 
-/// Why a hello was refused: an optional message for the client, sent
-/// before the close, and the close.
+/// Why a hello was refused, or a caller on a [recheck](Feed::recheck):
+/// an optional message for the client, sent before the close, and the
+/// close.
 ///
 /// ```
 /// use sokkel_live::socket::{Close, Refusal};
@@ -344,6 +417,8 @@ pub enum Ended {
     Gone,
     /// [`Feed::authenticate`] refused the hello.
     Refused,
+    /// [`Feed::recheck`] refused the caller of an open connection.
+    Revoked,
     /// The client fell behind and [`Behind::Close`] closed it.
     Behind {
         /// How many messages were dropped.
@@ -380,7 +455,10 @@ pub enum Ended {
 ///    word from it (browsers answer pings on their own);
 /// 5. closes with [`Close::BEHIND`] when the client falls behind (or
 ///    carries on, with [`Behind::Skip`]), and with [`Close::CLOSING`] when
-///    the hub closes.
+///    the hub closes;
+/// 6. with [`recheck_every`](Socket::recheck_every) set, asks
+///    [`Feed::recheck`] on that timer whether the caller may still read,
+///    beside the rest, and closes as for a refused hello when not.
 ///
 /// Every write has a deadline, 10 seconds by default
 /// ([`write_within`](Socket::write_within)): a client that stops reading
@@ -428,13 +506,14 @@ pub struct Socket<F: Feed> {
     hello_within: Duration,
     write_within: Duration,
     ping_every: Option<Duration>,
+    recheck_every: Option<Duration>,
     behind: Behind,
 }
 
 impl<F: Feed> Socket<F> {
     /// A connection to `feed`, receiving from `hub`, with the defaults: 10
     /// seconds for the hello and for each write, a ping every 30 seconds,
-    /// and a client that falls behind closed.
+    /// and a client that falls behind closed. The caller is not rechecked.
     ///
     /// ```
     /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
@@ -455,6 +534,7 @@ impl<F: Feed> Socket<F> {
             hello_within: Duration::from_secs(10),
             write_within: Duration::from_secs(10),
             ping_every: Some(Duration::from_secs(30)),
+            recheck_every: None,
             behind: Behind::Close,
         }
     }
@@ -515,6 +595,29 @@ impl<F: Feed> Socket<F> {
     /// ```
     pub fn ping_every(mut self, every: Option<Duration>) -> Self {
         self.ping_every = every.filter(|d| !d.is_zero());
+        self
+    }
+
+    /// How often to ask [`Feed::recheck`] whether the caller may still
+    /// read; `None`, the default, for never. The first recheck comes one
+    /// interval after the connection opens. A recheck runs beside the
+    /// connection, so a slow one holds up nothing; one still running when
+    /// the next is due is dropped, the caller kept, and the next started.
+    ///
+    /// ```
+    /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
+    /// # struct Quiet;
+    /// # impl Feed for Quiet {
+    /// #     type Topic = u8; type Message = u8; type Caller = ();
+    /// #     async fn authenticate(&self, _: Option<&str>) -> Result<(), Refusal<u8>> { Ok(()) }
+    /// #     async fn topics(&self, _: &()) -> Vec<u8> { vec![] }
+    /// #     fn encode(&self, _: Outgoing<'_, u8, u8>) -> Option<String> { None }
+    /// # }
+    /// let socket = Socket::new(Hub::default(), Quiet).recheck_every(Some(std::time::Duration::from_secs(60)));
+    /// # let _ = socket;
+    /// ```
+    pub fn recheck_every(mut self, every: Option<Duration>) -> Self {
+        self.recheck_every = every.filter(|d| !d.is_zero());
         self
     }
 
@@ -626,12 +729,13 @@ impl<F: Feed> Socket<F> {
         caller: F::Caller,
         sub: &mut Subscription<F::Topic, F::Message>,
     ) -> Result<std::convert::Infallible, Ended> {
+        // Shared with a recheck in flight, which runs beside the loop and
+        // so cannot borrow it.
+        let mut caller = Arc::new(caller);
         let mut heard = Instant::now();
-        let mut pings = self.ping_every.map(|every| {
-            let mut ticks = interval_at(Instant::now() + every, every);
-            ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
-            (every, ticks)
-        });
+        let mut pings = self.ping_every.map(ticker);
+        let mut rechecks = self.recheck_every.map(ticker);
+        let mut checking: Option<Recheck<'_, F>> = None;
         loop {
             tokio::select! {
                 out = sub.recv() => match out {
@@ -662,12 +766,34 @@ impl<F: Feed> Socket<F> {
                     }
                 },
                 () = tick(&mut pings) => {
-                    let Some((every, _)) = &pings else { continue };
-                    if heard.elapsed() >= *every * 2 {
+                    let Some(every) = self.ping_every else { continue };
+                    if heard.elapsed() >= every * 2 {
                         self.close(socket, &Close::SILENT).await;
                         return Err(Ended::Silent);
                     }
                     self.write(socket, Message::Ping(Bytes::new())).await?;
+                },
+                () = tick(&mut rechecks) => {
+                    // One still running is dropped: the caller is kept
+                    // until a check answers otherwise.
+                    let held = Arc::clone(&caller);
+                    checking = Some(Box::pin(async move { self.feed.recheck(&held).await }));
+                },
+                checked = finish(&mut checking) => {
+                    checking = None;
+                    match checked {
+                        Ok(None) => {}
+                        Ok(Some(rechecked)) => caller = Arc::new(rechecked),
+                        Err(refusal) => {
+                            if let Some(m) = &refusal.message {
+                                self.send(socket, Outgoing::Direct(m))
+                                    .await
+                                    .map_err(|_| Ended::Revoked)?;
+                            }
+                            self.close(socket, &refusal.close).await;
+                            return Err(Ended::Revoked);
+                        }
+                    }
                 },
             }
         }
@@ -748,11 +874,34 @@ async fn hello(socket: &mut WebSocket, within: Duration) -> Hello {
     }
 }
 
-async fn tick(pings: &mut Option<(Duration, tokio::time::Interval)>) {
-    match pings {
-        Some((_, ticks)) => {
+/// A recheck in flight, beside the connection's loop.
+type Recheck<'a, F> = Pin<Box<dyn Future<Output = Rechecked<F>> + Send + 'a>>;
+
+/// What [`Feed::recheck`] answers.
+type Rechecked<F> = Result<Option<<F as Feed>::Caller>, Refusal<<F as Feed>::Message>>;
+
+/// A timer whose first tick is one interval away, and which waits after a
+/// late tick rather than catching up.
+fn ticker(every: Duration) -> Interval {
+    let mut ticks = interval_at(Instant::now() + every, every);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    ticks
+}
+
+/// The timer's next tick; never, without one.
+async fn tick(timer: &mut Option<Interval>) {
+    match timer {
+        Some(ticks) => {
             ticks.tick().await;
         }
+        None => pending().await,
+    }
+}
+
+/// What the recheck in flight answers; never, when none is.
+async fn finish<T>(checking: &mut Option<Pin<Box<dyn Future<Output = T> + Send + '_>>>) -> T {
+    match checking {
+        Some(check) => check.as_mut().await,
         None => pending().await,
     }
 }
