@@ -1,6 +1,6 @@
 //! The live feed over a real socket: the token first, `ready`, then each
 //! note the account writes; a wrong token is refused and the socket
-//! closed.
+//! closed, and so is a feed whose session ends.
 
 // Tests may unwrap and panic: a panic is how a test fails.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -93,6 +93,30 @@ async fn a_wrong_token_is_refused_and_closed(db: PgPool) {
     assert_eq!(refused["type"], "error");
     assert_eq!(refused["code"], "unauthorized");
     assert_eq!(next(&mut feed).await, Err(Some(CloseCode::Policy)));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_feed_closes_once_its_session_is_signed_out(db: PgPool) {
+    let c = Client::rechecking(db, Duration::from_millis(100)).await;
+    let url = serve(&c).await;
+    let ada = c.sign_up("ada").await;
+    let bo = c.sign_up("bo").await;
+    let mut ada_feed = open(&url, &ada).await;
+    assert_eq!(next(&mut ada_feed).await.unwrap()["type"], "ready");
+    let mut bo_feed = open(&url, &bo).await;
+    assert_eq!(next(&mut bo_feed).await.unwrap()["type"], "ready");
+
+    let out = c.post("/api/auth/sign-out", Some(&ada), json!({})).await;
+    assert!(out.status.is_success(), "{}", out.body);
+
+    let refused = next(&mut ada_feed).await.unwrap();
+    assert_eq!(refused["code"], "unauthorized");
+    assert_eq!(next(&mut ada_feed).await, Err(Some(CloseCode::Policy)));
+
+    // Bo is still signed in: his feed stays open through the same looks.
+    c.post("/api/notes", Some(&bo), json!({ "title": "Still here" }))
+        .await;
+    assert_eq!(next(&mut bo_feed).await.unwrap()["note"]["title"], "Still here");
 }
 
 /// Sign up `name` as the web app, and the cookie its session is in.

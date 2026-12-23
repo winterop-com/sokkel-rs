@@ -63,7 +63,7 @@ came over HTTPS, or always with `server.secure_cookies`. Scripts, tests and othe
 | Library | Used for |
 |---|---|
 | `sokkel-accounts` | Accounts, passwords, sessions, the sign-in lockout and roles, in its own tables; the session cookie and the guard against requests from other sites |
-| `sokkel-live` | The live feed (`http/live.rs`): a hub with a topic per account, and the WebSocket, driven through the `Feed` trait |
+| `sokkel-live` | The live feed (`http/live.rs`): a hub with a topic per account, and the WebSocket, driven through the `Feed` trait; an open feed's session is looked up again every 30 seconds, so it closes after a sign-out |
 | `sokkel-problems` | Errors as RFC 9457 problems with stable codes, and their OpenAPI schema |
 | `sokkel-settings` | The typed settings and their example files |
 | `sokkel-telemetry` | The log, OTLP export, and the HTTP layer's spans and metrics |

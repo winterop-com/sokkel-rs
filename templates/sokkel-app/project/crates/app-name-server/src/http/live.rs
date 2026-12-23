@@ -5,7 +5,8 @@
 //! host); the server answers `ready`, then each change to the account's
 //! notes as it happens, from any device. A dropped connection reconnects
 //! and is `ready` again; the app fetches what is current then, so nothing
-//! is replayed.
+//! is replayed. While a feed is open its session is looked up again every
+//! [`RECHECK_FEEDS`], so a feed does not outlive a sign-out.
 //!
 //! The crate drives the socket and fans each message out to the account's
 //! open feeds (one topic per account, published by the handler that made
@@ -39,6 +40,11 @@ use crate::state::AppState;
 /// How long an app has to send its token after opening the socket.
 const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
+/// How often an open feed's session is looked up again: about how long a
+/// feed may outlive a sign-out. Each look counts as using the session, as
+/// a request does.
+pub const RECHECK_FEEDS: Duration = Duration::from_secs(30);
+
 /// The hub every change is published to: one topic per account, its id.
 pub type Live = Hub<Uuid, ServerMessage>;
 
@@ -57,7 +63,8 @@ pub enum ServerMessage {
         /// The note.
         note: Note,
     },
-    /// The token was refused (`unauthorized`); the socket closes.
+    /// The token was refused, or its session has ended since
+    /// (`unauthorized`); the socket closes.
     Error {
         /// What went wrong: `unauthorized`.
         code: String,
@@ -103,7 +110,8 @@ pub fn router() -> OpenApiRouter<AppState> {
 /// its cookie standing for the session; the server answers `ready`, then a
 /// `note` message for each note of yours written from then on. A wrong or
 /// missing token gets an `error` with the code `unauthorized`, and the
-/// socket closes (1008). The messages are the `ClientMessage` and
+/// socket closes (1008); so does a feed whose session ends while it is
+/// open, within half a minute. The messages are the `ClientMessage` and
 /// `ServerMessage` schemas. A handshake whose `Origin` is not this host is
 /// refused.
 ///
@@ -128,9 +136,13 @@ async fn live(
         .handshake_token(&headers, opener.client.as_deref())
         .map(str::to_owned);
     match ws {
-        Ok(ws) => Socket::new(state.live.clone(), Readers { state, cookie })
-            .hello_within(HELLO_WITHIN)
-            .upgrade(ws),
+        Ok(ws) => {
+            let every = state.recheck_feeds;
+            Socket::new(state.live.clone(), Readers { state, cookie })
+                .hello_within(HELLO_WITHIN)
+                .recheck_every(Some(every))
+                .upgrade(ws)
+        }
         Err(rejection) => ApiError::from(Problem::bad_request("bad_request", rejection.body_text()))
             .into_response(),
     }
@@ -143,16 +155,28 @@ struct Readers {
     cookie: Option<String>,
 }
 
+/// Who a feed is open for, and the token it was opened with, to look its
+/// session up again.
+struct Reader {
+    caller: Caller<Access>,
+    token: String,
+}
+
+/// The refusal of a token that is wrong, missing or no longer a session's.
+fn signed_out() -> Refusal<ServerMessage> {
+    Refusal::new().with_message(ServerMessage::Error {
+        code: "unauthorized".into(),
+        message: "Sign in first.".into(),
+    })
+}
+
 impl Feed for Readers {
     /// An account: each account's changes go to its open feeds.
     type Topic = Uuid;
     type Message = ServerMessage;
-    type Caller = Caller<Access>;
+    type Caller = Reader;
 
-    async fn authenticate(
-        &self,
-        hello: Option<&str>,
-    ) -> Result<Caller<Access>, Refusal<ServerMessage>> {
+    async fn authenticate(&self, hello: Option<&str>) -> Result<Reader, Refusal<ServerMessage>> {
         // A token in the message comes first; with none, the cookie.
         let token = match hello.map(serde_json::from_str::<ClientMessage>) {
             Some(Ok(ClientMessage::Auth { token: Some(token) })) => token,
@@ -162,23 +186,36 @@ impl Feed for Readers {
             _ => String::new(),
         };
         match self.state.accounts.authenticate(&token).await {
-            Ok(Some(caller)) => Ok(caller),
-            Ok(None) | Err(_) => Err(Refusal::new().with_message(ServerMessage::Error {
-                code: "unauthorized".into(),
-                message: "Sign in first.".into(),
+            Ok(Some(caller)) => Ok(Reader { caller, token }),
+            Ok(None) | Err(_) => Err(signed_out()),
+        }
+    }
+
+    /// Whether the session is still there: signed out here or on another
+    /// device, the feed is refused and closes; roles that changed replace
+    /// the caller's. A database that does not answer keeps the feed until
+    /// the next look, so a short outage signs nobody out.
+    async fn recheck(&self, reader: &Reader) -> Result<Option<Reader>, Refusal<ServerMessage>> {
+        match self.state.accounts.authenticate(&reader.token).await {
+            Ok(Some(caller)) if caller == reader.caller => Ok(None),
+            Ok(Some(caller)) => Ok(Some(Reader {
+                caller,
+                token: reader.token.clone(),
             })),
+            Ok(None) => Err(signed_out()),
+            Err(_) => Ok(None),
         }
     }
 
     /// Their own account's changes.
-    async fn topics(&self, caller: &Caller<Access>) -> Vec<Uuid> {
-        vec![caller.account.uuid()]
+    async fn topics(&self, reader: &Reader) -> Vec<Uuid> {
+        vec![reader.caller.account.uuid()]
     }
 
     /// `ready`: the app fetches what is current when it hears it.
-    async fn snapshot(&self, caller: &Caller<Access>) -> Vec<ServerMessage> {
+    async fn snapshot(&self, reader: &Reader) -> Vec<ServerMessage> {
         vec![ServerMessage::Ready {
-            account_id: caller.account.uuid(),
+            account_id: reader.caller.account.uuid(),
         }]
     }
 

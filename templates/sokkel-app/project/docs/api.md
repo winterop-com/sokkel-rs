@@ -26,8 +26,9 @@ a web app whose session is in its cookie, the app is named in the query (`/api/l
 and the first message is `{"type":"auth"}`; the
 server answers `{"type":"ready",...}`, then a `note` message for each note of yours written from
 then on. A refused token gets an `error` message with the code `unauthorized`, and the socket
-closes. Nothing is replayed: after a reconnect, fetch what is current. The messages are the
-`ServerMessage` and `ClientMessage` schemas.
+closes; so does a feed whose session ends while it is open, within half a minute. Nothing is
+replayed: after a reconnect, fetch what is current. The messages are the `ServerMessage` and
+`ClientMessage` schemas.
 
 ## Errors
 
