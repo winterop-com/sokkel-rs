@@ -51,6 +51,22 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 
 ## Unreleased
 
+`sokkel-live`'s WebSocket connections can ask again who is connected, and nothing changes for an
+app that does not ask for it: rechecks are off by default.
+
+- **`Feed::recheck(&caller)`**, with a default that keeps the caller, is asked every
+  `Socket::recheck_every(Some(interval))` while a connection is open, so a feed no longer outlives
+  a sign-out or a removed role. `Ok(None)` keeps the caller, `Ok(Some(caller))` replaces it for
+  later calls (the topics are not asked again: refuse a caller whose topics should change, and it
+  reconnects), and `Err(refusal)` sends the refusal's message and closes with its close, 1008 by
+  default as for a refused hello. `serve` then answers the new `Ended::Revoked`.
+- **It runs on its timer** whether the client sends anything or not, and **beside the
+  connection**: published messages, the client's messages and pings go on while it runs. A
+  recheck still running when the next is due is dropped, the caller kept, and the next started;
+  a feed that would rather close on a slow check puts its own timeout around it and refuses.
+- **`Ended` gained `Revoked`**; it is `#[non_exhaustive]`, so a `match` on it already has a
+  catch-all.
+
 `sokkel-accounts`' access tokens can carry a phone number, and nothing changes for an app that
 does not give one: a token without it is as before.
 

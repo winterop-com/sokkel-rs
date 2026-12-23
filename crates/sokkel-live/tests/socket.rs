@@ -21,10 +21,35 @@ use tokio_tungstenite::tungstenite::Message;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
 enum Out {
-    Hi { name: String },
-    Note { n: u32 },
-    Blob { data: String },
+    Hi {
+        name: String,
+    },
+    Note {
+        n: u32,
+    },
+    Blob {
+        data: String,
+    },
     Refused,
+    Revoked,
+    /// Who the connection's caller is now, as `receive` sees them.
+    Caller {
+        name: String,
+    },
+}
+
+/// What `recheck` answers.
+#[derive(Clone, Copy, Debug, Default)]
+enum Recheck {
+    /// The default: unchanged.
+    #[default]
+    Keep,
+    /// The caller becomes `name` plus "+".
+    Promote,
+    /// Refused, with 4003.
+    Revoke,
+    /// Unchanged, after this long.
+    Slow(Duration),
 }
 
 #[derive(Clone)]
@@ -38,6 +63,10 @@ struct Test {
     write_within: Duration,
     /// The hellos authenticate was called with.
     hellos: Arc<Mutex<Vec<Option<String>>>>,
+    recheck_every: Option<Duration>,
+    recheck: Arc<Mutex<Recheck>>,
+    /// How many rechecks were started.
+    rechecks: Arc<Mutex<u32>>,
 }
 
 impl Feed for Test {
@@ -69,8 +98,25 @@ impl Feed for Test {
         vec![Out::Hi { name: name.clone() }]
     }
 
-    async fn receive(&self, _name: &String, text: &str) -> Reply<String, Out> {
+    async fn recheck(&self, name: &String) -> Result<Option<String>, Refusal<Out>> {
+        *self.rechecks.lock().unwrap() += 1;
+        let answer = *self.recheck.lock().unwrap();
+        match answer {
+            Recheck::Keep => Ok(None),
+            Recheck::Promote => Ok(Some(format!("{name}+"))),
+            Recheck::Revoke => Err(Refusal::new()
+                .with_message(Out::Revoked)
+                .with_close(Close::new(4003, "revoked"))),
+            Recheck::Slow(wait) => {
+                tokio::time::sleep(wait).await;
+                Ok(None)
+            }
+        }
+    }
+
+    async fn receive(&self, name: &String, text: &str) -> Reply<String, Out> {
         match text.split_once(' ') {
+            Some(("who", _)) => Reply::none().send(Out::Caller { name: name.clone() }),
             Some(("join", topic)) => Reply::none().join(topic.to_owned()),
             Some(("leave", topic)) => Reply::none().leave(topic.to_owned()),
             Some(("echo", n)) => Reply::none().send(Out::Note {
@@ -93,6 +139,7 @@ async fn live(State(test): State<Test>, ws: WebSocketUpgrade) -> Response {
         .hello_within(test.hello_within)
         .write_within(test.write_within)
         .ping_every(test.ping)
+        .recheck_every(test.recheck_every)
         .when_behind(test.behind);
     ws.on_upgrade(move |s| async move {
         let ended = socket.serve(s).await;
@@ -105,6 +152,8 @@ struct Server {
     hub: Hub<String, Out>,
     ended: mpsc::UnboundedReceiver<Ended>,
     hellos: Arc<Mutex<Vec<Option<String>>>>,
+    recheck: Arc<Mutex<Recheck>>,
+    rechecks: Arc<Mutex<u32>>,
 }
 
 async fn server(configure: impl FnOnce(&mut Test)) -> Server {
@@ -117,10 +166,15 @@ async fn server(configure: impl FnOnce(&mut Test)) -> Server {
         hello_within: Duration::from_secs(5),
         write_within: Duration::from_secs(5),
         hellos: Arc::default(),
+        recheck_every: None,
+        recheck: Arc::default(),
+        rechecks: Arc::default(),
     };
     configure(&mut test);
     let hub = test.hub.clone();
     let hellos = test.hellos.clone();
+    let recheck = test.recheck.clone();
+    let rechecks = test.rechecks.clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/live", listener.local_addr().unwrap());
     let app = Router::new().route("/live", get(live)).with_state(test);
@@ -130,6 +184,8 @@ async fn server(configure: impl FnOnce(&mut Test)) -> Server {
         hub,
         ended: rx,
         hellos,
+        recheck,
+        rechecks,
     }
 }
 
@@ -385,4 +441,160 @@ async fn a_client_that_stops_reading_is_dropped_when_a_write_stalls() {
     assert_eq!(s.hub.subscriptions(), 0);
     publisher.await.unwrap();
     drop(client);
+}
+
+/// Wait until `recheck` has been called `n` times.
+async fn rechecked(server: &Server, n: u32) {
+    for _ in 0..500 {
+        if *server.rechecks.lock().unwrap() >= n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("never rechecked {n} times");
+}
+
+#[tokio::test]
+async fn without_recheck_every_the_caller_is_never_rechecked() {
+    let s = server(|_| {}).await;
+    let mut client = connect(&s.url, "ada").await;
+    envelope(&mut client).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    client.send(Message::text("who ")).await.unwrap();
+    assert_eq!(
+        envelope(&mut client).await.message,
+        Out::Caller { name: "ada".into() }
+    );
+    assert_eq!(*s.rechecks.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_recheck_that_answers_none_keeps_the_connection_and_its_caller() {
+    let s = server(|t| t.recheck_every = Some(Duration::from_millis(20))).await;
+    let mut client = connect(&s.url, "ada").await;
+    envelope(&mut client).await;
+    rechecked(&s, 3).await;
+    client.send(Message::text("who ")).await.unwrap();
+    assert_eq!(
+        envelope(&mut client).await.message,
+        Out::Caller { name: "ada".into() }
+    );
+    subscribed(&s.hub, "all", 1).await;
+    s.hub.publish(&"all".into(), Out::Note { n: 1 });
+    assert_eq!(envelope(&mut client).await.message, Out::Note { n: 1 });
+}
+
+#[tokio::test]
+async fn a_recheck_that_answers_a_caller_replaces_it() {
+    let s = server(|t| {
+        t.recheck_every = Some(Duration::from_millis(20));
+        *t.recheck.lock().unwrap() = Recheck::Promote;
+    })
+    .await;
+    let mut client = connect(&s.url, "ada").await;
+    envelope(&mut client).await;
+    rechecked(&s, 1).await;
+    // Stop promoting, then let a recheck that keeps it pass, so the
+    // replacement has surely been taken.
+    *s.recheck.lock().unwrap() = Recheck::Keep;
+    let seen = *s.rechecks.lock().unwrap();
+    rechecked(&s, seen + 1).await;
+    client.send(Message::text("who ")).await.unwrap();
+    let Out::Caller { name } = envelope(&mut client).await.message else {
+        panic!("expected the caller");
+    };
+    assert!(name.starts_with("ada+"), "{name}");
+    // The topics stay those of the hello.
+    assert_eq!(s.hub.subscribers(&"inbox:ada".to_owned()), 1);
+}
+
+#[tokio::test]
+async fn a_refused_recheck_sends_its_message_and_closes_with_its_code() {
+    let mut s = server(|t| t.recheck_every = Some(Duration::from_millis(30))).await;
+    let mut client = connect(&s.url, "ada").await;
+    envelope(&mut client).await;
+    subscribed(&s.hub, "all", 1).await;
+    *s.recheck.lock().unwrap() = Recheck::Revoke;
+    assert_eq!(envelope(&mut client).await.message, Out::Revoked);
+    assert_eq!(closed_with(&mut client).await, (4003, "revoked".into()));
+    assert_eq!(ended(&mut s).await, Ended::Revoked);
+    assert_eq!(s.hub.subscriptions(), 0);
+}
+
+#[tokio::test]
+async fn a_refused_recheck_closes_with_1008_by_default() {
+    #[derive(Clone)]
+    struct SignedOut(Hub<String, Out>);
+    impl Feed for SignedOut {
+        type Topic = String;
+        type Message = Out;
+        type Caller = ();
+        async fn authenticate(&self, _: Option<&str>) -> Result<(), Refusal<Out>> {
+            Ok(())
+        }
+        async fn recheck(&self, _: &()) -> Result<Option<()>, Refusal<Out>> {
+            Err(Refusal::new())
+        }
+        async fn topics(&self, _: &()) -> Vec<String> {
+            vec!["all".into()]
+        }
+        fn encode(&self, out: Outgoing<'_, String, Out>) -> Option<String> {
+            out.to_json().ok()
+        }
+    }
+    async fn live(State(feed): State<SignedOut>, ws: WebSocketUpgrade) -> Response {
+        Socket::new(feed.0.clone(), feed)
+            .recheck_every(Some(Duration::from_millis(20)))
+            .upgrade(ws)
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/live", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route("/live", get(live))
+        .with_state(SignedOut(Hub::default()));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let mut client = connect(&url, "anyone").await;
+    assert_eq!(
+        closed_with(&mut client).await,
+        (1008, "unauthorized".into())
+    );
+}
+
+#[tokio::test]
+async fn rechecks_run_while_the_client_sends_nothing() {
+    // No pings, and the client neither sends nor reads: only the timer
+    // can start a recheck.
+    let mut s = server(|t| t.recheck_every = Some(Duration::from_millis(20))).await;
+    let mut client = connect(&s.url, "ada").await;
+    rechecked(&s, 3).await;
+    *s.recheck.lock().unwrap() = Recheck::Revoke;
+    assert_eq!(ended(&mut s).await, Ended::Revoked);
+    envelope(&mut client).await;
+    assert_eq!(envelope(&mut client).await.message, Out::Revoked);
+    assert_eq!(closed_with(&mut client).await.0, 4003);
+}
+
+#[tokio::test]
+async fn a_slow_recheck_holds_up_nothing_published() {
+    let s = server(|t| {
+        t.recheck_every = Some(Duration::from_millis(20));
+        *t.recheck.lock().unwrap() = Recheck::Slow(Duration::from_secs(60));
+    })
+    .await;
+    let mut client = connect(&s.url, "ada").await;
+    envelope(&mut client).await;
+    subscribed(&s.hub, "all", 1).await;
+    rechecked(&s, 1).await;
+    // A recheck is running, and would for a minute.
+    let started = tokio::time::Instant::now();
+    s.hub.publish(&"all".into(), Out::Note { n: 1 });
+    assert_eq!(envelope(&mut client).await.message, Out::Note { n: 1 });
+    client.send(Message::text("echo 2")).await.unwrap();
+    assert_eq!(envelope(&mut client).await.message, Out::Note { n: 2 });
+    assert!(started.elapsed() < Duration::from_secs(1));
+    // The one still running is dropped when the next is due, and the
+    // connection carries on.
+    rechecked(&s, 3).await;
+    s.hub.publish(&"all".into(), Out::Note { n: 3 });
+    assert_eq!(envelope(&mut client).await.message, Out::Note { n: 3 });
 }
