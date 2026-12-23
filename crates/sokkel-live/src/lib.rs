@@ -196,6 +196,11 @@
 //! - [`receive`](socket::Feed::receive) answers what the client sends
 //!   later, and may join or leave topics (again, as the application
 //!   allows) or close;
+//! - [`recheck`](socket::Feed::recheck), with
+//!   [`recheck_every`](socket::Socket::recheck_every) set, asks again
+//!   whether the caller may still read, so a connection does not outlive
+//!   a sign-out or a removed role: it keeps the caller, replaces it, or
+//!   refuses and closes;
 //! - [`encode`](socket::Feed::encode) writes a message as a text frame.
 //!
 //! [`socket::Socket`] drives one connection through it, and
@@ -299,7 +304,7 @@
 //!
 //! | Code | Reason | When |
 //! |---|---|---|
-//! | 1008 | `unauthorized` | The hello was refused ([`socket::Close::UNAUTHORIZED`], the default of a [`socket::Refusal`]) |
+//! | 1008 | `unauthorized` | The hello, or a [recheck](socket::Feed::recheck), was refused ([`socket::Close::UNAUTHORIZED`], the default of a [`socket::Refusal`]) |
 //! | 1013 | `behind` | The client fell behind ([`socket::Close::BEHIND`]); reconnect for what is current |
 //! | 1001 | `silent` | No answer to pings for two intervals ([`socket::Close::SILENT`]) |
 //! | 1001 | `closing` | The hub was closed: the server is shutting down ([`socket::Close::CLOSING`]) |

@@ -95,6 +95,7 @@ The application implements `socket::Feed`:
 | `topics` | Which topics that caller reads: the authorization is the application's |
 | `snapshot` | What is current for the caller, sent before any change |
 | `receive` | What to do with a later message: reply, join or leave topics, close |
+| `recheck` | Whether the caller may still read, every `recheck_every` (off by default): unchanged, a new caller, or a refusal |
 | `encode` | The text frame for a message |
 
 `socket::Socket::new(hub, feed).upgrade(ws)` answers axum's
@@ -107,11 +108,21 @@ stopped reading. A client that falls behind is closed with 1013 by default, sinc
 client of a snapshot and its changes cannot repair a gap; `Behind::Skip`
 carries on instead, for messages that stand alone.
 
+A connection keeps the caller `authenticate` found, so without more it
+outlives a sign-out or a removed role. `Socket::recheck_every(Some(d))`
+asks `Feed::recheck` every `d`, whether the client sends anything or not:
+`Ok(None)` keeps the caller, `Ok(Some(caller))` replaces it (the topics
+are not asked again), and a refusal sends its message and closes as a
+refused hello does, 1008 by default (`Ended::Revoked`). A recheck runs
+beside the connection, so a slow one holds up no published message; one
+still running when the next is due is dropped, the caller kept, and the
+next started.
+
 ## Close codes
 
 | Code | Reason | When |
 |---|---|---|
-| 1008 | `unauthorized` | The hello was refused (a refusal may choose another code) |
+| 1008 | `unauthorized` | The hello, or a recheck, was refused (a refusal may choose another code) |
 | 1013 | `behind` | The client fell behind; reconnect for what is current |
 | 1001 | `silent` | No answer to pings for two intervals |
 | 1001 | `closing` | The hub was closed: the server is shutting down |
