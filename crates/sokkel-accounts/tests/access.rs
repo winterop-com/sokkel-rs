@@ -147,6 +147,44 @@ fn a_subject_without_name_or_roles_leaves_them_out() {
 }
 
 #[test]
+fn a_phone_number_round_trips_as_the_openid_claim() {
+    let ada = ada().with_phone("+4722000000");
+    let token = issuer().issue_at(&ada, AUDIENCE, 5, now()).unwrap();
+    let (_, payload) = parts(token.as_str());
+    assert_eq!(payload["phone_number"], "+4722000000");
+    assert!(payload.get("phone").is_none());
+    let claims = verifier()
+        .verify_at::<Access>(token.as_str(), now())
+        .unwrap();
+    assert_eq!(claims.phone.as_deref(), Some("+4722000000"));
+    assert_eq!(claims.into_subject(), ada);
+}
+
+#[test]
+fn a_subject_without_a_phone_number_leaves_it_out() {
+    let token = issuer().issue_at(&ada(), AUDIENCE, 5, now()).unwrap();
+    let (_, payload) = parts(token.as_str());
+    assert!(payload.get("phone_number").is_none());
+    let claims = verifier()
+        .verify_at::<Access>(token.as_str(), now())
+        .unwrap();
+    assert!(claims.phone.is_none());
+}
+
+#[test]
+fn a_token_from_before_the_phone_number_still_verifies() {
+    // The claims an issuer wrote before it knew of phone numbers, signed
+    // with the same key.
+    let ada = ada();
+    let old = signed(&SEED, &header(), &claims(&ada));
+    let claims = verifier().verify_at::<Access>(&old, now()).unwrap();
+    assert_eq!(claims.account, ada.account);
+    assert_eq!(claims.name.as_deref(), Some("Ada Lovelace"));
+    assert!(claims.phone.is_none());
+    assert_eq!(claims.into_subject(), ada);
+}
+
+#[test]
 fn another_audience_or_issuer_is_refused() {
     let token = issuer().issue_at(&ada(), "orders-us", 5, now()).unwrap();
     assert_eq!(

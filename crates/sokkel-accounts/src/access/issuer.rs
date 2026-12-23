@@ -331,6 +331,7 @@ impl Issuer {
             exp: expires_at,
             email: subject.email.as_str().to_owned(),
             name: subject.name.clone(),
+            phone: subject.phone.clone(),
             roles: subject
                 .roles
                 .names()

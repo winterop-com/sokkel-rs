@@ -9,7 +9,7 @@
 //! signed-in session into an access token for one service (an audience),
 //! good for a few minutes; that service's [`Verifier`] checks it with the
 //! issuer's public key alone and gets its [`Claims`]: the account, its
-//! email, its name and its roles.
+//! email, its name, its phone number and its roles.
 //!
 //! See the [crate guide](crate#access-tokens) for the whole flow, with
 //! axum.
@@ -23,7 +23,8 @@
 //!   [`KeyId`] is the key's RFC 7638 thumbprint.
 //! - **Claims:** `iss` (the issuer), `sub` (the account's id), `aud` (the
 //!   service it is for), `iat` and `nbf` (when it was issued), `exp` (when
-//!   it expires), `email`, `name` (if there is one) and `roles` (role
+//!   it expires), `email`, `name` and `phone_number` (if there are
+//!   ones; `phone_number` is the OpenID Connect claim) and `roles` (role
 //!   names, if any).
 //!
 //! A verifier accepts `EdDSA` and nothing else: `none`, `HS256` and every

@@ -10,9 +10,10 @@ use crate::{AccountId, Email, Role, RoleSet};
 /// Who an access token is about: the signed-in account, as the service
 /// that keeps the accounts knows it.
 ///
-/// The account's id and email come from storage; its display name, if the
-/// application keeps one, from the application's own tables; its roles
-/// are what the token lets it do elsewhere (all of them, or fewer).
+/// The account's id and email come from storage; its display name and
+/// phone number, if the application keeps them, from the application's
+/// own tables; its roles are what the token lets it do elsewhere (all of
+/// them, or fewer).
 ///
 /// ```
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -26,8 +27,10 @@ use crate::{AccountId, Email, Role, RoleSet};
 ///
 /// let ada = Subject::new(AccountId::new(uuid::Uuid::nil()), Email::parse("ada@example.org")?)
 ///     .with_name("Ada Lovelace")
+///     .with_phone("+47 22 00 00 00")
 ///     .with_roles(RoleSet::new([Access::Member]));
 /// assert_eq!(ada.name.as_deref(), Some("Ada Lovelace"));
+/// assert_eq!(ada.phone.as_deref(), Some("+47 22 00 00 00"));
 /// # Ok::<(), sokkel_accounts::EmailError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,12 +41,18 @@ pub struct Subject<R: Role> {
     pub email: Email,
     /// The name to show for it, if any (`name`).
     pub name: Option<String>,
+    /// Its phone number, if any (`phone_number`, the OpenID Connect
+    /// claim), as the application keeps it: the crate neither checks nor
+    /// rewrites it. E.164 (`+4722000000`) is what OpenID Connect
+    /// recommends.
+    pub phone: Option<String>,
     /// What it may do (`roles`; left out when empty).
     pub roles: RoleSet<R>,
 }
 
 impl<R: Role> Subject<R> {
-    /// The account with this id and email, with no name and no roles.
+    /// The account with this id and email, with no name, no phone number
+    /// and no roles.
     ///
     /// ```
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -56,7 +65,7 @@ impl<R: Role> Subject<R> {
     /// use sokkel_accounts::{AccountId, Email};
     ///
     /// let subject = Subject::<Access>::new(AccountId::new(uuid::Uuid::nil()), Email::parse("ada@example.org")?);
-    /// assert!(subject.name.is_none() && subject.roles.is_empty());
+    /// assert!(subject.name.is_none() && subject.phone.is_none() && subject.roles.is_empty());
     /// # Ok::<(), sokkel_accounts::EmailError>(())
     /// ```
     pub fn new(account: AccountId, email: Email) -> Subject<R> {
@@ -64,6 +73,7 @@ impl<R: Role> Subject<R> {
             account,
             email,
             name: None,
+            phone: None,
             roles: RoleSet::empty(),
         }
     }
@@ -88,6 +98,29 @@ impl<R: Role> Subject<R> {
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Subject<R> {
         self.name = Some(name.into());
+        self
+    }
+
+    /// The same, with a phone number, carried as it is given.
+    ///
+    /// ```
+    /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    /// # enum Access { Member }
+    /// # impl sokkel_accounts::Role for Access {
+    /// #     const ALL: &'static [Access] = &[Access::Member];
+    /// #     fn name(self) -> &'static str { "member" }
+    /// # }
+    /// use sokkel_accounts::access::Subject;
+    /// use sokkel_accounts::{AccountId, Email};
+    ///
+    /// let subject = Subject::<Access>::new(AccountId::new(uuid::Uuid::nil()), Email::parse("ada@example.org")?)
+    ///     .with_phone("+4722000000");
+    /// assert_eq!(subject.phone.as_deref(), Some("+4722000000"));
+    /// # Ok::<(), sokkel_accounts::EmailError>(())
+    /// ```
+    #[must_use]
+    pub fn with_phone(mut self, phone: impl Into<String>) -> Subject<R> {
+        self.phone = Some(phone.into());
         self
     }
 
@@ -117,13 +150,15 @@ impl<R: Role> Subject<R> {
 
 #[cfg(feature = "postgres")]
 impl<R: Role> From<crate::postgres::Account<R>> for Subject<R> {
-    /// The stored account's id, email and roles, with no name: add the
-    /// application's with [`Subject::with_name`].
+    /// The stored account's id, email and roles, with no name or phone
+    /// number: add the application's with [`Subject::with_name`] and
+    /// [`Subject::with_phone`].
     fn from(account: crate::postgres::Account<R>) -> Subject<R> {
         Subject {
             account: account.id(),
             email: account.email().clone(),
             name: None,
+            phone: None,
             roles: account.roles().clone(),
         }
     }
@@ -171,6 +206,9 @@ pub struct Claims<R: Role> {
     pub email: Email,
     /// Its display name, if the token has one (`name`).
     pub name: Option<String>,
+    /// Its phone number, if the token has one (`phone_number`). A token
+    /// issued without one, or before the claim existed, has `None`.
+    pub phone: Option<String>,
     /// What it may do, of the roles this service knows (`roles`).
     pub roles: RoleSet<R>,
     /// Who issued the token (`iss`).
@@ -225,6 +263,7 @@ impl<R: Role> Claims<R> {
             account: self.account,
             email: self.email,
             name: self.name,
+            phone: self.phone,
             roles: self.roles,
         }
     }
@@ -255,6 +294,12 @@ pub(crate) struct Wire {
     pub(crate) email: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) name: Option<String>,
+    #[serde(
+        rename = "phone_number",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) phone: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) roles: Vec<String>,
 }
