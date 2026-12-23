@@ -33,6 +33,15 @@ impl Client {
         }
     }
 
+    /// The app over `db`, migrated, looking an open feed's session up again
+    /// every `every`.
+    pub async fn rechecking(db: PgPool, every: std::time::Duration) -> Client {
+        migrate(&db).await.expect("the migrations run");
+        let mut state = AppState::new(db.clone());
+        state.recheck_feeds = every;
+        Client { app: app(state), db }
+    }
+
     /// The app over `db`, migrated, serving `apps` as the web app.
     pub async fn serving(db: PgPool, apps: sokkel_webapps::WebApps) -> Client {
         migrate(&db).await.expect("the migrations run");

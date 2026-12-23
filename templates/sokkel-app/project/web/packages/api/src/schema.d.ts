@@ -115,7 +115,8 @@ export interface paths {
          *     its cookie standing for the session; the server answers `ready`, then a
          *     `note` message for each note of yours written from then on. A wrong or
          *     missing token gets an `error` with the code `unauthorized`, and the
-         *     socket closes (1008). The messages are the `ClientMessage` and
+         *     socket closes (1008); so does a feed whose session ends while it is
+         *     open, within half a minute. The messages are the `ClientMessage` and
          *     `ServerMessage` schemas. A handshake whose `Origin` is not this host is
          *     refused.
          *

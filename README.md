@@ -49,6 +49,13 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 `"@winterop-com/sokkel-api": "0.8.0"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
+## Unreleased
+
+- **The template's live feed closes after a sign-out.** It turns on `sokkel-live`'s recheck: an open
+  feed's session is looked up again every 30 seconds, and a feed whose session has ended gets
+  `unauthorized` and closes (1008). Only new projects get it; one made earlier copies `recheck`
+  and `recheck_every` from the template's `http/live.rs`.
+
 ## Upgrading to 0.8.0
 
 Open WebSocket connections can ask again who is connected, and access tokens can carry a phone

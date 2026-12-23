@@ -1,5 +1,7 @@
 //! What every handler shares, built once at start-up.
 
+use std::time::Duration;
+
 use sokkel_accounts::axum::{Authenticator, CrossSiteGuard, SameSite, Secure, SessionCookie};
 use sokkel_accounts::postgres::{Accounts, Caller};
 use sokkel_problems::Problem;
@@ -8,7 +10,7 @@ use sqlx::PgPool;
 
 use crate::access::Access;
 use crate::config;
-use crate::http::live::Live;
+use crate::http::live::{Live, RECHECK_FEEDS};
 
 /// The header a web app names itself in, picking its session cookie.
 pub const CLIENT_HEADER: &str = "x-client";
@@ -25,6 +27,9 @@ pub struct AppState {
     /// The live feed's hub: a change published to an account's id
     /// reaches its open feeds (`sokkel-live`).
     pub live: Live,
+    /// How often an open feed's session is looked up again; tests ask
+    /// sooner.
+    pub recheck_feeds: Duration,
     /// The cookie a web app's session is kept in: one per app, named by
     /// its `X-Client` header (`app_name_session_app`), `HttpOnly`,
     /// `SameSite=Strict` and sent to `/api` only.
@@ -51,6 +56,7 @@ impl AppState {
             accounts: Accounts::new(db.clone()),
             http: HttpMetrics::new(meter),
             live: Live::default(),
+            recheck_feeds: RECHECK_FEEDS,
             cookie: session_cookie(),
             guard: CrossSiteGuard::new(),
             db,
