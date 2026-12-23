@@ -55,6 +55,10 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
   feed's session is looked up again every 30 seconds, and a feed whose session has ended gets
   `unauthorized` and closes (1008). Only new projects get it; one made earlier copies `recheck`
   and `recheck_every` from the template's `http/live.rs`.
+- **`sokkel-accounts`' `Accounts::check_session`** says who holds a session token as `authenticate`
+  does, without counting as a use of the session. The template's recheck asks it, so an open feed
+  does not keep an idle session alive. A `recheck` that calls `authenticate` renews the session at
+  every look: call `check_session` instead.
 
 ## Upgrading to 0.8.0
 

@@ -179,7 +179,9 @@
 //! idle time unused (30 days by default), each use renewing it (sliding
 //! expiry), and optionally at a maximum age however much it is used. To
 //! save a write per request, it can record a use only when the last
-//! recorded one is older than an interval.
+//! recorded one is older than an interval. A server that looks a session
+//! up again by itself, as behind an open connection, does so without
+//! renewing it (`check_session`, with the `postgres` feature).
 //!
 //! ```
 //! use std::time::Duration;
