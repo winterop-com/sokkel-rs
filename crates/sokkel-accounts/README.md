@@ -243,9 +243,9 @@ know who is signed in without asking the central one on each request. The
 
 ```toml
 # The central service
-sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.0", features = ["access-tokens"] }
+sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.8.1", features = ["access-tokens"] }
 # A service that only checks tokens: no Postgres from this crate
-sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.0", default-features = false, features = ["axum", "access-tokens"] }
+sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.8.1", default-features = false, features = ["axum", "access-tokens"] }
 ```
 
 - **The token** is a compact JWS signed with EdDSA (Ed25519). Header:
