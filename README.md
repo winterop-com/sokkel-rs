@@ -34,8 +34,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.1", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.7.1" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.8.0", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.8.0" }
 ```
 
 To try a change to the crates in a product before it is tagged, point Cargo at a checkout:
@@ -46,10 +46,15 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is:
-`"@winterop-com/sokkel-api": "0.7.1"`, with the `@winterop-com` scope pointed at
+`"@winterop-com/sokkel-api": "0.8.0"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
 
-## Unreleased
+## Upgrading to 0.8.0
+
+Open WebSocket connections can ask again who is connected, and access tokens can carry a phone
+number. Both are off until an app asks for them. One thing to change: code that builds
+`sokkel-accounts`' `Subject` or `Claims` field by field adds `phone`. There are no migrations, and
+the template and `@winterop-com/sokkel-api` are as they were.
 
 `sokkel-live`'s WebSocket connections can ask again who is connected, and nothing changes for an
 app that does not ask for it: rechecks are off by default.
