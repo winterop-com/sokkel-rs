@@ -41,8 +41,8 @@ use crate::state::AppState;
 const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
 /// How often an open feed's session is looked up again: about how long a
-/// feed may outlive a sign-out. Each look counts as using the session, as
-/// a request does.
+/// feed may outlive a sign-out. A look does not count as using the
+/// session, so an open feed keeps no idle session alive.
 pub const RECHECK_FEEDS: Duration = Duration::from_secs(30);
 
 /// The hub every change is published to: one topic per account, its id.
@@ -196,7 +196,7 @@ impl Feed for Readers {
     /// the caller's. A database that does not answer keeps the feed until
     /// the next look, so a short outage signs nobody out.
     async fn recheck(&self, reader: &Reader) -> Result<Option<Reader>, Refusal<ServerMessage>> {
-        match self.state.accounts.authenticate(&reader.token).await {
+        match self.state.accounts.check_session(&reader.token).await {
             Ok(Some(caller)) if caller == reader.caller => Ok(None),
             Ok(Some(caller)) => Ok(Some(Reader {
                 caller,

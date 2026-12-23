@@ -119,6 +119,37 @@ async fn a_feed_closes_once_its_session_is_signed_out(db: PgPool) {
     assert_eq!(next(&mut bo_feed).await.unwrap()["note"]["title"], "Still here");
 }
 
+#[sqlx::test(migrations = false)]
+async fn an_open_feed_keeps_no_idle_session_alive(db: PgPool) {
+    let c = Client::rechecking(db, Duration::from_millis(100)).await;
+    let url = serve(&c).await;
+    let ada = c.sign_up("ada").await;
+    let mut feed = open(&url, &ada).await;
+    assert_eq!(next(&mut feed).await.unwrap()["type"], "ready");
+
+    // Unused for a day: many looks later it still is.
+    sqlx::query("update sokkel_account_sessions set last_used_at = now() - interval '1 day'")
+        .execute(&c.db)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let untouched: bool = sqlx::query_scalar(
+        "select last_used_at < now() - interval '23 hours' from sokkel_account_sessions",
+    )
+    .fetch_one(&c.db)
+    .await
+    .unwrap();
+    assert!(untouched);
+
+    // Past the idle time, the feed closes though it was open throughout.
+    sqlx::query("update sokkel_account_sessions set last_used_at = now() - interval '31 days'")
+        .execute(&c.db)
+        .await
+        .unwrap();
+    assert_eq!(next(&mut feed).await.unwrap()["code"], "unauthorized");
+    assert_eq!(next(&mut feed).await, Err(Some(CloseCode::Policy)));
+}
+
 /// Sign up `name` as the web app, and the cookie its session is in.
 async fn web_sign_up(c: &Client, name: &str) -> String {
     let answer = c

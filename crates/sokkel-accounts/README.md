@@ -90,8 +90,9 @@ async fn start(pool: sqlx::PgPool) -> Result<(), Error> {
   default).
 - **Sessions** are random 256-bit tokens; only their SHA-256 is stored. A
   `SessionPolicy` ends one after an idle time (30 days by default), each
-  use renewing it, and optionally at a maximum age. Signing out deletes it
-  at once; signing out everywhere deletes all of an account's.
+  use renewing it, and optionally at a maximum age. `check_session` looks
+  one up without renewing it, for a server that asks again by itself, as
+  behind an open connection. Signing out deletes it at once; signing out everywhere deletes all of an account's.
 - **Access tokens** (`access-tokens`): Ed25519-signed tokens (a compact
   JWS) that one service issues from a session and others verify with its
   public keys alone, for a few minutes each.

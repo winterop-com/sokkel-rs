@@ -287,6 +287,44 @@ async fn a_session_unused_for_the_idle_time_ends(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn checking_a_session_does_not_renew_it(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone());
+    let new = ada(&accounts).await;
+    sqlx::query("update sokkel_account_sessions set last_used_at = now() - interval '29 days'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let checked = accounts.check_session(new.token.as_str()).await.unwrap();
+    assert_eq!(checked.unwrap().account, new.account.id());
+    let untouched: bool = sqlx::query_scalar(
+        "select last_used_at < now() - interval '28 days' from sokkel_account_sessions",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(untouched);
+
+    sqlx::query("update sokkel_account_sessions set last_used_at = now() - interval '31 days'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let lapsed = accounts.check_session(new.token.as_str()).await.unwrap();
+    assert!(lapsed.is_none());
+    let left: i64 = sqlx::query_scalar("select count(*) from sokkel_account_sessions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "a lapsed session is deleted");
+    assert!(
+        accounts
+            .check_session("not a token")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn a_maximum_age_ends_a_session_in_use(pool: PgPool) {
     let day = Duration::from_secs(24 * 3600);
     let accounts = Accounts::<Access>::new(pool.clone())

@@ -25,7 +25,7 @@ use tokio::sync::Semaphore;
 
 use crate::{
     Email, HashError, HashingPolicy, Lockout, LockoutPolicy, PasswordError, PasswordRules, Role,
-    RoleSet, SessionPolicy, SessionToken, SetupCode, session,
+    RoleSet, SessionPolicy, SessionToken, SetupCode, TokenHash, session,
 };
 
 /// An account as stored: its id, email, roles and when it was made. Its
@@ -844,7 +844,8 @@ impl<R: Role> Accounts<R> {
 
     /// Who holds `token`, or none for a token that is unknown, signed out,
     /// or lapsed under the session policy (a lapsed one is deleted then).
-    /// A use is recorded, which keeps the session going.
+    /// A use is recorded, which keeps the session going;
+    /// [`check_session`](Self::check_session) asks without recording one.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -869,6 +870,60 @@ impl<R: Role> Accounts<R> {
     /// ```
     pub async fn authenticate(&self, token: &str) -> Result<Option<Caller<R>>> {
         let hash = SessionToken::from(token).hash();
+        let Some((caller, last_used)) = self.standing(&hash).await? else {
+            return Ok(None);
+        };
+        let now = Utc::now();
+        if self.sessions.needs_renewal(last_used, now) {
+            sqlx::query(
+                "update sokkel_account_sessions set last_used_at = $2
+                 where token_hash = $1 and last_used_at < $2",
+            )
+            .bind(hash.as_bytes().as_slice())
+            .bind(now)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(Some(caller))
+    }
+
+    /// Who a session token belongs to, as [`authenticate`](Self::authenticate)
+    /// answers, but without counting as a use of the session: its idle time
+    /// goes on. For a server that asks again by itself whether somebody is
+    /// still signed in, such as behind an open WebSocket connection, which
+    /// would otherwise keep an unused session alive for as long as it is
+    /// open. `None` for a token that is unknown, signed out or lapsed; a
+    /// lapsed session is deleted.
+    ///
+    /// ```
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    /// # sokkel_accounts::doc_support::with_database(|pool| async move {
+    /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    /// # enum R { Member }
+    /// # impl sokkel_accounts::Role for R {
+    /// #     const ALL: &'static [R] = &[R::Member];
+    /// #     fn name(self) -> &'static str { "member" }
+    /// # }
+    /// use sokkel_accounts::RoleSet;
+    /// use sokkel_accounts::postgres::Accounts;
+    ///
+    /// let accounts = Accounts::<R>::new(pool);
+    /// let new = accounts.sign_up("ada@example.org", "correct horse", RoleSet::new([R::Member]), "").await?;
+    /// let caller = accounts.check_session(new.token.as_str()).await?.expect("signed in");
+    /// assert_eq!(caller.account, new.account.id());
+    /// assert!(caller.may(R::Member));
+    /// assert!(accounts.check_session("not a token").await?.is_none());
+    /// # Ok(()) }).await }
+    /// ```
+    pub async fn check_session(&self, token: &str) -> Result<Option<Caller<R>>> {
+        let found = self.standing(&SessionToken::from(token).hash()).await?;
+        Ok(found.map(|(caller, _)| caller))
+    }
+
+    /// The caller of the session under `hash` and when it was last used, or
+    /// `None` when there is none or it has lapsed, which deletes it.
+    async fn standing(&self, hash: &TokenHash) -> Result<Option<(Caller<R>, DateTime<Utc>)>> {
         let row: Option<SessionRow> = sqlx::query_as(
             "select a.id, a.roles, s.created_at, s.last_used_at
              from sokkel_account_sessions s join sokkel_accounts a on a.id = s.account_id
@@ -880,28 +935,18 @@ impl<R: Role> Accounts<R> {
         let Some((id, roles, opened, last_used)) = row else {
             return Ok(None);
         };
-        let now = Utc::now();
-        if self.sessions.lapsed(opened, last_used, now) {
+        if self.sessions.lapsed(opened, last_used, Utc::now()) {
             sqlx::query("delete from sokkel_account_sessions where token_hash = $1")
                 .bind(hash.as_bytes().as_slice())
                 .execute(&self.pool)
                 .await?;
             return Ok(None);
         }
-        if self.sessions.needs_renewal(last_used, now) {
-            sqlx::query(
-                "update sokkel_account_sessions set last_used_at = $2
-                 where token_hash = $1 and last_used_at < $2",
-            )
-            .bind(hash.as_bytes().as_slice())
-            .bind(now)
-            .execute(&self.pool)
-            .await?;
-        }
-        Ok(Some(Caller {
+        let caller = Caller {
             account: AccountId(id),
             roles: roles_of(id, &roles)?,
-        }))
+        };
+        Ok(Some((caller, last_used)))
     }
 
     /// The session of `token` ends. Ending one that has already ended is
