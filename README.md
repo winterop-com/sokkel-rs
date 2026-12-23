@@ -67,6 +67,19 @@ app that does not ask for it: rechecks are off by default.
 - **`Ended` gained `Revoked`**; it is `#[non_exhaustive]`, so a `match` on it already has a
   catch-all.
 
+`sokkel-accounts`' access tokens can carry a phone number, and nothing changes for an app that
+does not give one: a token without it is as before.
+
+- **`Subject::with_phone("+4722000000")`** puts the account's phone number in the token, as the
+  OpenID Connect standard claim `phone_number`, and a verifier reads it back as
+  `Claims::phone` (`Option<String>`). It is carried as the application gives it, neither checked
+  nor rewritten; E.164 is what OpenID Connect recommends. Without it the claim is left out.
+- **Tokens issued without it verify as before**, with `Claims::phone` `None`: a service can be
+  upgraded before or after the issuer.
+- **`Subject` and `Claims` gained a public field.** Code that builds either with a struct
+  literal, or takes one apart naming every field, adds `phone`; code that uses `Subject::new` and
+  the `with_*` methods changes nothing.
+
 ## Upgrading to 0.7.1
 
 A patch to `sokkel-accounts`' cross-site guard, and nothing for an app to change:

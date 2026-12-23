@@ -495,8 +495,9 @@
 //!   one audience, good for a few minutes: 5 by default, at most 60.
 //! - The token is a compact JWS signed with EdDSA: a header naming the key
 //!   (`kid`), and claims naming the account (`sub`), its email, display
-//!   name and roles, the issuer (`iss`), the audience (`aud`), and when it
-//!   was issued and expires (`iat`, `nbf`, `exp`).
+//!   name, phone number (`phone_number`, if the application gives one) and
+//!   roles, the issuer (`iss`), the audience (`aud`), and when it was
+//!   issued and expires (`iat`, `nbf`, `exp`).
 //! - Each other service's [`access::Verifier`] holds the issuer's public
 //!   keys, by key id, and checks a token's signature, issuer, audience and
 //!   times with no storage and no call to the central service. It answers

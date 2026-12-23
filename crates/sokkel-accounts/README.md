@@ -250,8 +250,9 @@ sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0
 - **The token** is a compact JWS signed with EdDSA (Ed25519). Header:
   `{"alg":"EdDSA","typ":"at+jwt","kid":"<key id>"}`, the key id being the
   key's RFC 7638 thumbprint. Claims: `iss`, `sub` (the account id), `aud`,
-  `iat`, `nbf`, `exp`, `email`, `name` (if any) and `roles` (role names,
-  if any).
+  `iat`, `nbf`, `exp`, `email`, `name` and `phone_number` (if any; the
+  OpenID Connect claim, from `Subject::with_phone`, as `Claims::phone`) and
+  `roles` (role names, if any).
 - **`Issuer`** (central): an Ed25519 `SigningKey`, the issuer's name, and
   the audiences it issues for; `issue(&subject, audience, minutes)` refuses
   any other audience. A token lasts 1 to 60 minutes (`Issuer::MAX_MINUTES`);
@@ -277,7 +278,7 @@ sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0
   body is `{"audience": "orders-eu", "minutes": 5}` (`minutes` optional),
   the answer `{"access_token", "token_type": "Bearer", "expires_in"}`. The
   state implements `Exchange` (the issuer, and the `Subject` for a
-  signed-in account: its id, email, name and roles). An unknown audience
+  signed-in account: its id, email, name, phone number and roles). An unknown audience
   is `400 unknown_audience`, no session `401`, and a request signed in by
   an access token `401`: a token cannot buy a newer one.
 
