@@ -19,6 +19,7 @@ template that starts a new product on them. The front half is
 | [`sokkel-roads`](crates/sokkel-roads) | Street graphs from OpenStreetMap: shortest and fastest routes by A*, snapping to streets, street names, a compact file format, and an Overpass fetcher |
 | [`sokkel-jobs`](crates/sokkel-jobs) | A durable background job queue on Postgres: typed jobs, workers, retries and schedules, enqueued in the caller's own transaction |
 | [`sokkel-webapps`](crates/sokkel-webapps) | Web apps built into the binary, served beside the API: client routes to `index.html`, missing files `404`, hashed assets cached for good, apps under paths or on hosts of their own, and a Content-Security-Policy on every page that lets in its inline scripts by hash |
+| [`sokkel-plugins`](crates/sokkel-plugins) | Plugins for an app, as programs in any language: a static `plugin.json`, one answer per run or a session of JSON lines over standard input and output, limits on time and size, and calls between plugins that pass through the app |
 
 Each crate's README and crate documentation is its guide, with runnable examples
 (`cargo run -p sokkel-settings --example basic`). Integrations (axum, utoipa, Postgres) are
