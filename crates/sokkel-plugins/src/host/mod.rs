@@ -97,7 +97,8 @@ pub struct Settings {
 /// same plugins; when the last goes, the sessions end.
 ///
 /// Nothing of a plugin runs before [`Plugins::enable`]. Every call blocks, so an app with a window
-/// asks on another thread.
+/// asks on another thread. Dropping the last clone blocks too, for up to half a second, while the
+/// sessions end.
 ///
 /// ```
 /// use sokkel_plugins::{Cancel, Plugins, Settings, in_folders};
@@ -171,7 +172,8 @@ impl Plugins {
         Ok(manifest)
     }
 
-    /// Disables a plugin, and ends its session.
+    /// Disables a plugin, and ends its session, which can take half a second. A program that runs
+    /// once and is still at it goes on: its [`Cancel`] ends that.
     pub fn disable(&self, id: &str) {
         lock(&self.0.enabled).remove(id);
         let session = lock(&self.0.sessions).remove(id);
@@ -202,7 +204,7 @@ impl Plugins {
     }
 
     /// Ends the sessions nothing has been asked of for this long. An app calls it now and then, or
-    /// with zero when its window closes.
+    /// with zero when its window closes. It can take half a second.
     pub fn end_idle(&self, time: Duration) {
         let mut idle = Vec::new();
         lock(&self.0.sessions).retain(|_, session| {
@@ -334,6 +336,11 @@ impl Inner {
         let mut sessions = lock(&this.sessions);
         if let Some(session) = sessions.get(id).filter(|session| !session.is_over()) {
             return Ok(session.clone());
+        }
+        // `disable` takes the plugin from `enabled` before it locks `sessions`, which is held here:
+        // either this sees that it is gone, or `disable` finds the session started below.
+        if !lock(&this.enabled).contains_key(id) {
+            return Err(Error::NotEnabled(id.to_owned()));
         }
         let mut command = this.command(this.found(id)?, &manifest.run)?;
         let (host, from): (Weak<Self>, _) = (Arc::downgrade(this), id.to_owned());

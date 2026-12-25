@@ -54,6 +54,9 @@ answer is no longer waited for. The program is then ended with what it started, 
 its process group. `Settings` holds the limits (10 seconds and 1 MB unless told otherwise), the
 variables a plugin is given, and those it is not, such as the app's tokens.
 
+Ending a session can take half a second, so `disable`, `end_idle` and dropping the last `Plugins` are
+not for the window's thread either.
+
 ## plugin.json
 
 | Key | Is |
