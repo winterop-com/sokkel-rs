@@ -35,8 +35,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.8.1", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.8.1" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.9.0", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.9.0" }
 ```
 
 To try a change to the crates in a product before it is tagged, point Cargo at a checkout:
@@ -47,8 +47,14 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is:
-`"@winterop-com/sokkel-api": "0.8.1"`, with the `@winterop-com` scope pointed at
+`"@winterop-com/sokkel-api": "0.9.0"`, with the `@winterop-com` scope pointed at
 `https://npm.pkg.github.com`.
+
+## Upgrading to 0.9.0
+
+A new crate, [`sokkel-plugins`](crates/sokkel-plugins): plugins for an app, as programs in any
+language. Nothing to change in an app, and no migrations; the other crates, the template and
+`@winterop-com/sokkel-api` are as they were.
 
 ## Upgrading to 0.8.1
 
