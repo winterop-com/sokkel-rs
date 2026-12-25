@@ -1,0 +1,187 @@
+//! What a plugin says of itself, in its `plugin.json`.
+
+use std::collections::BTreeMap;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The protocol this crate speaks. A manifest that asks for a later one is refused.
+pub const PROTOCOL: u32 = 1;
+
+/// How a plugin's program runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// Once for each question: the words are its last argument, it prints one JSON object and ends.
+    #[default]
+    Once,
+    /// It stays, and answers requests as JSON lines until its standard input closes.
+    Session,
+}
+
+/// Something a plugin does for the app and for other plugins, by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Method {
+    /// What it is called by.
+    pub name: String,
+    /// What it does, in a sentence.
+    #[serde(default)]
+    pub description: String,
+}
+
+/// A `plugin.json`.
+///
+/// Whatever it holds besides the fields here is a section for one app, by the app's name. An app
+/// reads its own with [`Manifest::section`] and never sees the others.
+///
+/// ```
+/// use sokkel_plugins::{Manifest, Mode};
+///
+/// let manifest = Manifest::parse(
+///     r#"{
+///         "name": "Hello",
+///         "description": "Says hello.",
+///         "run": ["/bin/sh", "hello.sh"],
+///         "permissions": {"network": "Asks a server for the greeting"},
+///         "launcher": {"keyword": "hi"}
+///     }"#,
+/// )
+/// .unwrap();
+/// assert_eq!(manifest.mode, Mode::Once);
+///
+/// #[derive(serde::Deserialize)]
+/// struct Launcher {
+///     keyword: String,
+/// }
+/// let own: Option<Launcher> = manifest.section("launcher").unwrap();
+/// assert_eq!(own.unwrap().keyword, "hi");
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Manifest {
+    /// What it is called, for a person.
+    pub name: String,
+    /// Its version, as its author counts.
+    #[serde(default)]
+    pub version: String,
+    /// What it does, in a sentence.
+    #[serde(default)]
+    pub description: String,
+    /// The program and its arguments. `./` in front of the program finds it in the plugin's folder.
+    pub run: Vec<String>,
+    /// How the program runs.
+    #[serde(default)]
+    pub mode: Mode,
+    /// The protocol it speaks, [`PROTOCOL`] when left out.
+    #[serde(default = "protocol")]
+    pub protocol: u32,
+    /// What it reaches, by name, and why: `{"network": "Asks GitHub"}`. A promise to show before the
+    /// plugin is enabled. Nothing holds the program to it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub permissions: BTreeMap<String, String>,
+    /// What other plugins may ask of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<Method>,
+    /// What it asks of other plugins, as an id and a method: `github.search`. The host holds it to
+    /// these. The other plugin runs with its own permissions, so what is shown before enabling says
+    /// that this one gets that through it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<String>,
+    /// The apps' own sections, by the app's name.
+    #[serde(flatten)]
+    pub sections: BTreeMap<String, Value>,
+}
+
+fn protocol() -> u32 {
+    PROTOCOL
+}
+
+impl Manifest {
+    /// Reads a manifest, or says what is wrong with it.
+    pub fn parse(json: &str) -> Result<Self, String> {
+        let manifest: Self = serde_json::from_str(json).map_err(|error| error.to_string())?;
+        if manifest.name.trim().is_empty() {
+            return Err("name is empty".to_owned());
+        }
+        if manifest
+            .run
+            .first()
+            .is_none_or(|program| program.is_empty())
+        {
+            return Err("run names no program".to_owned());
+        }
+        let named = |call: &&String| {
+            let parts = call.split_once('.');
+            parts.is_none_or(|(id, method)| !is_id(id) || method.is_empty())
+        };
+        if let Some(call) = manifest.calls.iter().find(named) {
+            return Err(format!(
+                "calls: {call} is no plugin and method, as github.search is"
+            ));
+        }
+        if manifest.protocol == 0 || manifest.protocol > PROTOCOL {
+            return Err(format!(
+                "it speaks protocol {}, and this app speaks {PROTOCOL}",
+                manifest.protocol
+            ));
+        }
+        Ok(manifest)
+    }
+
+    /// The section for the app called `app`, if there is one.
+    pub fn section<T: DeserializeOwned>(&self, app: &str) -> Result<Option<T>, String> {
+        let section = self.sections.get(app).cloned();
+        section
+            .map(|section| {
+                serde_json::from_value(section).map_err(|error| format!("{app}: {error}"))
+            })
+            .transpose()
+    }
+}
+
+/// Whether `id` can name a plugin: lowercase letters, digits and hyphens, from a letter to a letter
+/// or a digit.
+///
+/// ```
+/// assert!(sokkel_plugins::is_id("git-hub2"));
+/// assert!(!sokkel_plugins::is_id("../x"));
+/// ```
+pub fn is_id(id: &str) -> bool {
+    let of = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    let bytes = id.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_lowercase)
+        && bytes.last().is_some_and(|last| of(*last))
+        && bytes.iter().all(|byte| of(*byte) || *byte == b'-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_wrong_is_said() {
+        for (json, says) in [
+            ("{", "EOF"),
+            (r#"{"name":" ","run":["x"]}"#, "name is empty"),
+            (r#"{"name":"a","run":[]}"#, "no program"),
+            (r#"{"name":"a","run":["x"],"protocol":2}"#, "protocol 2"),
+            (r#"{"name":"a","run":["x"],"calls":["jq"]}"#, "calls: jq"),
+            (r#"{"name":"a","run":["x"],"mode":"twice"}"#, "twice"),
+        ] {
+            let said = Manifest::parse(json).unwrap_err();
+            assert!(said.contains(says), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_section_of_another_shape_is_refused_and_a_missing_one_is_none() {
+        let manifest = Manifest::parse(r#"{"name":"a","run":["x"],"one":3}"#).unwrap();
+        assert!(
+            manifest
+                .section::<String>("one")
+                .unwrap_err()
+                .starts_with("one: ")
+        );
+        assert_eq!(manifest.section::<String>("two"), Ok(None));
+    }
+}

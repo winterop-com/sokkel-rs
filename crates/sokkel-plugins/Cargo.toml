@@ -1,0 +1,45 @@
+[package]
+name = "sokkel-plugins"
+version.workspace = true
+description = "Plugins for an app, as programs in any language: a static plugin.json, one answer per run or a session of JSON lines over standard input and output, limits on time and size, and calls between plugins that pass through the app"
+keywords = ["plugin", "process", "json", "ipc", "extension"]
+categories = ["development-tools", "os::unix-apis"]
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["host", "plugin"]
+# For an app that has plugins: finds, starts, stops and limits them.
+host = ["dep:rustix"]
+# For a plugin written in Rust: the loop of a session.
+plugin = []
+
+[dependencies]
+# The manifest and every message are JSON.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Ends a program with what it started (a signal to its process group), which
+# the standard library cannot do and `unsafe_code` forbids by hand.
+rustix = { version = "1", features = ["process"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+# It is its own plugin: started again with the word `plugin`, it serves a session.
+[[test]]
+name = "host"
+harness = false
+required-features = ["host", "plugin"]
+
+[[example]]
+name = "shout"
+required-features = ["plugin"]
+
+[[example]]
+name = "ask"
+required-features = ["host"]
+
+[lints]
+workspace = true
