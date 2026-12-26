@@ -113,6 +113,17 @@ reads them from these sources, and each source overrides the one before it:
 `app-name.example.toml`, `app-name.example.yaml` and `.env.example` list every setting. They are
 generated (`make examples`), and a test fails when they are behind the struct.
 
+## The API reference
+
+`/api/docs` shows the API reference. It is off by default, and the address then answers `404`. The
+setting `server.api_reference` (`APP_NAME_SERVER__API_REFERENCE=true`) turns it on. `make server`
+and `make demo` turn it on.
+
+Keep it off in production. The page loads its script from a public CDN (`cdn.jsdelivr.net`), and
+the version of the script is not fixed. The script runs on the host of the API. Thus it can make
+requests as the person who opens the page. `/api/openapi.json` has the same document and loads
+nothing.
+
 ## Telemetry
 
 The server logs to standard error. With `OTEL_EXPORTER_OTLP_ENDPOINT` set, it also sends traces,

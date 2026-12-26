@@ -67,6 +67,8 @@ struct Test {
     recheck: Arc<Mutex<Recheck>>,
     /// How many rechecks were started.
     rechecks: Arc<Mutex<u32>>,
+    /// The limit that `/upgrade` sets, or none for the default.
+    max_message: Option<usize>,
 }
 
 impl Feed for Test {
@@ -147,6 +149,15 @@ async fn live(State(test): State<Test>, ws: WebSocketUpgrade) -> Response {
     })
 }
 
+/// As an application's handler ends: the socket does the upgrade.
+async fn upgrade(State(test): State<Test>, ws: WebSocketUpgrade) -> Response {
+    let socket = Socket::new(test.hub.clone(), test.clone()).hello_within(test.hello_within);
+    match test.max_message {
+        Some(bytes) => socket.max_message(bytes).upgrade(ws),
+        None => socket.upgrade(ws),
+    }
+}
+
 struct Server {
     url: String,
     hub: Hub<String, Out>,
@@ -169,6 +180,7 @@ async fn server(configure: impl FnOnce(&mut Test)) -> Server {
         recheck_every: None,
         recheck: Arc::default(),
         rechecks: Arc::default(),
+        max_message: None,
     };
     configure(&mut test);
     let hub = test.hub.clone();
@@ -177,7 +189,10 @@ async fn server(configure: impl FnOnce(&mut Test)) -> Server {
     let rechecks = test.rechecks.clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/live", listener.local_addr().unwrap());
-    let app = Router::new().route("/live", get(live)).with_state(test);
+    let app = Router::new()
+        .route("/live", get(live))
+        .route("/upgrade", get(upgrade))
+        .with_state(test);
     tokio::spawn(async move { axum::serve(listener, app).await });
     Server {
         url,
@@ -597,4 +612,33 @@ async fn a_slow_recheck_holds_up_nothing_published() {
     rechecked(&s, 3).await;
     s.hub.publish(&"all".into(), Out::Note { n: 3 });
     assert_eq!(envelope(&mut client).await.message, Out::Note { n: 3 });
+}
+
+/// The address of the route that ends with `Socket::upgrade`.
+fn upgrade_url(server: &Server) -> String {
+    server.url.replace("/live", "/upgrade")
+}
+
+#[tokio::test]
+async fn a_message_over_the_limit_ends_the_connection() {
+    let s = server(|_| {}).await;
+    let (mut client, _) = tokio_tungstenite::connect_async(upgrade_url(&s))
+        .await
+        .unwrap();
+    // The server can end the connection before the client has sent all.
+    let _ = client.send(Message::text("a".repeat(100_000))).await;
+    let answer = tokio::time::timeout(Duration::from_secs(5), client.next())
+        .await
+        .expect("an end within 5 seconds");
+    let ended = matches!(answer, None | Some(Err(_)));
+    assert!(ended, "the server answered a message over the limit");
+    assert!(s.hellos.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn max_message_changes_the_limit() {
+    let s = server(|t| t.max_message = Some(200_000)).await;
+    let hello = "a".repeat(100_000);
+    let mut client = connect(&upgrade_url(&s), &hello).await;
+    assert_eq!(envelope(&mut client).await.message, Out::Hi { name: hello });
 }

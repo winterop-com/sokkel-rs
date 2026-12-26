@@ -118,6 +118,11 @@ The connection has these time limits:
 - It waits 10 seconds for each write, then drops a client that has stopped
   reading.
 
+A message from a client can have 64 KiB at most, and the connection of a larger
+message ends. `Socket::max_message(bytes)` changes the limit. `upgrade` sets the
+limit. A handler that calls `serve` does the upgrade: set `max_message_size` and
+`max_frame_size` on its `WebSocketUpgrade`.
+
 By default, a client that falls behind is closed with 1013. A client of a
 snapshot and its changes cannot repair a gap. For messages that do not depend on
 each other, `Behind::Skip` continues instead.

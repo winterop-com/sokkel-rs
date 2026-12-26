@@ -245,6 +245,49 @@ async fn a_success_clears_the_count(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn sign_ins_at_the_same_time_do_not_pass_the_limit(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool);
+    ada(&accounts).await;
+    let mut tries = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        let accounts = accounts.clone();
+        tries.spawn(async move { accounts.sign_in("ada@example.org", "wrong", "").await });
+    }
+    let answers = tries.join_all().await;
+    let checked = answers
+        .iter()
+        .filter(|answer| matches!(answer, Err(Error::BadCredentials)))
+        .count();
+    let refused = answers
+        .iter()
+        .filter(|answer| matches!(answer, Err(Error::LockedOut { .. })))
+        .count();
+    assert_eq!((checked, refused), (5, 15));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_database_error_is_not_a_wrong_password(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone())
+        .with_lockout_policy(LockoutPolicy::new(2, Duration::from_secs(60)));
+    ada(&accounts).await;
+    sqlx::query("alter table sokkel_accounts rename to sokkel_accounts_away")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        let stopped = accounts.sign_in("ada@example.org", "wrong", "").await;
+        assert!(matches!(stopped, Err(Error::Database(_))));
+    }
+    sqlx::query("alter table sokkel_accounts_away rename to sokkel_accounts")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The email is not locked: the password gets its check.
+    let wrong = accounts.sign_in("ada@example.org", "wrong", "").await;
+    assert!(matches!(wrong, Err(Error::BadCredentials)));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn a_session_unused_for_the_idle_time_ends(pool: PgPool) {
     let accounts = Accounts::<Access>::new(pool.clone());
     let new = ada(&accounts).await;

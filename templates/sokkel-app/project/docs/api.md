@@ -1,5 +1,5 @@
-The App Name API. Everything is JSON under `/api`. This reference is served at `/api/docs`, and
-its source document at `/api/openapi.json`.
+The App Name API. Everything is JSON under `/api`. This reference is served at `/api/docs` when
+`server.api_reference` is on, and its source document at `/api/openapi.json`.
 
 ## Signing in
 

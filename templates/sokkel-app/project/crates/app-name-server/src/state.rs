@@ -37,6 +37,9 @@ pub struct AppState {
     /// What guards every route against requests another site causes: see
     /// `docs/architecture.md`.
     pub guard: CrossSiteGuard,
+    /// Whether the API reference is served at `/api/docs`
+    /// (`server.api_reference`): off unless the settings turn it on.
+    pub api_reference: bool,
 }
 
 impl AppState {
@@ -59,17 +62,19 @@ impl AppState {
             recheck_feeds: RECHECK_FEEDS,
             cookie: session_cookie(),
             guard: CrossSiteGuard::new(),
+            api_reference: false,
             db,
         }
     }
 
-    /// The state with the server's settings for the session cookie and
-    /// the hosts it answers.
+    /// The state with the server's settings for the session cookie, the
+    /// hosts it answers and the API reference.
     pub fn with_server(mut self, server: &config::Server) -> AppState {
         if server.secure_cookies {
             self.cookie = self.cookie.secure(Secure::Always);
         }
         self.guard = CrossSiteGuard::new().allowed_hosts(&server.allowed_hosts);
+        self.api_reference = server.api_reference;
         self
     }
 }

@@ -53,6 +53,14 @@ fn the_defaults_need_only_a_database() {
 }
 
 #[test]
+fn the_api_reference_is_off_unless_a_setting_turns_it_on() {
+    let d = dir("api-reference");
+    assert!(!load(&d, &[URL]).server.api_reference);
+    let on = load(&d, &[URL, ("APP_NAME_SERVER__API_REFERENCE", "true")]);
+    assert!(on.server.api_reference);
+}
+
+#[test]
 fn the_file_beats_dotenv_and_the_environment_beats_the_file() {
     let d = dir("precedence");
     std::fs::write(

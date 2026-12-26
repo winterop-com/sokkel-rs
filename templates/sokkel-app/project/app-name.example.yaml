@@ -20,6 +20,14 @@ server:
   # Environment: APP_NAME_SERVER__ALLOWED_HOSTS
   #allowed_hosts: []
 
+  # Whether the server serves the API reference at /api/docs. The page
+  # loads its script from a public CDN, at no fixed version. The
+  # script can make requests as the person who opens the page. Off,
+  # the default, the address answers 404. Turn it on for development
+  # only, as make server and make demo do.
+  # Environment: APP_NAME_SERVER__API_REFERENCE
+  #api_reference: false
+
 # The Postgres database.
 database:
   # The database's URL, such as postgres://app_name@127.0.0.1:54330/app_name.

@@ -749,6 +749,12 @@ impl<R: Role> Accounts<R> {
     /// the password, until the window has passed. A success clears the
     /// count.
     ///
+    /// A sign-in counts from its start until it has its answer. Thus
+    /// sign-ins for one email that run at the same time cannot pass the
+    /// limit, and the sign-ins above the limit get [`Error::LockedOut`].
+    /// A sign-in that another error stops, such as a database error, does
+    /// not count.
+    ///
     /// A success whose stored hash is weaker than the
     /// [hashing policy](Accounts::with_hashing_policy) (made under an
     /// earlier one) stores a new hash of the password under the current
@@ -785,9 +791,12 @@ impl<R: Role> Accounts<R> {
     /// ```
     pub async fn sign_in(&self, email: &str, password: &str, label: &str) -> Result<NewSession<R>> {
         let key = Email::normalize(email);
-        if let Some(retry_after) = self.sign_in.retry_after(&key) {
-            return Err(Error::LockedOut { retry_after });
-        }
+        // Counted here, before the slow work. A return without an answer
+        // takes the count back.
+        let attempt = self
+            .sign_in
+            .attempt(&key)
+            .map_err(|retry_after| Error::LockedOut { retry_after })?;
         let found: Option<AccountWithHash> = match Email::parse(email) {
             Ok(email) => {
                 sqlx::query_as(
@@ -820,10 +829,10 @@ impl<R: Role> Accounts<R> {
             })
             .await?;
         let Some(row) = row.filter(|_| verified) else {
-            self.sign_in.record_failure(&key);
+            attempt.failed();
             return Err(Error::BadCredentials);
         };
-        self.sign_in.clear(&key);
+        attempt.succeeded();
         let account = account(row)?;
         if let Some((old, new)) = rehashed {
             // Only over the hash that was verified, so a change made
@@ -1263,13 +1272,16 @@ impl<R: Role> Accounts<R> {
         if self.is_claimed().await? {
             return Err(Error::Claimed);
         }
-        if let Some(retry_after) = self.claim.retry_after(CLAIM_KEY) {
-            return Err(Error::TooManyTries { retry_after });
-        }
+        let attempt = self
+            .claim
+            .attempt(CLAIM_KEY)
+            .map_err(|retry_after| Error::TooManyTries { retry_after })?;
         if !code.matches(typed) {
-            self.claim.record_failure(CLAIM_KEY);
+            attempt.failed();
             return Err(Error::BadSetupCode);
         }
+        // A right code is not a failure, and it does not clear the count.
+        drop(attempt);
         let email = Email::parse(email).map_err(|_| Error::BadEmail)?;
         let password = self.rules.check(password).map_err(Error::WeakPassword)?;
         let hash = self

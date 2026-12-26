@@ -47,6 +47,10 @@ caused the request, so two guards are in front (`state.rs`, `lib.rs`):
 `server.allowed_hosts` adds a host allowlist (`421 unknown_host`) to the guard, for a server on
 loopback or a private network.
 
+The page of the API reference (`/api/docs`) loads a script from another host. That script is on
+this host for the browser, so the guards do not stop it. Thus the page is off by default
+(`server.api_reference`, `docs/development.md`).
+
 A proxy in front must pass `Host` on as the browser sent it, or the live feed is refused. The proxy
 of the dev server does this, with `changeOrigin` off. `Secure` is set on the cookie when the request
 came over HTTPS, or always with `server.secure_cookies`. Scripts, tests and other clients send

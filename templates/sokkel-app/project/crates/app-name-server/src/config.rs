@@ -81,6 +81,13 @@ pub struct Server {
     /// default, answers any.
     #[setting(default)]
     pub allowed_hosts: Vec<String>,
+    /// Whether the server serves the API reference at /api/docs. The page
+    /// loads its script from a public CDN, at no fixed version. The
+    /// script can make requests as the person who opens the page. Off,
+    /// the default, the address answers 404. Turn it on for development
+    /// only, as make server and make demo do.
+    #[setting(default)]
+    pub api_reference: bool,
 }
 
 /// The Postgres database.
