@@ -180,7 +180,8 @@ minutes. To rotate the key:
 
 1. Add the new public key to every verifier.
 2. Switch the issuer.
-3. Remove the old key.
+3. Wait until the last token signed with the old key has expired (at most an hour).
+4. Remove the old key.
 
 The template is one service and does not use access tokens.
 

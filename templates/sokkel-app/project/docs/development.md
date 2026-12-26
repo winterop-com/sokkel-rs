@@ -28,12 +28,12 @@ when it installs, so its changes arrive with the next `make web`.
 In CI, the `rust` and `web` jobs clone that repository to the same place first. The `SOKKEL_TOKEN`
 secret is a token that may read it.
 
-After they are published, these things change:
+You can also depend on released versions. If you do, these things change:
 
-- The paths become versions: `sokkel-settings = "0.1"`, or a git dependency on their repository with
-  a `tag`.
-- `"@winterop-com/sokkel-api": "0.1.0"` comes from GitHub Packages, as sokkel-ui does.
-- The CI step that clones them goes.
+- The path of each crate becomes a git dependency on their repository with a `tag`. The crates are
+  not on crates.io.
+- `@winterop-com/sokkel-api` gets a version and comes from GitHub Packages, as sokkel-ui does.
+- Remove the CI step that clones the repository.
 
 Nothing else changes: the names and APIs are the same.
 

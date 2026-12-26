@@ -23,9 +23,6 @@ was decided and why. Read both before you start work.
 - The session of the web app is in an `HttpOnly` cookie, guarded against requests from other sites
   (`docs/architecture.md`, "Sessions and other sites"). Never add a CORS layer that lets another
   origin in. Never take the guard off a route that reads the session.
-- The session of the web app is in an `HttpOnly` cookie, guarded against requests from other sites
-  (`docs/architecture.md`, "Sessions and other sites"). Never add a CORS layer that lets another
-  origin in. Never take the guard off a route that reads the session.
 
 ## The web app
 

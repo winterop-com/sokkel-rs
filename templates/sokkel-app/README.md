@@ -79,9 +79,9 @@ the result, because the format follows the name.
 
 ### Where the sokkel crates and sokkel-api come from
 
-The crates live in this repository, sokkel-rs, and are not published. `@winterop-com/sokkel-api`
-(`web/packages/sokkel-api`, `"private": true`) is not published either. The new project depends on
-both by path, from this checkout. The script writes the paths into the project's `Cargo.toml` and
+The crates live in this repository, sokkel-rs, and are not on crates.io. `@winterop-com/sokkel-api`
+(`web/packages/sokkel-api`) is published to GitHub Packages. The new project depends on both by path,
+from this checkout. The script writes the paths into the project's `Cargo.toml` and
 `web/packages/api/package.json` (a `file:` dependency).
 
 The paths are relative to the project (`../<this checkout>/crates/sokkel-...` for a project made
@@ -92,8 +92,8 @@ names another checkout. The CI of the project clones the repository to the same 
 Bun copies a `file:` package into `node_modules` when it installs. Thus a change to sokkel-api
 reaches the project at its next `make web`. Cargo reads the changes of the crates at the next build.
 
-After the crates and the package are published, the paths become versions and the CI step goes (the
-project's `docs/development.md` says so too).
+A project can also depend on released versions. The project's `docs/development.md` tells what
+changes then.
 
 ## What to change first
 
