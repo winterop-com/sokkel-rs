@@ -29,11 +29,17 @@ export interface SessionStoreOptions<Me> {
     key: string
     /** The account's id in `me`; `me.id` by default. */
     idOf?: (me: Me) => string
-    /** Where it is kept; the browser's `localStorage` by default, and memory alone where there is none. */
+    /**
+     * Where it is kept; the browser's `localStorage` by default, and memory alone where there is none.
+     * With the default, the store follows a change that another tab of the browser makes.
+     */
     storage?: SessionStorage
 }
 
-/** The session of one app, read once from storage and kept there on every change. */
+/**
+ * The session of one app, read from storage and kept there on every change. A store on the browser's
+ * `localStorage` reads it again when another tab changes it, and tells the listeners.
+ */
 export interface SessionStore<Me> {
     /** The session now, or null when signed out. */
     get(): Session<Me> | null
@@ -107,6 +113,22 @@ export function createSessionStore<Me>(options: SessionStoreOptions<Me>): Sessio
         }
         for (const listener of listeners) listener()
         if (accountNow() !== before) for (const listener of accountListeners) listener()
+    }
+
+    // Another tab of the browser changed the kept session, and the browser says so with a `storage`
+    // event. The store reads the session again, so that this tab does not continue as the old account.
+    if (options.storage === undefined && storage !== null && typeof addEventListener === 'function') {
+        addEventListener('storage', (told: Event) => {
+            const event = told as StorageEvent
+            // No key: the other tab cleared the storage.
+            if (event.storageArea !== storage || (event.key !== null && event.key !== key)) return
+            const before = accountNow()
+            const next = read()
+            if (JSON.stringify(next) === JSON.stringify(current)) return
+            current = next
+            for (const listener of listeners) listener()
+            if (accountNow() !== before) for (const listener of accountListeners) listener()
+        })
     }
 
     return {

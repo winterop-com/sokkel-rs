@@ -1,5 +1,6 @@
 import { signOut, useSession } from '@app-name/api'
 import { AccountMenu } from '@winterop-com/sokkel-ui/AccountMenu'
+import { Callout } from '@winterop-com/sokkel-ui/Callout'
 import { NotFound } from '@winterop-com/sokkel-ui/NotFound'
 import { Rail, type RailGroup } from '@winterop-com/sokkel-ui/Rail'
 import { Page, Shell } from '@winterop-com/sokkel-ui/Shell'
@@ -7,6 +8,7 @@ import { StatusItem, StatusLine } from '@winterop-com/sokkel-ui/StatusLine'
 import { StatusServer } from '@winterop-com/sokkel-ui/StatusServer'
 import { TopBar } from '@winterop-com/sokkel-ui/TopBar'
 import { NotebookPen, StickyNote } from 'lucide-react'
+import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 
 import { Notes } from './pages/Notes'
@@ -28,6 +30,15 @@ function Frame() {
     const live = useLiveNotes(session?.me.id ?? null)
     const place = location.pathname.slice(1).split('/')[0] ?? ''
     const missing = !['', 'notes'].includes(place)
+    // The server did not confirm a sign-out: the session stays, and the page says so.
+    const [signOutFailed, setSignOutFailed] = useState(false)
+    const leave = () => {
+        setSignOutFailed(false)
+        void signOut().then(
+            () => navigate('/'),
+            () => setSignOutFailed(true),
+        )
+    }
 
     const groups: RailGroup[] = [
         {
@@ -48,7 +59,7 @@ function Frame() {
                     markHref="#/"
                     name={WORDS.app}
                     groups={groups}
-                    foot={<AccountMenu name={session?.me.email ?? ''} detail={session?.me.roles.includes('admin') ? WORDS.admin : undefined} onSignOut={() => void signOut().then(() => navigate('/'))} />}
+                    foot={<AccountMenu name={session?.me.email ?? ''} detail={session?.me.roles.includes('admin') ? WORDS.admin : undefined} onSignOut={leave} />}
                 />
             }
             top={<TopBar trail={trail} />}
@@ -63,7 +74,10 @@ function Frame() {
                 </StatusLine>
             }
         >
-            <Page>{missing ? <NotFound /> : <Notes />}</Page>
+            <Page>
+                {signOutFailed && <Callout tone="critical">{WORDS.signOutFailed}</Callout>}
+                {missing ? <NotFound /> : <Notes />}
+            </Page>
         </Shell>
     )
 }

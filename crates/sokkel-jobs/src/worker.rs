@@ -453,17 +453,33 @@ impl<S: Clone + Send + Sync + 'static> Worker<S> {
 
     /// Start, run until `signal` resolves, then shut down gracefully.
     ///
+    /// A container and a service manager stop a program with SIGTERM, and
+    /// a terminal with Ctrl-C. Make the signal resolve at both:
+    ///
     /// ```no_run
     /// # async fn run(pool: sqlx::PgPool) -> Result<(), sokkel_jobs::Error> {
     /// use sokkel_jobs::Worker;
     ///
     /// Worker::new(pool, ())
     ///     // .register::<...>()
-    ///     .run(async {
-    ///         let _ = tokio::signal::ctrl_c().await;
-    ///     })
+    ///     .run(shutdown_signal())
     ///     .await
     /// # }
+    ///
+    /// async fn shutdown_signal() {
+    ///     #[cfg(unix)]
+    ///     {
+    ///         use tokio::signal::unix::{SignalKind, signal};
+    ///         if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+    ///             tokio::select! {
+    ///                 _ = tokio::signal::ctrl_c() => {}
+    ///                 _ = terminate.recv() => {}
+    ///             }
+    ///             return;
+    ///         }
+    ///     }
+    ///     let _ = tokio::signal::ctrl_c().await;
+    /// }
     /// ```
     pub async fn run(self, signal: impl Future<Output = ()> + Send) -> Result<(), Error> {
         let running = self.start().await?;

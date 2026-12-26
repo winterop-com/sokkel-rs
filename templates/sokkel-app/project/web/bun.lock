@@ -39,6 +39,7 @@
         "@winterop-com/sokkel-api": "file:@SOKKEL_API@",
       },
       "devDependencies": {
+        "@types/bun": "1.4.5",
         "@types/react": "19.3.3",
         "typescript": "7.0.2",
       },

@@ -81,7 +81,7 @@ web: ## Install the web packages (needs NODE_AUTH_TOKEN, or gh signed in)
 	cd web && NODE_AUTH_TOKEN=$${NODE_AUTH_TOKEN:-$$(gh auth token)} bun install
 
 .PHONY: web-check
-web-check: ## Type-check, lint and build the web app
+web-check: ## Type-check, lint, test and build the web app
 	cd web && bun run check && bun run build
 
 .PHONY: check-rust

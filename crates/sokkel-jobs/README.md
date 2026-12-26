@@ -58,8 +58,25 @@ async fn main_like(pool: sqlx::PgPool) -> Result<(), sokkel_jobs::Error> {
     // In the worker process (or as a task in the web server's).
     Worker::new(pool, ())
         .register::<Resize>()
-        .run(async { let _ = tokio::signal::ctrl_c().await; })
+        .run(shutdown_signal())
         .await
+}
+
+/// Resolves at Ctrl-C, and at SIGTERM, which a container or a service
+/// manager sends to stop a program.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 ```
 
@@ -149,6 +166,8 @@ Worker::new(pool, app_state)
     .run(shutdown_signal())         // or .start() for a RunningWorker
     .await?;
 ```
+
+`shutdown_signal` is the function from the quick start. It resolves at Ctrl-C and at SIGTERM.
 
 A worker claims only the kinds that it registered, so workers with different
 kinds can share a queue. After a worker starts, database errors are logged and
@@ -267,7 +286,7 @@ These are runnable programs in [`examples/`](examples). For each, point
 
 | Example | Shows |
 |---|---|
-| `worker` | A worker process: two kinds, shared state, two queues, Ctrl-C |
+| `worker` | A worker process: two kinds, shared state, two queues, a shutdown at Ctrl-C or SIGTERM |
 | `enqueue` | The outbox, a rolled-back transaction, delays, unique keys, listing |
 | `schedule` | An interval and a cron schedule, shared by several processes |
 | `retries` | Backoff, retry after, giving up, retrying by hand |

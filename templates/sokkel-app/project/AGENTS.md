@@ -38,7 +38,7 @@ was decided and why. Read both before you start work.
 
 - Run `make check` before every commit. It checks fmt, clippy with warnings denied, the docs and the
   tests (they need `make db`). It also checks that the API types are up to date, and the web app's
-  type checks and build.
+  type checks, tests and build.
 - Work on a branch with a PR. Merge when the checks pass. Stage named paths, never everything.
 - Use conventional commits (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`), no attribution lines,
   no emojis anywhere, and American English.

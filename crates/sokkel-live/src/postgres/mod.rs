@@ -63,8 +63,9 @@
 //! Each relay says it is alive in `sokkel_live_relays` every
 //! [`keep`](PgRelay::keep), and a relay not heard from for three of those
 //! has stopped without saying so: the others delete what it watched. A
-//! topic is announced in a notification, so it must be under 7900 bytes
-//! as JSON; a longer one is not received from the other processes.
+//! topic is part of the key of `sokkel_live_interest`, so it must be at
+//! most 2000 bytes as JSON. The relay does not announce a longer topic,
+//! and its hub does not receive that topic from the other processes.
 //!
 //! Every process on a channel runs a relay that announces what it watches
 //! (release 0.3.0 or later, sokkel-live 0.2.0): one that does not is sent
@@ -219,9 +220,15 @@ const NOTICE_EVERY: Duration = Duration::from_secs(5);
 /// stopped without saying so: the others delete its interest.
 const GONE_AFTER_SWEEPS: u32 = 3;
 
-/// The longest topic a relay can announce: its payload is `+`, the relay's
-/// number, `:` and the topic, under 8000 bytes.
-const TOPIC_MOST: usize = 7900;
+/// The longest topic a relay announces, in bytes. The topic is part of the
+/// primary key of `sokkel_live_interest` with the channel and the relay's
+/// number, and Postgres refuses an index row of more than 2704 bytes. A
+/// topic of this size always fits, also when it does not compress.
+const TOPIC_MOST: usize = 2000;
+
+/// The SQLSTATE of `program_limit_exceeded`: Postgres can never keep the
+/// row, as when its index row is too large.
+const NEVER: &str = "54000";
 
 /// Tells the other relays something on the channel: a notice of lost
 /// frames, written whole.
@@ -582,7 +589,8 @@ async fn send(
     notice.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let gone_after = (every * GONE_AFTER_SWEEPS).as_secs_f64();
     let mut batch: Vec<(String, String)> = Vec::with_capacity(BATCH);
-    // Announcements not yet made, in order: one that fails is tried again.
+    // Announcements not yet made, in order: one that fails is tried again,
+    // unless the database can never take it.
     let mut announcing: VecDeque<Control> = VecDeque::new();
     // What the hub watches, to announce again should the others forget it.
     let mut mine: HashSet<String> = HashSet::new();
@@ -679,11 +687,31 @@ async fn announce(s: &Sending, me: &str, change: &Control) -> bool {
         .await
     {
         Ok(_) => true,
+        // The same statement fails each time. The relay gives it up, so
+        // that it does not hold the announcements after it.
+        Err(e) if is_never(&e) => {
+            tracing::warn!(
+                error = %e,
+                bytes = topic.len(),
+                "the database can never keep this topic: its messages are not received from the other processes"
+            );
+            true
+        }
         Err(e) => {
             tracing::warn!(error = %e, "announcing what the relay's hub watches failed: it is tried again");
             false
         }
     }
+}
+
+/// Whether the database refused the statement for a limit of its own
+/// ([`NEVER`]). A fault that can go away, such as a lost connection, is not
+/// one.
+fn is_never(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(|e| e.code())
+        .is_some_and(|code| code == NEVER)
 }
 
 /// Tell the other relays of the frames lost since they were last told.

@@ -12,7 +12,7 @@
 //! The build is `examples/web`, compiled in by rust-embed's derive. Open
 //! http://127.0.0.1:3090/ in a browser: the page runs its inline script,
 //! let in by its hash, and its module script, and asks the API for its
-//! health. Ctrl-C stops it.
+//! health. Ctrl-C or SIGTERM stops it.
 
 use axum::Router;
 use axum::routing::get;
@@ -41,8 +41,23 @@ async fn main() -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3090").await?;
     println!("Serving on http://127.0.0.1:3090/ (Ctrl-C stops it)");
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(shutdown_signal())
         .await
+}
+
+/// Resolves at Ctrl-C, and at SIGTERM, which a container or a service
+/// manager sends to stop a program.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }

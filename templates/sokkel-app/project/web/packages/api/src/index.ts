@@ -79,13 +79,18 @@ export async function signUp(email: string, password: string): Promise<Session> 
     return session
 }
 
-/** End this session, here and on the server. */
+/**
+ * End this session on the server, and then on this page. If the server does not confirm the end,
+ * the page stays signed in and this throws: the cookie is still good, and no script can remove it.
+ */
 export async function signOut(): Promise<void> {
-    try {
-        await api.POST('/api/auth/sign-out')
-    } finally {
-        setSession(null)
+    const result = await api.POST('/api/auth/sign-out')
+    // 401: the server does not know the session, so it is over there too.
+    if (result.error !== undefined && result.response.status !== 401) {
+        const problem = problemIn<ProblemCode>(result)
+        throw new ApiError(problem, problemMessage(problem))
     }
+    setSession(null)
 }
 
 /** The service's health: `ok`, or `degraded` when its database does not answer. */

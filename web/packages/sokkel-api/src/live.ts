@@ -222,7 +222,7 @@ export function connectLive<In extends LiveIn, Out extends LiveOut>(options: Liv
         options.auth ??
         ((token: string) => (envelope ? { kind: 'auth', payload: { token } } : { type: 'auth', token }) as unknown as Out)
     const topics = new Set<string>()
-    /** With `envelope`: the last `seq` seen on each topic since this socket opened. */
+    /** With `envelope`: the last `seq` seen on each topic since this socket opened, or since the topic was subscribed to. */
     const seqs = new Map<string, number>()
     let socket: LiveSocket | null = null
     let status: LiveStatus = 'connecting'
@@ -364,10 +364,13 @@ export function connectLive<In extends LiveIn, Out extends LiveOut>(options: Liv
             if (options.topics === undefined) throw new Error('subscribe needs the topics option')
             if (topics.has(topic)) return
             topics.add(topic)
+            // A new subscription has its own count: the server can start a topic at 1 again.
+            seqs.delete(topic)
             sendNow(options.topics.subscribe(topic))
         },
         unsubscribe(topic) {
             if (options.topics === undefined || !topics.delete(topic)) return
+            seqs.delete(topic)
             sendNow(options.topics.unsubscribe(topic))
         },
         close: stop,

@@ -433,6 +433,144 @@ async fn interest_rows(pool: &PgPool) -> i64 {
         .unwrap()
 }
 
+/// Waits until the interest table has `rows` rows.
+async fn announced(pool: &PgPool, rows: i64) {
+    let waited = Instant::now();
+    while interest_rows(pool).await != rows {
+        assert!(
+            waited.elapsed() < Duration::from_secs(10),
+            "never announced"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Text of `bytes` bytes that Postgres cannot compress.
+fn random_text(bytes: usize) -> String {
+    let mut seed: u64 = 7;
+    let mut text = String::with_capacity(bytes + 16);
+    while text.len() < bytes {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        text.push_str(&format!("{:016x}", seed ^ (seed >> 29)));
+    }
+    text.truncate(bytes);
+    text
+}
+
+/// Makes the database refuse the interest in `topic` (as JSON) with the
+/// SQLSTATE `code`, for as long as the table `refused` has its row. The
+/// sequence `refusals` counts the refusals.
+async fn refuse(pool: &PgPool, topic: &str, code: &str) {
+    for statement in [
+        "CREATE TABLE refused (topic text PRIMARY KEY, code text NOT NULL)",
+        "CREATE SEQUENCE refusals",
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+        DECLARE refusal text;
+        BEGIN
+            SELECT r.code INTO refusal FROM refused r WHERE r.topic = NEW.topic;
+            IF refusal IS NOT NULL THEN
+                PERFORM nextval('refusals');
+                RAISE EXCEPTION 'refused for a test' USING ERRCODE = refusal;
+            END IF;
+            RETURN NEW;
+        END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON sokkel_live_interest
+        FOR EACH ROW EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO refused (topic, code) VALUES ($1, $2)")
+        .bind(topic)
+        .bind(code)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn a_topic_over_the_limit_does_not_hold_the_topics_after_it(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = pool(options).await;
+    let (east, west) = (relayed(&pool).await, relayed(&pool).await);
+    let mut on_east = east.subscribe([lobby()]);
+
+    // The first topic is too long for the key of the interest table.
+    on_east.join(random_text(3000));
+    on_east.join("room:after".to_owned());
+    announced(&pool, 2).await;
+    west.publish(&"room:after".to_owned(), "hello".to_owned());
+    assert_eq!(next(&mut on_east).await, (1, "hello".to_owned()));
+
+    // A topic at the limit fits: 1998 bytes, and the two quotes of its JSON.
+    let longest = random_text(1998);
+    on_east.join(longest.clone());
+    announced(&pool, 3).await;
+    west.publish(&longest, "long".to_owned());
+    assert_eq!(next(&mut on_east).await, (1, "long".to_owned()));
+    drop((on_east, east, west));
+    pool.close().await;
+}
+
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn an_announcement_that_can_never_succeed_is_given_up(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = pool(options).await;
+    // 54000: a limit of the database, the same answer each time.
+    refuse(&pool, "\"room:refused\"", "54000").await;
+    let (east, west) = (relayed(&pool).await, relayed(&pool).await);
+    let mut on_east = east.subscribe([lobby()]);
+
+    on_east.join("room:refused".to_owned());
+    on_east.join("room:after".to_owned());
+    announced(&pool, 2).await;
+    west.publish(&"room:after".to_owned(), "hello".to_owned());
+    assert_eq!(next(&mut on_east).await, (1, "hello".to_owned()));
+    drop((on_east, east, west));
+    pool.close().await;
+}
+
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn an_announcement_that_fails_for_a_time_is_made_later(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = pool(options).await;
+    // 57P03: the server cannot take the statement now. This fault goes away.
+    refuse(&pool, "\"room:later\"", "57P03").await;
+    let (east, west) = (relayed(&pool).await, relayed(&pool).await);
+    let mut on_east = east.subscribe([lobby()]);
+
+    on_east.join("room:later".to_owned());
+    let waited = Instant::now();
+    while !sqlx::query_scalar::<_, bool>("SELECT is_called FROM refusals")
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    {
+        assert!(waited.elapsed() < Duration::from_secs(10), "never tried");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(interest_rows(&pool).await, 1);
+
+    // The fault is over. The relay tries again at its next change, in order.
+    sqlx::query("DELETE FROM refused")
+        .execute(&pool)
+        .await
+        .unwrap();
+    on_east.join("room:after".to_owned());
+    announced(&pool, 3).await;
+    west.publish(&"room:later".to_owned(), "hello".to_owned());
+    assert_eq!(next(&mut on_east).await, (1, "hello".to_owned()));
+    drop((on_east, east, west));
+    pool.close().await;
+}
+
 #[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
 async fn a_relay_that_stops_takes_its_interest_with_it(
     _: PgPoolOptions,

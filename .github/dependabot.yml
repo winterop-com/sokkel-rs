@@ -15,3 +15,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # The workflow of the template: for a directory other than /, Dependabot
+  # reads the workflow files in that directory itself.
+  - package-ecosystem: github-actions
+    directory: /templates/sokkel-app/project/.github/workflows
+    schedule:
+      interval: weekly

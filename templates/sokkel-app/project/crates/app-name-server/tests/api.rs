@@ -118,6 +118,7 @@ async fn the_setting_turns_the_api_reference_on(db: PgPool) {
         secure_cookies: false,
         allowed_hosts: Vec::new(),
         api_reference: true,
+        stop_seconds: 25,
     };
     let c = Client {
         app: app(AppState::new(db.clone()).with_server(&server)),

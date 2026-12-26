@@ -25,8 +25,8 @@ its source.
 - [Compared with figment and confique](#compared-with-figment-and-confique)
 - [Not included](#not-included)
 
-The [API documentation](https://docs.rs/sokkel-settings) is a full guide,
-with a tested example for every source, attribute and method.
+The API documentation (`cargo doc -p sokkel-settings --open`) is the full
+guide, with a tested example for every source, attribute and method.
 
 ## Quick start
 

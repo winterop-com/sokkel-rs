@@ -29,6 +29,13 @@
 # Environment: APP_NAME_SERVER__API_REFERENCE
 #api_reference = false
 
+# How many seconds the open requests get to end after SIGTERM or
+# Ctrl-C. After this time the server stops, and cuts the
+# connections that are still open. The default is below the 30
+# seconds that a container usually gets.
+# Environment: APP_NAME_SERVER__STOP_SECONDS
+#stop_seconds = 25
+
 # The Postgres database.
 [database]
 

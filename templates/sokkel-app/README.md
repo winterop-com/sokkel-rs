@@ -20,6 +20,8 @@ its first day. `project/` is the project itself, with placeholders for its name.
     that a test keeps current
   - telemetry from `sokkel-telemetry`, over OTLP when an endpoint is set
   - `/api/health`
+  - a stop at SIGTERM or Ctrl-C that closes the live feeds and has a time limit
+    (`server.stop_seconds`)
   - a live feed at `/api/live` on `sokkel-live`: a WebSocket that tells the open apps of each
     account about its new notes
   - the build of the web app, compiled into the binary and served at `/` by `sokkel-webapps`. Its
@@ -34,6 +36,8 @@ its first day. `project/` is the project itself, with placeholders for its name.
     served beside the API
   - tests that every operation is documented and every error code is in the guide
   - the tests of the settings
+  - tests of the stop, which run the binary and send it SIGTERM and Ctrl-C
+  - a test of the sign-out in `web/packages/api` (`bun test`)
 - **The web app** (`web/`), a Bun workspace:
   - `apps/app` is on sokkel-ui. It has the sign-in screen, which can also make an account, and
     `Shell` with the rail, the top bar and a status line on `/api/health`. A page lists your notes,

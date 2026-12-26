@@ -1,6 +1,8 @@
 //! `app-name`: serves the API, migrates the database, grants roles, prints
 //! the OpenAPI document and explains its settings.
 
+use std::time::Duration;
+
 use anyhow::Context;
 use app_name_server::access::Access;
 use app_name_server::config::{self, Settings, TemplateFormat};
@@ -94,6 +96,23 @@ async fn pool(settings: &Settings) -> anyhow::Result<sqlx::PgPool> {
         .context("connecting to the database")
 }
 
+/// Resolves at Ctrl-C, and at SIGTERM, which a container or a service
+/// manager sends to stop a program.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
@@ -157,14 +176,30 @@ async fn main() -> anyhow::Result<()> {
             }
             let state = AppState::new(db).with_server(&settings.server);
             let live = state.live.clone();
-            axum::serve(listener, app(state))
+            let limit = Duration::from_secs(settings.server.stop_seconds);
+            // Tells the time limit that the stop started.
+            let (started, stop_started) = tokio::sync::oneshot::channel::<()>();
+            let served = axum::serve(listener, app(state))
                 .with_graceful_shutdown(async move {
-                    let _ = tokio::signal::ctrl_c().await;
+                    shutdown_signal().await;
                     // Open live feeds close (1001, `closing`), so the apps
                     // reconnect to the next server rather than hold this one.
                     live.close();
+                    let _ = started.send(());
                 })
-                .await?;
+                .into_future();
+            tokio::select! {
+                served = served => served?,
+                // A connection that does not end must not hold the stop
+                // (`server.stop_seconds`). The return from main cuts it.
+                () = async {
+                    let _ = stop_started.await;
+                    tokio::time::sleep(limit).await;
+                } => tracing::warn!(
+                    "connections were still open {} s after the stop signal: the server stops now",
+                    limit.as_secs()
+                ),
+            }
         }
     }
     telemetry.shutdown();

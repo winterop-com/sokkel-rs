@@ -98,6 +98,10 @@ host (a map's tiles), name the host in `web::policy`.
 | `app-name config explain` | Every setting, its value (secrets redacted) and where it came from |
 | `app-name config template [toml\|yaml\|env]` | An example settings file |
 
+`app-name serve` stops at SIGTERM and at Ctrl-C. It closes the open live feeds, and the open
+requests get time to end. The setting `server.stop_seconds` (25 by default) limits that time. After
+it, the server stops and cuts the connections that are still open.
+
 ## Settings
 
 The settings of the server are one typed struct, `crates/app-name-server/src/config.rs`. The server
@@ -138,7 +142,11 @@ metrics, and its own spans and events.
 `make test` runs every Rust test. The tests of the server (`crates/app-name-server/tests/`) drive
 the real router over a fresh Postgres database each (`#[sqlx::test]`), so they need `make db`. They
 take turns with the tests of other checkouts through a lock (`scripts/one-at-a-time.sh`), because
-test databases have the names of the tests.
+test databases have the names of the tests. The tests in `tests/stop.rs` start the binary and send
+it SIGTERM and Ctrl-C.
+
+`bun test` in `web/packages/api` runs the tests of the API package, such as the sign-out
+(`src/sign-out.test.ts`). `make check` runs them with the type checks.
 
 ## The database
 
