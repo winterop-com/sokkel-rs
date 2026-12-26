@@ -1,11 +1,11 @@
 # sokkel-problems
 
-Errors for HTTP APIs in Rust, sent as
-[RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details: a
-status, a stable `code` a client branches on, and a message for people.
-A handler returns a `Problem`; with axum it becomes an
-`application/problem+json` response, a server error is logged with its
-cause, and the cause never reaches the caller.
+Errors for HTTP APIs in Rust, sent as [RFC
+9457](https://www.rfc-editor.org/rfc/rfc9457) problem details. A problem has a
+status, a stable `code` that a client branches on, and a message for people. A
+handler returns a `Problem`. With axum, the problem becomes an
+`application/problem+json` response. A server error is logged with its cause,
+and the cause never reaches the caller.
 
 - [Quick start](#quick-start)
 - [What is sent](#what-is-sent)
@@ -56,18 +56,21 @@ let app: Router = Router::new().route("/orders/{id}", get(order));
 
 | Member | Meaning |
 |---|---|
-| `type` | A URI naming the kind of problem; `about:blank` unless set with `with_type` |
+| `type` | A URI that names the kind of problem; `about:blank` unless set with `with_type` |
 | `title` | A short summary: the status's reason phrase, unless set with `with_title` |
 | `status` | The HTTP status, repeated in the body |
-| `detail` | What went wrong, in words for people; may change wording at any time |
+| `detail` | What went wrong, in words for people; the wording may change at any time |
 | `code` | Stable and machine-readable, such as `not_found`: what a client branches on |
-| `instance` | A URI naming this occurrence; only when set with `with_instance` |
+| `instance` | A URI that names this occurrence; only when set with `with_instance` |
 | `errors` | What is wrong with each field; only when there are some |
 
-`code` and `errors` are extension members, which RFC 9457 allows. The
-code is the contract: keep one status per code, list the codes where the
-API is documented, and let clients show their own words for a code (in
-the reader's language, say), falling back to `detail`.
+`code` and `errors` are extension members, which RFC 9457 allows. The code is
+the contract:
+
+- Keep one status per code.
+- List the codes where the API is documented.
+- Let clients show their own words for a code (for example, in the reader's
+  language), and use `detail` when they have none.
 
 ## Constructors
 
@@ -90,15 +93,17 @@ Codes are `&'static str` or `String`. `sokkel_problems::Result<T>` is
 
 ## Server errors and their causes
 
-A server error tells the caller only that something went wrong.
-`with_cause` keeps any error, or a `String`, with the problem: when a 5xx
-problem becomes a response it is logged at error level through `tracing`
-with its status, code, detail and cause, and the body holds none of the
-cause. Client errors (4xx) are not logged. A problem made where it may
-never be answered (in a background task, or converted from an error in
-code that may drop it) is logged where it happens with `log_now`, and is
-not logged again when answered. `Display` includes the cause, and
-`Error::source` returns it.
+A server error tells the caller only that something went wrong. `with_cause`
+keeps any error, or a `String`, with the problem. When a 5xx problem becomes a
+response, it is logged at error level through `tracing` with its status, code,
+detail and cause. The body holds none of the cause. Client errors (4xx) are not
+logged.
+
+Some problems are possibly never answered: a problem made in a background task,
+or converted from an error in code that may drop it. Log such a problem where it
+happens with `log_now`. It is not logged again when it is answered.
+
+`Display` includes the cause, and `Error::source` returns it.
 
 ```rust
 use sokkel_problems::Problem;
@@ -113,8 +118,9 @@ assert_eq!(
 
 ## Field errors
 
-A request wrong in several fields gets one problem listing each, with a
-JSON Pointer to the field and, if wanted, a code of its own:
+If several fields of a request are wrong, the request gets one problem that
+lists each. Each entry has a JSON Pointer to the field and, if you want, a code
+of its own:
 
 ```rust
 use sokkel_problems::{FieldError, Problem};
@@ -141,8 +147,8 @@ let problem = Problem::unprocessable("invalid", "Two fields need a look.").with_
 
 ## Your own errors
 
-Map a domain's errors to problems in one place with `From`, so `?` does
-the rest and every status and code is listed once:
+Map the errors of a domain to problems in one place with `From`. Then `?` does
+the rest, and every status and code is listed once:
 
 ```rust
 use sokkel_problems::Problem;
@@ -160,10 +166,10 @@ impl From<SignUpError> for Problem {
 }
 ```
 
-An application that needs `From` for types it does not own (a database
-driver's error) wraps `Problem` in a newtype of its own, keeps those
-conversions there, and implements `IntoResponse` by handing over the
-inner problem:
+Some applications need `From` for types that they do not own (the error of a
+database driver). Such an application wraps `Problem` in a newtype of its own
+and keeps those conversions there. Its `IntoResponse` returns the response of
+the inner problem:
 
 ```rust
 use axum::response::{IntoResponse, Response};
@@ -186,11 +192,11 @@ impl IntoResponse for AppError {
 
 ## Request extractors
 
-axum answers a body, query or path it cannot read with plain text.
-`Problem` converts from `JsonRejection`, `QueryRejection` and
-`PathRejection`, so an extractor that names it as its rejection answers
-with a problem: `400 bad_request` (or `415 unsupported_media_type`, `422
-unprocessable` as axum decides), with axum's explanation as the detail.
+If axum cannot read a body, query or path, it answers with plain text. `Problem`
+converts from `JsonRejection`, `QueryRejection` and `PathRejection`. Thus an
+extractor that names it as its rejection answers with a problem, with axum's
+explanation as the detail. The answer is `400 bad_request` (or
+`415 unsupported_media_type`, `422 unprocessable`, as axum decides).
 
 ```rust
 use axum::extract::{FromRequest, Json};
@@ -204,15 +210,15 @@ struct Body<T>(T);
 ## OpenAPI
 
 With the `utoipa` feature, `Problem` implements `ToSchema` (the schema
-`Problem`, with `FieldError`), for `body = Problem` in `#[utoipa::path]`
-responses. `openapi::problem_responses(&mut api)` then marks those
-responses `application/problem+json` in the finished document, since
-utoipa lists bodies as `application/json` unless told otherwise on each.
+`Problem`, with `FieldError`). Use it for `body = Problem` in `#[utoipa::path]`
+responses. utoipa lists bodies as `application/json` unless told otherwise on
+each. `openapi::problem_responses(&mut api)` marks those responses
+`application/problem+json` in the finished document.
 
 ## Clients
 
-`Problem` deserializes too, for Rust clients and tests. A client in
-another language reads `code` to decide and `detail` to show:
+`Problem` also deserializes, for Rust clients and tests. A client in another
+language reads `code` to decide and `detail` to show:
 
 ```ts
 const problem = await response.json()
@@ -226,8 +232,8 @@ Runnable programs in [`examples/`](examples):
 
 | Example | Shows |
 |---|---|
-| `service` | Handlers failing with problems: a domain error mapped once, unreadable bodies, field errors, a server error's cause kept out; `cargo run --example service` |
-| `openapi` | An OpenAPI document with the `Problem` schema and problem responses; `cargo run --example openapi --features utoipa` |
+| `service` | Handlers that fail with problems: a domain error mapped once, unreadable bodies, field errors, and a server error whose cause is not sent. Run `cargo run --example service` |
+| `openapi` | An OpenAPI document with the `Problem` schema and problem responses. Run `cargo run --example openapi --features utoipa` |
 
 ## Features and dependencies
 
@@ -242,13 +248,17 @@ and `tracing` (server errors are logged through it).
 
 [http-api-problem](https://docs.rs/http-api-problem) and
 [problem_details](https://docs.rs/problem_details) are general RFC 9457
-(and 7807) implementations, with arbitrary extension members and
-integrations for several frameworks. This crate is narrower and holds a
-convention: a stable `code` on every problem, field errors as a typed
-list, a cause that is logged and never sent, and a body documented for
-OpenAPI.
+(and 7807) implementations. They have arbitrary extension members and
+integrations for several frameworks. This crate is narrower and has a
+convention:
+
+- a stable `code` on every problem
+- field errors as a typed list
+- a cause that is logged and never sent
+- a body documented for OpenAPI
 
 ## Not included
 
-Content negotiation (problems are always JSON), extension members beyond
-`code` and `errors`, and translation: clients translate codes.
+- Content negotiation: problems are always JSON.
+- Extension members beyond `code` and `errors`.
+- Translation: clients translate codes.
