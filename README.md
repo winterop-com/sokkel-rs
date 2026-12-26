@@ -44,8 +44,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.9.0", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.9.0" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.10.0", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.10.0" }
 ```
 
 To try a change to the crates in a product before the change has a tag, point Cargo at a checkout:
@@ -56,10 +56,10 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is. Depend on
-`"@winterop-com/sokkel-api": "0.9.0"`, and point the `@winterop-com` scope at
+`"@winterop-com/sokkel-api": "0.10.0"`, and point the `@winterop-com` scope at
 `https://npm.pkg.github.com`.
 
-## Unreleased
+## Upgrading to 0.10.0
 
 The sign-in lockout and the live connections have new limits. An app can see two changes in
 behavior: the limit on a message from a client, and sign-ins that run at the same time. There are no
