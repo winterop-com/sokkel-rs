@@ -1,9 +1,18 @@
 # @winterop-com/sokkel-api
 
-The client half of a sokkel server's API, for apps on sokkel-ui: a typed fetch client, errors as
-RFC 9457 problems, the signed-in session, the live feed, the reader's language and sokkel-ui's word
-catalogs, money in minor units, files behind the session's token, and telemetry from the browser. It knows nothing of any one product: the app brings its
-generated types, its codes, its languages and its words.
+The client half of the API of a sokkel server, for apps on sokkel-ui. It has:
+
+- a typed fetch client
+- errors as RFC 9457 problems
+- the signed-in session
+- the live feed
+- the reader's language and sokkel-ui's word catalogs
+- money in minor units
+- files behind the session's token
+- telemetry from the browser
+
+It knows nothing of any one product. The app brings its generated types, its codes, its languages
+and its words.
 
 - [Install](#install)
 - [The client](#the-client)
@@ -17,27 +26,27 @@ generated types, its codes, its languages and its words.
 - [Telemetry](#telemetry)
 - [What is not here](#what-is-not-here)
 
-TypeScript source, ESM. The main entry has no React in it; the hooks are in
+It is TypeScript source, ESM. The main entry has no React in it. The hooks are in
 `@winterop-com/sokkel-api/react`, with React 19 as an optional peer.
 
 ## Install
 
-It is published to GitHub Packages, as sokkel-ui is. With the `@winterop-com` scope pointed there
-(an `.npmrc` with `@winterop-com:registry=https://npm.pkg.github.com` and a token that may read
-packages in `NODE_AUTH_TOKEN`):
+It is published to GitHub Packages, as sokkel-ui is. First, point the `@winterop-com` scope there.
+For this you need an `.npmrc` with `@winterop-com:registry=https://npm.pkg.github.com`, and a token
+that may read packages in `NODE_AUTH_TOKEN`. Then add the dependency:
 
 ```json
 { "dependencies": { "@winterop-com/sokkel-api": "0.9.0" } }
 ```
 
-It is TypeScript, read by the app's bundler (Vite) and type checker as it is.
+It is TypeScript. The bundler (Vite) and the type checker of the app read it as it is.
 
 ## The client
 
-`createApiClient` is an [openapi-fetch](https://openapi-ts.dev/openapi-fetch/) client typed by the
-`paths` that `openapi-typescript` generates from the server's OpenAPI document. Every request carries
-the session's bearer token (read at each request) and a request id, and a 401 to a request that
-carried a token is reported, so the app can sign out.
+`createApiClient` is an [openapi-fetch](https://openapi-ts.dev/openapi-fetch/) client. Its types are
+the `paths` that `openapi-typescript` generates from the OpenAPI document of the server. Every
+request carries the bearer token of the session (read at each request) and a request id. If a
+request that carried a token gets a 401, the client reports it, so the app can sign out.
 
 ```ts
 import { createApiClient, unwrap } from '@winterop-com/sokkel-api'
@@ -54,9 +63,10 @@ export const api = createApiClient<paths>({
 const order = unwrap(await api.GET('/api/orders/{id}', { params: { path: { id } } }))
 ```
 
-`unwrap` gives a result's data, or throws a `ProblemError` (below). Give it a function to choose the
-error's message, such as the code's words in the reader's language. `sessionMiddleware` is the same
-signing as a middleware, for an app that makes its own openapi-fetch client.
+`unwrap` gives the data of a result, or throws a `ProblemError` (below). To choose the message of
+the error, give `unwrap` a function. For example, the function can give the words for the code in
+the reader's language. If an app makes its own openapi-fetch client, `sessionMiddleware` signs
+requests in the same way, as a middleware.
 
 ## Problems
 
@@ -67,7 +77,7 @@ A sokkel server (`sokkel-problems`) answers a failure as `application/problem+js
 ```
 
 with `instance` and field `errors` (`{ pointer, detail, code? }`) when there are some. The `code` is
-the contract an app branches on; `detail` is words for people.
+the contract that an app branches on. `detail` is words for people.
 
 ```ts
 import { isProblem, type Problem, ProblemError, problemOf, problemWords } from '@winterop-com/sokkel-api'
@@ -88,15 +98,15 @@ const say = problemWords<'en' | 'nb', Code>(language, { nb: { not_found: 'Fant d
 unwrap(result, say)
 ```
 
-`ProblemError<Code>` has `status`, `code`, `message`, `fieldErrors` and the whole `problem`. A
-failure whose body is not a problem (a proxy's error page) becomes one with the code `unknown` and a
-detail naming the status (`unknownProblem`). To type the codes, subclass it in the app
-(`class ApiError extends ProblemError<Code> {}`) and throw that.
+`ProblemError<Code>` has `status`, `code`, `message`, `fieldErrors` and the whole `problem`. If the
+body of a failure is not a problem (the error page of a proxy), it becomes one. Its code is
+`unknown`, and its detail names the status (`unknownProblem`). To type the codes, subclass it in the
+app (`class ApiError extends ProblemError<Code> {}`) and throw that.
 
 ## The session
 
-A session is the bearer token and who it belongs to (`{ token, me }`), kept in `localStorage` under
-the app's own key, so two apps on one origin keep their own.
+A session is the bearer token and the person it belongs to (`{ token, me }`). It is kept in
+`localStorage` under the app's own key, so two apps on one origin keep their own.
 
 ```ts
 import { createSessionStore, deviceLabel } from '@winterop-com/sokkel-api'
@@ -114,13 +124,13 @@ function Header() {
 }
 ```
 
-`setKey` moves the store to another key, for an app that learns its name after the store is made.
+`setKey` moves the store to another key, for an app that gets its name after the store is made.
 
 ### A session in a cookie
 
-A server can keep the session in an `HttpOnly` cookie, which no script on the page can read, so an
-injected one cannot take it. The page then holds no token: it keeps only who is signed in, and the
-browser sends the cookie with every request to its own origin.
+A server can keep the session in an `HttpOnly` cookie. No script on the page can read the cookie, so
+an injected script cannot take it. The page then holds no token. It keeps only who is signed in, and
+the browser sends the cookie with every request to its own origin.
 
 ```ts
 export const sessions = createSessionStore<Me>({ key: 'shop.admin.session' })
@@ -133,30 +143,40 @@ export const api = createApiClient<paths>({
 sessions.set({ me }) // after signing in: no token
 ```
 
-A cookie goes with every request to the server, a request another site starts included, so the
-server must guard against that: `SameSite=Strict` on the cookie, a header of its own the page sends,
-which a form on another site cannot set and its script cannot either without the server's consent,
-and a check of where each request came from. `sokkel-accounts` has both halves for an axum server:
-`SessionCookie` (the cookie, counting only with `X-Client`) and `CrossSiteGuard` (refusing what
-another site's page sends), as the template uses them.
-The live feed's handshake carries the cookie too: give `useLive` the account's id as its key and an
-`auth` that leaves the token out.
+A cookie goes with every request to the server, and this includes a request that another site
+starts. Thus the server must guard against such requests, with:
+
+- `SameSite=Strict` on the cookie
+- a header of its own that the page sends. A form on another site cannot set it, and a script there
+  cannot set it without the server's consent
+- a check of where each request came from
+
+`sokkel-accounts` has both halves for an axum server, as the template uses them. `SessionCookie` is
+the cookie, which counts only with `X-Client`. `CrossSiteGuard` refuses what the page of another
+site sends.
+
+The handshake of the live feed carries the cookie too. Give `useLive` the id of the account as its
+key, and an `auth` that leaves the token out.
+
 `deviceLabel()` is the browser's user agent, cut to 120 characters, as a label for a new session.
 
 ## The live feed
 
-One WebSocket per app, each message a JSON object with a `type` (or, with `envelope`, in `sokkel-live`'s
-envelope; see below):
+Each app has one WebSocket. Each message is a JSON object with a `type`. With `envelope`, messages
+are in `sokkel-live`'s envelope (see below).
 
 1. The client sends `{"type":"auth","token":"..."}` first.
 2. The server answers `{"type":"ready",...}`, then what is current, then every change.
-3. A refused token is answered `{"type":"error","code":"unauthorized",...}`, and the feed closes for good.
-4. A dropped connection opens again after a pause that starts at `minDelay` (500 ms) and doubles up
-   to `maxDelay` (15 s), with a quarter of jitter either way; the pause starts over once the server
-   is ready again. The server sends what is current on each connect, so nothing is replayed.
-5. A close the server may send every client at once, going away (1001, a server stopping) or behind
-   (1013, which it sends all of its clients when it lost messages itself), adds a random time up to
-   `spread` (5 s) to the first pause, so the clients come back spread out rather than together.
+3. If the token is refused, the answer is `{"type":"error","code":"unauthorized",...}`, and the feed
+   closes permanently.
+4. A dropped connection opens again after a pause. The pause starts at `minDelay` (500 ms) and
+   doubles up to `maxDelay` (15 s), with a quarter of jitter either way. After the server is ready
+   again, the pause starts from the beginning. The server sends what is current on each connect, so
+   nothing is replayed.
+5. The server may send some close codes to every client at once. These are going away (1001, a
+   server that stops) and behind (1013, sent to all of its clients when it lost messages itself).
+   They add a random time up to `spread` (5 s) to the first pause. Thus the clients come back at
+   different times, not together.
 
 ```ts
 import { connectLive, liveUrl } from '@winterop-com/sokkel-api'
@@ -173,20 +193,21 @@ live.send({ type: 'position', position }) // false when not open
 live.close()
 ```
 
-`ServerMessage` and `ClientMessage` are the app's unions, usually generated from the OpenAPI document.
-The rest is optional:
+`ServerMessage` and `ClientMessage` are the app's unions, usually generated from the OpenAPI
+document. The rest is optional:
 
-- `heartbeat: { every, message }` sends a message every `every` ms while open, for proxies that close
-  idle sockets.
-- `silence: ms` reconnects when nothing has come for that long; only for a server that sends
+- `heartbeat: { every, message }` sends a message every `every` ms while open, for proxies that
+  close idle sockets.
+- `silence: ms` reconnects when nothing has come for that long. Use it only for a server that sends
   something at least that often.
-- `topics: { subscribe, unsubscribe }` gives the messages for a server with topics;
+- `topics: { subscribe, unsubscribe }` gives the messages for a server with topics.
   `live.subscribe(topic)` then subscribes now and after every reconnect.
 - `envelope: true` reads a server that writes `sokkel-live`'s envelope
-  (`{"topic":...,"seq":...,"kind":...,"payload":...}`): messages are told apart by `kind`, the token
-  goes as `{"kind":"auth","payload":{"token":...}}`, and a message whose `seq` is not one more than
-  the last on its topic drops the feed and opens it again, so the server sends what is current
-  instead of the app carrying on past messages it missed. `LiveEnvelope` types the messages:
+  (`{"topic":...,"seq":...,"kind":...,"payload":...}`). The `kind` tells messages apart, and the
+  token goes as `{"kind":"auth","payload":{"token":...}}`. If the `seq` of a message is not one more
+  than the last on its topic, the client drops the feed and opens it again. The server then sends
+  what is current, so the app does not continue with missed messages. `LiveEnvelope` types the
+  messages:
 
   ```ts
   type ServerMessage =
@@ -195,17 +216,17 @@ The rest is optional:
   ```
 
 - `auth`, `isReady` and `isRefused` change the first message and how the answers are read.
-- `socket: (url) => LiveSocket` opens the socket; tests hand it a fake.
+- `socket: (url) => LiveSocket` opens the socket. Tests give it a fake.
 
-In React, `useLive(token, onMessage, options)` from `/react` keeps the feed open while mounted and
-`token` is set, and gives `{ status, send }`.
+In React, `useLive(token, onMessage, options)` from `/react` keeps the feed open while the component
+is mounted and `token` is set. It gives `{ status, send }`.
 
 ## Files behind the token
 
-An `<img src>` (or a `<video>`, or a link) cannot send the session's bearer token, so it cannot show
-a file the server keeps behind it. `useFileUrl(api, path, options?)` from `/react` fetches the file
-as a blob through the client, with its token and a request id, and gives an object URL the element
-can use:
+An `<img src>` (or a `<video>`, or a link) cannot send the bearer token of the session. Thus it
+cannot show a file that the server keeps behind the token. `useFileUrl(api, path, options?)` from
+`/react` fetches the file as a blob through the client, with its token and a request id. It gives an
+object URL that the element can use:
 
 ```tsx
 import { useFileUrl } from '@winterop-com/sokkel-api/react'
@@ -220,22 +241,27 @@ function Avatar({ path }: { path: string | null }) {
 
 It gives `{ url, loading, error }`:
 
-- `url` is the file's object URL once it has come, and null while loading, after a failure, and
-  with no `path`.
+- `url` is the object URL of the file after the file has come. It is null while loading, after a
+  failure, and with no `path`.
 - `error` is a `ProblemError` when the server refused (a 401 also reaches the client's
-  `onUnauthorized`), or the fetch's own error when the server could not be reached.
-  `options.message` picks the error's words, as `unwrap`'s second argument does.
-- The URL is revoked when the component unmounts or `path` (or `api`) changes, and a fetch still
-  under way then is aborted, so the old file never shows in place of the new one.
+  `onUnauthorized`). It is the fetch's own error when the client could not reach the server.
+  `options.message` picks the words of the error, as `unwrap`'s second argument does.
+- When the component unmounts or `path` (or `api`) changes, the URL is revoked. If a fetch still
+  runs then, it is aborted. Thus the old file never shows in place of the new one.
 
-The file is fetched once per `path`; a new token does not fetch it again. To have a file follow the
-account, key the component by it (`<Avatar key={session.me.id} ... />`).
+The file is fetched once per `path`, and a new token does not fetch it again. If a file must follow
+the account, key the component by the account (`<Avatar key={session.me.id} ... />`).
 
 ## Language
 
-The language is chosen once, when the page loads: the one the reader picked (kept in storage), or
-the first of the browser's languages the app speaks, or the fallback. Picking another reloads the
-page, so every word is in the new language, those read at module load included.
+The language is chosen once, when the page loads. The choice is the first of these that exists:
+
+1. the language that the reader picked (kept in storage)
+2. the first of the browser's languages that the app speaks
+3. the fallback
+
+If the reader picks another language, the page reloads. Thus every word is in the new language, and
+this includes words read at module load.
 
 ```ts
 import { chooseLanguage, type Translation } from '@winterop-com/sokkel-api'
@@ -255,14 +281,15 @@ const nb: Translation<typeof en> = { hello: 'Hei', items: (n) => `${n} varer` } 
 export const WORDS = inLanguage({ en, nb })
 ```
 
-`locale` is the browser's own tag for the language when it has one (`en-GB`), so its region's habits
-hold. `detectLanguage` and `localeFor` are the same choice as pure functions.
+`locale` is the browser's own tag for the language when it has one (`en-GB`), so the habits of its
+region apply. `detectLanguage` and `localeFor` are the same choice as pure functions.
 
 ## Word catalogs
 
 sokkel-ui and its parts ship their words as JSON catalogs per language (`messages/nb.json`).
-`loadMessages` fetches those of the chosen language and merges them, a later catalog winning, into
-what `LocaleProvider` takes. Write each import out, so the bundler makes a chunk per language:
+`loadMessages` fetches the catalogs of the chosen language and merges them into what
+`LocaleProvider` takes. A later catalog wins. Write each import out, so the bundler makes a chunk
+per language:
 
 ```tsx
 import { type Catalog, loadMessages } from '@winterop-com/sokkel-api'
@@ -296,16 +323,17 @@ sumMoney(amounts, 'EUR') // throws on another currency
 toMinor(12.5, 2) // 1250, for a typed amount
 ```
 
-`decimals` defaults to the browser's (`browserDecimals`). Where the server lists its currencies'
-decimals, pass those: browsers differ from ISO 4217 for a few currencies, and a typed price must
-never be turned into minor units with the browser's guess.
+`decimals` defaults to the browser's (`browserDecimals`). If the server lists the decimals of its
+currencies, pass those: browsers differ from ISO 4217 for a few currencies. Never use the browser's
+guess to turn a typed price into minor units.
 
 ## Telemetry
 
-`createTracer` records the page's load, its uncaught errors, the person's interactions and every API
-call as OpenTelemetry spans, and sends them in batches as OTLP over HTTP (JSON) to `url`. Given to
-`createApiClient`, it puts a W3C `traceparent` on each request, so the server's work for a call
-joins the call's trace; the calls made while an interaction runs (`tracer.run`) are its children.
+`createTracer` records OpenTelemetry spans for the page load, its uncaught errors, the interactions
+of the person and every API call. It sends them in batches as OTLP over HTTP (JSON) to `url`. When
+you give it to `createApiClient`, it puts a W3C `traceparent` on each request, so the server's work
+for a call joins the trace of the call. The calls made while an interaction runs (`tracer.run`) are
+its children.
 
 ```ts
 const tracer = createTracer({ url: import.meta.env.VITE_OTLP_TRACES_URL, service: 'shop', version: '1.4.0' })
@@ -317,21 +345,24 @@ button.onclick = () => tracer.run('place order', () => api.POST('/api/orders', {
 ```
 
 - **Off without a `url`.** The tracer then records nothing, and requests carry no `traceparent`.
-- **Send it to the page's own origin**, such as `/otlp/v1/traces`, and have what serves the app pass
-  it to the collector, as it passes `/api` to the server: no CORS answer is needed, and the
-  collector's credentials stay with the web server, never in the page.
-- **Batches** go every five seconds (`every`) and as the page is hidden or closed, with `fetch`'s
-  `keepalive`; a batch that cannot be sent is dropped, and the app never sees it fail.
-- **Sampling** (`sample`, from 0 to 1) is decided where a trace begins; a call in a trace not
-  sampled says so in its `traceparent`, so the server records none of it either.
-- **No async context in browsers:** two interactions running at once share the later one's span.
+- **Send it to the page's own origin**, such as `/otlp/v1/traces`. Make the server of the app pass
+  it to the collector, as it passes `/api` to the server. Then you need no CORS answer, and the
+  credentials of the collector stay with the web server, never in the page.
+- **Batches** go every five seconds (`every`) and when the page is hidden or closed, with `fetch`'s
+  `keepalive`. A batch that cannot be sent is dropped, and the app never sees the failure.
+- **Sampling** (`sample`, from 0 to 1) is decided where a trace begins. If a trace is not sampled, a
+  call in it says so in its `traceparent`, so the server records none of it either.
+- **No async context in browsers:** if two interactions run at the same time, they share the span of
+  the later one.
 
 ## What is not here
 
-- Endpoints, generated types and codes: each app's own.
-- Loading a server's currency list: its endpoint is the app's; pass the decimals to `formatMoney`.
-- Translations of problem codes: the app's table, given to `problemWords`.
-- Retrying requests, caching and query state: the app's query layer (TanStack Query, for one).
+- Endpoints, generated types and codes: these are the app's own.
+- A loader for the currency list of a server: its endpoint is the app's. Pass the decimals to
+  `formatMoney`.
+- Translations of problem codes: this is the app's table, given to `problemWords`.
+- Retries of requests, caching and query state: this is the app's query layer (TanStack Query, for
+  one).
 
 ## Development
 
