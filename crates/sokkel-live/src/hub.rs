@@ -338,6 +338,10 @@ impl<T: Topic, M: Clone + Send + 'static> Hub<T, M> {
     /// this wait, the program can end before a socket has sent its close
     /// frame. Give the wait a time limit, because a subscriber can be slow.
     ///
+    /// It counts every subscription of this hub, not only those of sockets.
+    /// If the program also subscribes for itself, end those subscriptions
+    /// first. If not, the wait does not end before the time limit.
+    ///
     /// ```
     /// # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
     /// let hub = sokkel_live::Hub::<&str, u32>::new(8);
