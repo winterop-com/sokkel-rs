@@ -10,17 +10,17 @@ use rand::Rng;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-/// The environment variable [`SigningKey::from_env`] is usually given: the
-/// issuer's private key, as base64url text.
+/// The environment variable that [`SigningKey::from_env`] usually gets. It
+/// holds the issuer's private key, as base64url text.
 ///
 /// ```
 /// assert_eq!(sokkel_accounts::access::SIGNING_KEY_VAR, "ACCESS_TOKEN_SIGNING_KEY");
 /// ```
 pub const SIGNING_KEY_VAR: &str = "ACCESS_TOKEN_SIGNING_KEY";
 
-/// The environment variable [`PublicKey::list_from_env`] is usually given:
-/// the public keys a verifier accepts, as base64url text, separated by
-/// commas or white space.
+/// The environment variable that [`PublicKey::list_from_env`] usually
+/// gets. It holds the public keys that a verifier accepts, as base64url
+/// text, separated by commas or white space.
 ///
 /// ```
 /// assert_eq!(sokkel_accounts::access::PUBLIC_KEYS_VAR, "ACCESS_TOKEN_PUBLIC_KEYS");
@@ -33,7 +33,7 @@ const KEY_TEXT: GeneralPurpose = GeneralPurpose::new(
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
 
-/// Why a key does not read.
+/// Why a key cannot be read.
 ///
 /// ```
 /// use sokkel_accounts::access::{KeyError, SigningKey};
@@ -50,27 +50,32 @@ pub enum KeyError {
     /// The text is not base64url.
     #[error("a key is base64url text, and this is not")]
     NotBase64,
-    /// The key is not 32 bytes long; it is this many.
+    /// The key is not 32 bytes long. The value is its length.
     #[error("an Ed25519 key is 32 bytes, and this is {0}")]
     Length(usize),
     /// The bytes are not an Ed25519 public key, or are a weak one (of
-    /// small order) under which signatures prove nothing.
+    /// small order). Signatures under a weak key prove nothing.
     #[error("these bytes are not a usable Ed25519 public key")]
     NotAPublicKey,
 }
 
-/// The private key an [`Issuer`](super::Issuer) signs access tokens with:
-/// Ed25519, 32 bytes.
+/// The private key that an [`Issuer`](super::Issuer) signs access tokens
+/// with: Ed25519, 32 bytes.
 ///
-/// It comes from the environment or a secret store, never from a file in
-/// a repository: [`from_env`](SigningKey::from_env) reads it from an
-/// environment variable, [`from_base64`](SigningKey::from_base64) from text
-/// a settings loader read, [`from_bytes`](SigningKey::from_bytes) from bytes.
-/// [`generate`](SigningKey::generate) makes a new one, once, to put in the
-/// secret store (`cargo run -p sokkel-accounts --example access_keys
-/// --features access-tokens` prints one with its public key and key id).
+/// It comes from the environment or a secret store, never from a file in a
+/// repository:
 ///
-/// Its `Debug` shows only the key id, it has no `Display`, and its bytes
+/// - [`from_env`](SigningKey::from_env) reads it from an environment
+///   variable.
+/// - [`from_base64`](SigningKey::from_base64) reads it from text that a
+///   settings loader read.
+/// - [`from_bytes`](SigningKey::from_bytes) reads it from bytes.
+/// - [`generate`](SigningKey::generate) makes a new one, once, to put in
+///   the secret store.
+///   `cargo run -p sokkel-accounts --example access_keys --features access-tokens`
+///   prints one with its public key and key id.
+///
+/// Its `Debug` shows only the key id, and it has no `Display`. Its bytes
 /// are zeroed when it is dropped.
 ///
 /// ```
@@ -91,7 +96,8 @@ pub struct SigningKey {
 
 impl SigningKey {
     /// A new key, from the operating system's randomness through a
-    /// cryptographic generator (`rand::rng`), as session tokens are made.
+    /// cryptographic generator (`rand::rng`). Session tokens are made the
+    /// same way.
     ///
     /// ```
     /// use sokkel_accounts::access::SigningKey;
@@ -106,7 +112,8 @@ impl SigningKey {
         key
     }
 
-    /// The key whose 32 bytes (its seed, as RFC 8032 has it) are `bytes`.
+    /// The key whose 32 bytes are `bytes`. RFC 8032 calls these bytes the
+    /// seed.
     ///
     /// ```
     /// use sokkel_accounts::access::{KeyError, SigningKey};
@@ -121,9 +128,9 @@ impl SigningKey {
         Ok(SigningKey::from_seed(seed))
     }
 
-    /// The key written as base64url text (with or without padding;
-    /// white space around it is ignored), as
-    /// [`reveal_base64`](SigningKey::reveal_base64) writes it.
+    /// The key written as base64url text, as
+    /// [`reveal_base64`](SigningKey::reveal_base64) writes it. The text
+    /// can have padding or not. White space around it is ignored.
     ///
     /// ```
     /// use sokkel_accounts::access::SigningKey;
@@ -157,8 +164,8 @@ impl SigningKey {
         }
     }
 
-    /// The key as base64url text, without padding: the secret itself, to
-    /// put in a secret store once. Never log it.
+    /// The key as base64url text, without padding. This is the secret
+    /// itself, to put in a secret store once. Never log it.
     ///
     /// ```
     /// use sokkel_accounts::access::SigningKey;
@@ -215,8 +222,8 @@ impl fmt::Debug for SigningKey {
 }
 
 impl PartialEq for SigningKey {
-    /// The same key (compared by key id, which is a hash of the public
-    /// key, so no secret is compared).
+    /// Whether it is the same key. It compares the key id, which is a hash
+    /// of the public key, so no secret is compared.
     fn eq(&self, other: &SigningKey) -> bool {
         self.id == other.id
     }
@@ -224,9 +231,9 @@ impl PartialEq for SigningKey {
 
 impl Eq for SigningKey {}
 
-/// The public half of a [`SigningKey`], which a
-/// [`Verifier`](super::Verifier) checks signatures with: 32 bytes, written
-/// as base64url text. Not a secret.
+/// The public half of a [`SigningKey`]: 32 bytes, written as base64url
+/// text. A [`Verifier`](super::Verifier) checks signatures with it. It is
+/// not a secret.
 ///
 /// ```
 /// use sokkel_accounts::access::{PublicKey, SigningKey};
@@ -243,8 +250,8 @@ pub struct PublicKey {
 }
 
 impl PublicKey {
-    /// The public key whose 32 bytes are `bytes`; refused unless they are
-    /// a point on the curve, and not a weak one.
+    /// The public key whose 32 bytes are `bytes`. It is refused if the
+    /// bytes are not a point on the curve, or if the key is weak.
     ///
     /// ```
     /// use sokkel_accounts::access::{KeyError, PublicKey, SigningKey};
@@ -269,8 +276,8 @@ impl PublicKey {
         })
     }
 
-    /// The public key written as base64url text (with or without padding,
-    /// white space around it ignored).
+    /// The public key written as base64url text. The text can have padding
+    /// or not. White space around it is ignored.
     ///
     /// ```
     /// use sokkel_accounts::access::{PublicKey, SigningKey};
@@ -287,7 +294,7 @@ impl PublicKey {
     }
 
     /// Public keys written as base64url text, separated by commas or white
-    /// space: the form of [`PUBLIC_KEYS_VAR`]. Empty text is no keys.
+    /// space: the form of [`PUBLIC_KEYS_VAR`]. Empty text gives no keys.
     ///
     /// ```
     /// use sokkel_accounts::access::{PublicKey, SigningKey};
@@ -306,8 +313,8 @@ impl PublicKey {
     }
 
     /// The public keys in the environment variable `var` (usually
-    /// [`PUBLIC_KEYS_VAR`]), as [`parse_list`](PublicKey::parse_list) reads
-    /// them; refused when it is not set or holds no key.
+    /// [`PUBLIC_KEYS_VAR`]), as [`parse_list`](PublicKey::parse_list)
+    /// reads them. It refuses a variable that is not set or holds no key.
     ///
     /// ```
     /// use sokkel_accounts::access::{KeyError, PublicKey};
@@ -368,13 +375,13 @@ impl fmt::Debug for PublicKey {
     }
 }
 
-/// A key's id, which a token's header names (`kid`) so a verifier holding
-/// several keys knows which one signed it.
+/// A key's id, which a token's header names (`kid`). Thus a verifier that
+/// holds several keys knows which one signed the token.
 ///
 /// It is the key's JWK thumbprint (RFC 7638): the SHA-256 of
 /// `{"crv":"Ed25519","kty":"OKP","x":"<the public key>"}`, as 43 base64url
-/// characters. Made from the public key, it cannot be set wrong: a
-/// verifier given the public key knows its id.
+/// characters. It is made from the public key, so it cannot be set wrong.
+/// A verifier that has the public key knows its id.
 ///
 /// ```
 /// use sokkel_accounts::access::SigningKey;

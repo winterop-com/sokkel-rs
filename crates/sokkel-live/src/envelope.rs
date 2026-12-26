@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::hub::Delivery;
 
-/// A message on its way to one client: published on a topic it reads, or
-/// sent to it alone (part of what is current when it connects, or an
-/// answer to something it sent).
+/// A message on its way to one client. Either it was published on a topic
+/// that the client reads, or it is sent to this client alone. Messages of
+/// the second sort are part of what is current when the client connects,
+/// or an answer to something that it sent.
 ///
 /// ```
 /// use sokkel_live::{Delivery, Outgoing};
@@ -22,7 +23,7 @@ use crate::hub::Delivery;
 /// ```
 #[derive(Debug)]
 pub enum Outgoing<'a, T, M> {
-    /// Published on a topic the client reads.
+    /// Published on a topic that the client reads.
     Published(&'a Delivery<T, M>),
     /// Sent to this client alone.
     Direct(&'a M),
@@ -50,7 +51,8 @@ impl<'a, T, M> Outgoing<'a, T, M> {
         }
     }
 
-    /// The topic it was published on; none when sent to this client alone.
+    /// The topic that it was published on. None when it was sent to this
+    /// client alone.
     ///
     /// ```
     /// let d = sokkel_live::Delivery { topic: 1u8, seq: 1, message: () };
@@ -63,8 +65,8 @@ impl<'a, T, M> Outgoing<'a, T, M> {
         }
     }
 
-    /// Its number on its topic ([`Delivery::seq`]); none when sent to this
-    /// client alone.
+    /// Its number on its topic ([`Delivery::seq`]). None when it was sent
+    /// to this client alone.
     ///
     /// ```
     /// let d = sokkel_live::Delivery { topic: 1u8, seq: 9, message: () };
@@ -97,8 +99,9 @@ impl<'a, T: Display, M: Serialize> Outgoing<'a, T, M> {
     }
 
     /// The message's envelope as JSON text, ready for a WebSocket text
-    /// frame. Fails only when the message cannot be written as JSON (a map
-    /// whose keys are not strings, say) or is not written as a JSON object.
+    /// frame. It fails only when the message is not written as a JSON
+    /// object, or cannot be written as JSON. An example is a map whose
+    /// keys are not strings.
     ///
     /// ```
     /// use serde::Serialize;
@@ -122,12 +125,12 @@ impl<'a, T: Display, M: Serialize> Outgoing<'a, T, M> {
     }
 }
 
-/// One message as it goes over the wire: a JSON object with
+/// One message as it goes over the wire: a JSON object. It has:
 ///
-/// - `topic`: the topic it was published on, as a string, or `null` when
-///   it was sent to this client alone;
+/// - `topic`: the topic that it was published on, as a string. It is
+///   `null` when the message was sent to this client alone.
 /// - `seq`: its number on that topic ([`Delivery::seq`]), or `null` with
-///   no topic;
+///   no topic.
 /// - `kind` and `payload`: the message itself.
 ///
 /// ```json
@@ -135,10 +138,10 @@ impl<'a, T: Display, M: Serialize> Outgoing<'a, T, M> {
 /// {"topic":null,"seq":null,"kind":"welcome","payload":{"name":"ada"}}
 /// ```
 ///
-/// The message's own type writes `kind` and `payload`: an enum with
-/// `#[serde(tag = "kind", content = "payload")]` does, each variant a
-/// kind. The envelope adds `topic` and `seq` beside them
-/// (`#[serde(flatten)]`), so the same type reads back:
+/// The message's own type writes `kind` and `payload`. An enum with
+/// `#[serde(tag = "kind", content = "payload")]` does this, and each
+/// variant is a kind. The envelope adds `topic` and `seq` beside them
+/// (`#[serde(flatten)]`). Thus the same type reads back:
 ///
 /// ```
 /// use serde::{Deserialize, Serialize};
@@ -161,14 +164,14 @@ impl<'a, T: Display, M: Serialize> Outgoing<'a, T, M> {
 /// ```
 ///
 /// What a client sends is the same object without `topic` and `seq`
-/// (`{"kind": ..., "payload": ...}`), read with the application's own
-/// type; the crate does not prescribe it.
+/// (`{"kind": ..., "payload": ...}`). The application reads it with its
+/// own type. The crate does not require this format.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<M> {
-    /// The topic the message was published on; none when it was sent to
-    /// this client alone.
+    /// The topic that the message was published on. None when it was sent
+    /// to this client alone.
     pub topic: Option<String>,
-    /// Its number on the topic; none with no topic.
+    /// Its number on the topic. None with no topic.
     pub seq: Option<u64>,
     /// The message, which writes `kind` and `payload`.
     #[serde(flatten)]

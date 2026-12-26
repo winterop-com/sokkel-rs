@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::manifest::{Manifest, is_id};
 
-/// The folder every app on this machine can share, in this home: a plugin put there is found by
-/// each app that looks in it, and enabled in each by itself.
+/// The folder that every app on this machine can share, in this home. Each app that looks in it
+/// finds a plugin put there. A person enables the plugin in each app separately.
 ///
 /// ```
 /// let common = sokkel_plugins::common_folder("/home/ada".as_ref());
@@ -29,17 +29,17 @@ pub enum Origin {
 /// A plugin that was found. Nothing of it has been run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
-    /// The folder's name, or the program's without the prefix. It is what the plugin is known by.
+    /// The folder's name, or the program's name without the prefix. It identifies the plugin.
     pub id: String,
     /// Where it is.
     pub origin: Origin,
-    /// What it says of itself or what is wrong with it. None for a program: it is asked once the
-    /// plugin is enabled.
+    /// What it says of itself, or what is wrong with it. None for a program, which is asked once
+    /// the plugin is enabled.
     pub manifest: Option<Result<Manifest, String>>,
 }
 
-/// The plugins in these folders, the first folder first and each by name. Of two with one id the
-/// first counts, and the other says so.
+/// The plugins in these folders, the first folder first and each by name. If two have the same id,
+/// the first counts, and the other says so.
 pub fn in_folders<P: AsRef<Path>>(folders: impl IntoIterator<Item = P>) -> Vec<Found> {
     let mut all = Vec::new();
     let mut ids: HashMap<String, PathBuf> = HashMap::new();
@@ -79,8 +79,8 @@ pub fn in_folders<P: AsRef<Path>>(folders: impl IntoIterator<Item = P>) -> Vec<F
     all
 }
 
-/// The programs called `prefix` and an id in these folders, such as those of the `PATH`; the first of
-/// each id. A folder that is not a full path is passed over.
+/// The programs in these folders, such as those of the `PATH`, whose name is `prefix` and an id.
+/// Only the first of each id counts. A folder that is not a full path is ignored.
 pub fn on_path(prefix: &str, folders: impl IntoIterator<Item = PathBuf>) -> Vec<Found> {
     let mut all: Vec<Found> = Vec::new();
     for folder in folders.into_iter().filter(|folder| folder.is_absolute()) {

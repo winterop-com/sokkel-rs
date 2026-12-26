@@ -5,12 +5,12 @@ use utoipa::openapi::{OpenApi, RefOr, Response};
 use crate::CONTENT_TYPE;
 
 /// Mark every response in `api` whose body is the `Problem` schema as
-/// `application/problem+json`, the content type the responses are sent
-/// with.
+/// `application/problem+json`. The responses are sent with this content
+/// type.
 ///
-/// `#[utoipa::path]` lists a response body as `application/json` unless
-/// each response says otherwise; call this once on the finished document
-/// instead. Responses with other bodies are left as they are.
+/// `#[utoipa::path]` lists a response body as `application/json`, unless
+/// each response says otherwise. Call this once on the finished document
+/// instead. Responses with other bodies do not change.
 ///
 /// ```
 /// use sokkel_problems::{Problem, openapi::problem_responses};

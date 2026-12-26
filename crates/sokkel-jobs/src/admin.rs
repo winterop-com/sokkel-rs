@@ -1,9 +1,9 @@
-//! Inspecting and steering jobs: list, retry, cancel, purge, and the
-//! recurring schedules.
+//! Inspect and control jobs: list, retry, cancel, purge, and the recurring
+//! schedules.
 //!
 //! Every function takes an executor: `&PgPool`, `&mut PgConnection` or
-//! `&mut *tx`, so an operator's action can share a transaction with its
-//! audit record.
+//! `&mut *tx`. Thus the action of an operator can share a transaction with
+//! its audit record.
 //!
 //! ```
 //! # #[tokio::main(flavor = "current_thread")]
@@ -34,7 +34,7 @@ use uuid::Uuid;
 
 use crate::{Error, JobRecord, State};
 
-/// Which jobs [`list`] returns. Every condition is optional; the default
+/// Which jobs [`list`] returns. Every condition is optional. The default
 /// is the newest 100 jobs.
 ///
 /// ```
@@ -101,7 +101,7 @@ impl Filter {
     }
 }
 
-/// Jobs matching the filter, newest first.
+/// Jobs that match the filter, newest first.
 pub async fn list<'c>(
     executor: impl PgExecutor<'c>,
     filter: &Filter,
@@ -142,13 +142,12 @@ pub async fn get<'c>(executor: impl PgExecutor<'c>, id: Uuid) -> Result<Option<J
     Ok(row.as_ref().map(JobRecord::from_row).transpose()?)
 }
 
-/// Queue a failed or cancelled job again, due now, with its attempts
-/// counted from zero. Its last error is kept until it next fails.
+/// Queue a failed or cancelled job again, due now. Its attempts count from
+/// zero. Its last error is kept until it next fails.
 ///
-/// Returns `false` when the job does not exist or is not failed or
-/// cancelled. Fails with a database error (a unique violation) when the
-/// job has a unique key that another queued or running job of its kind
-/// now holds.
+/// Returns `false` when the job does not exist, or is not failed or
+/// cancelled. If another queued or running job of its kind now holds its
+/// unique key, it fails with a database error (a unique violation).
 pub async fn retry<'c>(executor: impl PgExecutor<'c>, id: Uuid) -> Result<bool, Error> {
     let retried = sqlx::query(
         "UPDATE sokkel_jobs
@@ -162,10 +161,11 @@ pub async fn retry<'c>(executor: impl PgExecutor<'c>, id: Uuid) -> Result<bool, 
     Ok(retried.rows_affected() == 1)
 }
 
-/// Cancel a queued or running job. A running job's worker learns of it
-/// when it next renews the lease (within a third of the lease): the
-/// handler sees [`JobContext::is_stopping`](crate::JobContext::is_stopping),
-/// and whatever it returns is not recorded.
+/// Cancel a queued or running job. The worker of a running job knows of it
+/// when it next renews the lease (within a third of the lease). The
+/// handler then sees
+/// [`JobContext::is_stopping`](crate::JobContext::is_stopping), and what
+/// it returns is not recorded.
 ///
 /// Returns `false` when the job does not exist or has finished.
 pub async fn cancel<'c>(executor: impl PgExecutor<'c>, id: Uuid) -> Result<bool, Error> {
@@ -183,8 +183,8 @@ pub async fn cancel<'c>(executor: impl PgExecutor<'c>, id: Uuid) -> Result<bool,
 
 /// Delete jobs in a finished state (done, failed or cancelled) that
 /// finished more than `older_than` ago, and return how many. Queued and
-/// running jobs are never purged: given one of those states, nothing is
-/// deleted.
+/// running jobs are never purged. If you give one of those states, nothing
+/// is deleted.
 pub async fn purge<'c>(
     executor: impl PgExecutor<'c>,
     state: State,
@@ -253,13 +253,13 @@ pub async fn counts<'c>(executor: impl PgExecutor<'c>) -> Result<Vec<Count>, Err
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct ScheduleRecord {
-    /// The name it was declared with.
+    /// The name that it was declared with.
     pub name: String,
     /// Its timing, as [`Schedule`](crate::Schedule) writes it.
     pub spec: String,
-    /// The kind of job it enqueues.
+    /// The kind of job that it enqueues.
     pub kind: String,
-    /// The queue the jobs go to.
+    /// The queue that the jobs go to.
     pub queue: String,
     /// When it next enqueues a job.
     pub next_run_at: DateTime<Utc>,
@@ -286,12 +286,14 @@ pub async fn schedules<'c>(executor: impl PgExecutor<'c>) -> Result<Vec<Schedule
         .map_err(Error::from)
 }
 
-/// Remove a recurring job, so no worker enqueues it again; jobs it
-/// already enqueued stay. A worker that still declares it (with
-/// [`Worker::schedule`](crate::Worker::schedule)) writes it back when it
-/// starts, so remove it from the code first.
+/// Remove a recurring job, so that no worker enqueues it again. Jobs that
+/// it already enqueued stay.
 ///
-/// Returns `false` when there is no schedule of that name.
+/// Remove it from the code first. A worker that still declares it (with
+/// [`Worker::schedule`](crate::Worker::schedule)) writes it back when it
+/// starts.
+///
+/// Returns `false` when there is no schedule with that name.
 pub async fn unschedule<'c>(executor: impl PgExecutor<'c>, name: &str) -> Result<bool, Error> {
     let removed = sqlx::query("DELETE FROM sokkel_jobs_schedules WHERE name = $1")
         .bind(name)

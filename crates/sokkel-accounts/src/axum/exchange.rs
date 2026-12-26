@@ -14,8 +14,9 @@ use super::{Authenticator, SignedIn};
 use crate::Role;
 use crate::access::{AccessToken, IssueError, Issuer, Subject};
 
-/// What the [`exchange`] handler needs of the server's state, beyond
-/// reading the session: the [`Issuer`], and who a signed-in account is.
+/// What the [`exchange`] handler needs from the server's state, in
+/// addition to the session: the [`Issuer`], and who a signed-in account
+/// is.
 ///
 /// ```
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -66,9 +67,10 @@ pub trait Exchange: Authenticator {
     /// The issuer, with its key and the audiences it issues for.
     fn issuer(&self) -> &Issuer;
 
-    /// Who the signed-in `account` is, as a token will say: its id and
-    /// email, its display name if the application keeps one, and the roles
-    /// the token carries. None for an account that is gone (`401`).
+    /// Who the signed-in `account` is, as a token will say. It has the id,
+    /// the email, and the roles that the token carries. It has the display
+    /// name if the application keeps one. None for an account that no
+    /// longer exists (`401`).
     fn subject(
         &self,
         account: &Self::Account,
@@ -88,13 +90,13 @@ pub trait Exchange: Authenticator {
 pub struct ExchangeRequest {
     /// The service the token is for: one the issuer issues for.
     pub audience: String,
-    /// How many minutes it should last: [`Issuer::DEFAULT_MINUTES`] when
-    /// left out, at most [`Issuer::MAX_MINUTES`].
+    /// How many minutes it must last: at most [`Issuer::MAX_MINUTES`]. If
+    /// left out, [`Issuer::DEFAULT_MINUTES`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minutes: Option<u32>,
 }
 
-/// The [`exchange`]'s answer, in the shape of an OAuth 2 token response
+/// The answer of [`exchange`], in the shape of an OAuth 2 token response
 /// (RFC 6749, section 5.1). Its `Debug` hides the token.
 ///
 /// ```
@@ -147,22 +149,24 @@ impl fmt::Debug for ExchangeResponse {
     }
 }
 
-/// A handler exchanging the request's session (a bearer session token or
-/// the session cookie, as [`SignedIn`] reads them) for an access token for
-/// the audience the JSON body names: `{"audience": "orders", "minutes":
-/// 5}`, `minutes` optional.
+/// A handler that exchanges the session of the request for an access
+/// token. The session is a bearer session token or the session cookie, as
+/// [`SignedIn`] reads them. The JSON body names the audience:
+/// `{"audience": "orders", "minutes": 5}`. `minutes` is optional.
 ///
-/// Refusals, as problems: no live session, a request signed in by an
-/// access token (a token cannot buy a newer one, which would outlive
-/// signing out), or an account that is gone: `401 unauthorized`. An
-/// audience the issuer does not issue for: `400 unknown_audience`. A
-/// lifetime of zero or over [`Issuer::MAX_MINUTES`]: `400 bad_lifetime`.
-/// A body that does not read: `400` or `415`, as `sokkel-problems` answers
-/// a JSON rejection.
+/// The refusals are problems:
 ///
-/// It is a `POST` like any other route on the session: behind
-/// [`CrossSiteGuard`](super::CrossSiteGuard) when the session rides on a
-/// cookie.
+/// - `401 unauthorized`: there is no live session, the account no longer
+///   exists, or an access token signed the request in. A token cannot buy
+///   a newer one, because the newer one would outlive the sign-out.
+/// - `400 unknown_audience`: the issuer does not issue for the audience.
+/// - `400 bad_lifetime`: the lifetime is zero or over
+///   [`Issuer::MAX_MINUTES`].
+/// - `400` or `415`: the body cannot be read. `sokkel-problems` answers a
+///   JSON rejection this way.
+///
+/// It is a `POST` like any other route on the session. If a cookie carries
+/// the session, put it behind [`CrossSiteGuard`](super::CrossSiteGuard).
 ///
 /// ```
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

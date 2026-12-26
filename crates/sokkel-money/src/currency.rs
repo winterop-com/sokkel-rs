@@ -4,11 +4,11 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// A currency money can be in: an ISO 4217 currency with minor units.
+/// A currency that money can be in: an ISO 4217 currency with minor units.
 ///
-/// Valid by construction: funds (such as BOV), precious metals and other
+/// It is always valid. Funds (such as BOV), precious metals and other
 /// special codes (XAU, XDR) have no minor unit to count in, so they are
-/// refused. Written to JSON as its three-letter code.
+/// refused. In JSON it is its three-letter code.
 ///
 /// ```
 /// use sokkel_money::Currency;
@@ -20,13 +20,13 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// assert!(Currency::parse("XAU").is_err());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-/// Ordered by code, so per-currency totals in a `BTreeMap` list as
-/// people expect.
+/// It is ordered by code, so per-currency totals in a `BTreeMap` are in
+/// the order that people expect.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Currency(iso_currency::Currency);
 
-/// Why a code is not a currency money can be in: not an ISO 4217 code,
-/// not upper case, or a code with no minor unit (a fund, a metal).
+/// Why a code is not a currency that money can be in. It is not an ISO
+/// 4217 code, not in upper case, or has no minor unit (a fund, a metal).
 ///
 /// ```
 /// use sokkel_money::{Currency, NotACurrency};
@@ -53,8 +53,8 @@ impl fmt::Display for NotACurrency {
 impl std::error::Error for NotACurrency {}
 
 impl Currency {
-    /// The currency with the ISO 4217 code `code`, such as "VND". Case
-    /// counts: codes are upper case.
+    /// The currency with the ISO 4217 code `code`, such as "VND". Codes
+    /// are in upper case, and lower case is refused.
     ///
     /// ```
     /// use sokkel_money::Currency;
@@ -80,8 +80,8 @@ impl Currency {
         self.0.code()
     }
 
-    /// How many decimals a major unit has: minor units per major unit are
-    /// 10 to this. 2 for NOK, 0 for VND, 3 for KWD.
+    /// How many decimals a major unit has. The minor units per major unit
+    /// are 10 to this power. It is 2 for NOK, 0 for VND, 3 for KWD.
     ///
     /// ```
     /// use sokkel_money::Currency;
@@ -118,8 +118,8 @@ impl Currency {
         self.0.name().to_owned()
     }
 
-    /// Every currency money can be in, sorted by code, the superseded left
-    /// out.
+    /// Every currency that money can be in, sorted by code. Superseded
+    /// currencies are left out.
     ///
     /// ```
     /// use sokkel_money::Currency;

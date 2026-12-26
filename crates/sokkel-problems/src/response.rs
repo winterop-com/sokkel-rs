@@ -9,8 +9,9 @@ use crate::{CONTENT_TYPE, Problem};
 impl IntoResponse for Problem {
     /// The problem as `application/problem+json` with its status. A server
     /// error (5xx) is logged first, at error level through `tracing`, with
-    /// its code, detail and cause, unless [`Problem::log_now`] logged it
-    /// already; the response carries none of the cause.
+    /// its code, detail and cause. It is not logged if
+    /// [`Problem::log_now`] already logged it. The response has nothing of
+    /// the cause.
     ///
     /// ```
     /// use axum::response::IntoResponse;
@@ -58,10 +59,12 @@ fn from_rejection(status: StatusCode, text: String) -> Problem {
 }
 
 impl From<JsonRejection> for Problem {
-    /// A body that could not be read: `400 bad_request` for JSON that is
-    /// malformed or of the wrong shape, `415 unsupported_media_type`
-    /// without a JSON content type, `422 unprocessable` for valid JSON
-    /// the type refuses; the detail says what is wrong.
+    /// A body that could not be read. The detail says what is wrong:
+    ///
+    /// - `400 bad_request` for JSON that is malformed or of the wrong
+    ///   shape
+    /// - `415 unsupported_media_type` without a JSON content type
+    /// - `422 unprocessable` for valid JSON that the type refuses
     ///
     /// ```
     /// use axum::extract::rejection::{JsonRejection, MissingJsonContentType};
@@ -76,8 +79,8 @@ impl From<JsonRejection> for Problem {
 }
 
 impl From<QueryRejection> for Problem {
-    /// A query string that could not be read: `400 bad_request`, the
-    /// detail saying what is wrong.
+    /// A query string that could not be read: `400 bad_request`. The
+    /// detail says what is wrong.
     ///
     /// ```
     /// use axum::extract::Query;
@@ -97,9 +100,10 @@ impl From<QueryRejection> for Problem {
 }
 
 impl From<PathRejection> for Problem {
-    /// A path parameter that could not be read, such as a word where a
-    /// number goes: `400 bad_request`. A route whose parameters do not
-    /// match its handler is the server's bug: `500 internal`, logged.
+    /// A path parameter that could not be read, such as a word in place of
+    /// a number: `400 bad_request`. If the parameters of a route do not
+    /// match its handler, it is a bug of the server: `500 internal`,
+    /// logged.
     ///
     /// ```no_run
     /// use axum::{Router, extract::Path, routing::get};

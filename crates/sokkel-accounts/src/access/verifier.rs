@@ -15,12 +15,13 @@ use crate::{Email, Role, RoleSet};
 
 /// Why a [`Verifier`] refused a token: which check failed.
 ///
-/// The checks run in the order of the variants, and the claims are read
-/// only once the signature holds, so a forged token is
-/// [`Signature`](VerifyError::Signature) whatever it claims. With the
-/// `axum` feature each is `401`: `token_expired` for
-/// [`Expired`](VerifyError::Expired), so a client knows to get a new
-/// token, and `unauthorized` for the rest.
+/// The checks run in the order of the variants. The claims are read only
+/// after the signature holds, so a forged token is
+/// [`Signature`](VerifyError::Signature), whatever it claims.
+///
+/// With the `axum` feature, each is `401`.
+/// [`Expired`](VerifyError::Expired) is `token_expired`, so a client knows
+/// to get a new token. The rest are `unauthorized`.
 ///
 /// ```
 /// use sokkel_accounts::access::VerifyError;
@@ -30,58 +31,72 @@ use crate::{Email, Role, RoleSet};
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum VerifyError {
-    /// Longer than [`MAX_TOKEN_BYTES`]: not read at all.
+    /// It is longer than [`MAX_TOKEN_BYTES`], and is not read at all.
     #[error("The access token is too long.")]
     TooLong,
-    /// Not a compact JWS of this crate's form: not three base64url parts,
-    /// a header or claims that do not read, no key id, a `typ` other than
-    /// `at+jwt`, or a `crit` header.
+    /// It is not a compact JWS of this crate's form. Either it does not
+    /// have three base64url parts, or its header or claims cannot be read.
+    /// Or it has no key id, a `typ` other than `at+jwt`, or a `crit`
+    /// header.
     #[error("That is not an access token.")]
     Malformed,
-    /// Signed with an algorithm other than EdDSA (`none` and `HS256`
-    /// included), named here.
+    /// It is signed with an algorithm other than EdDSA (`none` and `HS256`
+    /// included). The value names the algorithm.
     #[error("The access token's algorithm {0:?} is not accepted.")]
     Algorithm(String),
-    /// Signed with a key the verifier does not hold (named here): one
-    /// retired, or another issuer's.
+    /// It is signed with a key that the verifier does not hold: a retired
+    /// key, or a key of another issuer. The value names the key.
     #[error("The access token was signed with an unknown key {0:?}.")]
     UnknownKey(String),
-    /// The signature is not the key's over the token: a token altered, or
-    /// forged.
+    /// The signature is not the key's over the token. The token was
+    /// altered or forged.
     #[error("The access token's signature does not verify.")]
     Signature,
-    /// Issued by another issuer than the verifier's.
+    /// It is from another issuer than the verifier's.
     #[error("The access token is from another issuer.")]
     Issuer,
-    /// For another service than the verifier's.
+    /// It is for another service than the verifier's.
     #[error("The access token is for another service.")]
     Audience,
-    /// Past its expiry (and the leeway).
+    /// It is past its expiry (and the leeway).
     #[error("The access token has expired.")]
     Expired,
-    /// Not good yet: issued in the future (beyond the leeway), by a clock
-    /// ahead of this one.
+    /// It is not good yet. A clock ahead of this one issued it in the
+    /// future (beyond the leeway).
     #[error("The access token is not good yet.")]
     NotYetValid,
 }
 
-/// Checks access tokens: the public keys it trusts, by key id; the issuer
-/// it expects (`iss`); its own service's name (`aud`); and how far clocks
-/// may disagree (the leeway, 30 seconds by default).
+/// Checks access tokens. It has:
+///
+/// - the public keys that it trusts, by key id
+/// - the issuer that it expects (`iss`)
+/// - the name of its own service (`aud`)
+/// - how far clocks may disagree (the leeway, 30 seconds by default)
 ///
 /// [`verify`](Verifier::verify) needs no storage and no call to the
-/// issuing service: a service with its own database knows who is signed in
-/// from the token alone. It checks, in order: the token's length, its
-/// form, that it is signed with EdDSA, the signature with the key the
-/// header's `kid` names, the issuer, the audience, and expiry and
-/// not-before (with the leeway). It answers the token's [`Claims`], or a
-/// [`VerifyError`] naming the check that failed.
+/// issuing service. A service with its own database knows from the token
+/// alone who is signed in. It checks, in order:
 ///
-/// **Rotating keys:** a verifier holds several keys, so a key is replaced
-/// without refusing a token: add the new public key to every verifier,
-/// then switch the issuer to the new signing key, then, once the last
-/// token signed with the old key has expired (the issuer's longest
-/// lifetime, at most an hour), remove the old public key.
+/// 1. the token's length
+/// 2. its form
+/// 3. that it is signed with EdDSA
+/// 4. the signature, with the key that the header's `kid` names
+/// 5. the issuer
+/// 6. the audience
+/// 7. expiry and not-before (with the leeway)
+///
+/// It answers the token's [`Claims`], or a [`VerifyError`] that names the
+/// check that failed.
+///
+/// **Rotating keys:** a verifier holds several keys, so you can replace a
+/// key and no good token is refused:
+///
+/// 1. Add the new public key to every verifier.
+/// 2. Switch the issuer to the new signing key.
+/// 3. Wait until the last token signed with the old key has expired (the
+///    issuer's longest lifetime, at most an hour).
+/// 4. Remove the old public key.
 ///
 /// ```
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -130,9 +145,10 @@ impl Verifier {
     /// ```
     pub const DEFAULT_LEEWAY: Duration = Duration::from_secs(30);
 
-    /// A verifier accepting tokens from `issuer` for `audience` (this
-    /// service), with no keys yet: add them with
-    /// [`with_key`](Verifier::with_key) or [`with_keys`](Verifier::with_keys).
+    /// A verifier that accepts tokens from `issuer` for `audience` (this
+    /// service). It has no keys yet. Add them with
+    /// [`with_key`](Verifier::with_key) or
+    /// [`with_keys`](Verifier::with_keys).
     ///
     /// ```
     /// use sokkel_accounts::access::Verifier;
@@ -149,7 +165,7 @@ impl Verifier {
         }
     }
 
-    /// The same, trusting `key` as well.
+    /// The same, and it trusts `key` also.
     ///
     /// ```
     /// use sokkel_accounts::access::{SigningKey, Verifier};
@@ -164,7 +180,7 @@ impl Verifier {
         self
     }
 
-    /// The same, trusting these keys as well.
+    /// The same, and it trusts these keys also.
     ///
     /// ```
     /// use sokkel_accounts::access::{SigningKey, Verifier};
@@ -178,8 +194,8 @@ impl Verifier {
         keys.into_iter().fold(self, Verifier::with_key)
     }
 
-    /// The same, no longer trusting the key with this id (the last step
-    /// of a rotation).
+    /// The same, but it no longer trusts the key with this id (the last
+    /// step of a rotation).
     ///
     /// ```
     /// use sokkel_accounts::access::{SigningKey, Verifier};
@@ -194,8 +210,8 @@ impl Verifier {
         self
     }
 
-    /// The same, letting clocks disagree by `leeway` when checking expiry
-    /// and not-before. Keep it to seconds.
+    /// The same, but clocks may disagree by `leeway` in the checks of
+    /// expiry and not-before. Keep it to seconds.
     ///
     /// ```
     /// use std::time::Duration;
@@ -221,7 +237,7 @@ impl Verifier {
         &self.issuer
     }
 
-    /// The audience it is (`aud`).
+    /// The audience that it is (`aud`).
     ///
     /// ```
     /// use sokkel_accounts::access::Verifier;
@@ -265,8 +281,8 @@ impl Verifier {
         self.keys.keys()
     }
 
-    /// The claims of `token`, if it passes every check; otherwise the
-    /// check it failed. `R` is the application's role type.
+    /// The claims of `token`, if it passes every check. If not, the check
+    /// that it failed. `R` is the application's role type.
     ///
     /// ```
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

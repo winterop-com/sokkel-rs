@@ -10,10 +10,10 @@ use crate::{AccountId, Email, Role, RoleSet};
 /// Who an access token is about: the signed-in account, as the service
 /// that keeps the accounts knows it.
 ///
-/// The account's id and email come from storage; its display name and
-/// phone number, if the application keeps them, from the application's
-/// own tables; its roles are what the token lets it do elsewhere (all of
-/// them, or fewer).
+/// The account's id and email come from storage. Its display name and
+/// phone number, if the application keeps them, come from the
+/// application's own tables. Its roles are what the token lets it do
+/// elsewhere (all of them, or fewer).
 ///
 /// ```
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -42,11 +42,10 @@ pub struct Subject<R: Role> {
     /// The name to show for it, if any (`name`).
     pub name: Option<String>,
     /// Its phone number, if any (`phone_number`, the OpenID Connect
-    /// claim), as the application keeps it: the crate neither checks nor
-    /// rewrites it. E.164 (`+4722000000`) is what OpenID Connect
-    /// recommends.
+    /// claim), as the application keeps it. The crate does not check or
+    /// change it. OpenID Connect recommends E.164 (`+4722000000`).
     pub phone: Option<String>,
-    /// What it may do (`roles`; left out when empty).
+    /// What it may do (`roles`, left out when empty).
     pub roles: RoleSet<R>,
 }
 
@@ -101,7 +100,7 @@ impl<R: Role> Subject<R> {
         self
     }
 
-    /// The same, with a phone number, carried as it is given.
+    /// The same, with a phone number, which stays as it is given.
     ///
     /// ```
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -151,8 +150,8 @@ impl<R: Role> Subject<R> {
 #[cfg(feature = "postgres")]
 impl<R: Role> From<crate::postgres::Account<R>> for Subject<R> {
     /// The stored account's id, email and roles, with no name or phone
-    /// number: add the application's with [`Subject::with_name`] and
-    /// [`Subject::with_phone`].
+    /// number. Add these from the application with [`Subject::with_name`]
+    /// and [`Subject::with_phone`].
     fn from(account: crate::postgres::Account<R>) -> Subject<R> {
         Subject {
             account: account.id(),
@@ -164,13 +163,15 @@ impl<R: Role> From<crate::postgres::Account<R>> for Subject<R> {
     }
 }
 
-/// What a verified access token says: who it is about, and for which
-/// service, from which issuer and until when. [`Verifier::verify`]
-/// gives it; a handler behind a verifier gets it as the signed-in account.
+/// What a verified access token says: who it is about, for which service,
+/// from which issuer and until when.
 ///
-/// Roles are read by name: a name the application's [`Role`] type does not
-/// know is left out (a service on an older version of the roles is given
-/// less, never more).
+/// [`Verifier::verify`] gives it. A handler behind a verifier gets it as
+/// the signed-in account.
+///
+/// Roles are read by name. A name that the application's [`Role`] type
+/// does not know is left out. Thus a service on an older version of the
+/// roles gives less access, never more.
 ///
 /// [`Verifier::verify`]: super::Verifier::verify
 ///
@@ -271,8 +272,8 @@ impl<R: Role> Claims<R> {
 
 #[cfg(feature = "postgres")]
 impl<R: Role> From<Claims<R>> for crate::postgres::Caller<R> {
-    /// The token's account and roles, as a session's caller has them: for
-    /// a service that takes both sessions and access tokens.
+    /// The token's account and roles, as the caller of a session has them.
+    /// It is for a service that takes both sessions and access tokens.
     fn from(claims: Claims<R>) -> crate::postgres::Caller<R> {
         crate::postgres::Caller {
             account: claims.account,

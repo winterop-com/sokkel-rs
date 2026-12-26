@@ -17,12 +17,12 @@ use crate::schema::{Leaf, Schema};
 use crate::validate::Violations;
 use crate::value::{Origin, Value, ValueKind};
 
-/// A source of settings you write yourself: a vault, a database, a remote
-/// store, a command line. It returns a map of keys to values, each value
-/// carrying the [`Origin`] that listings and errors will show.
+/// A source of settings that you write yourself: a vault, a database, a
+/// remote store, a command line. It returns a map of keys to values. Each
+/// value carries the [`Origin`] that listings and errors show.
 ///
-/// Values may be typed ([`Value::from_serialize`]) or text
-/// ([`Value::string`]); text converts to the field's type the way
+/// Values can be typed ([`Value::from_serialize`]) or text
+/// ([`Value::string`]). Text converts to the type of the field, as
 /// environment variables do.
 ///
 /// ```
@@ -71,7 +71,8 @@ use crate::value::{Origin, Value, ValueKind};
 /// # Ok::<(), sokkel_settings::Error>(())
 /// ```
 ///
-/// A provider that fails stops the load, with its name and message:
+/// A provider that fails stops the load. The error has its name and
+/// message:
 ///
 /// ```
 /// use sokkel_settings::{Provider, Settings, Value};
@@ -108,9 +109,9 @@ pub trait Provider: Send + Sync {
     /// ```
     fn name(&self) -> String;
 
-    /// The settings it supplies, as a map. Give its values an
-    /// [`Origin::Custom`] so listings can say where they came from. An
-    /// `Err` is reported as a problem with this provider.
+    /// The settings that it supplies, as a map. Give its values an
+    /// [`Origin::Custom`], so that listings can say where they came from.
+    /// An `Err` is reported as a problem with this provider.
     ///
     /// ```
     /// # use sokkel_settings::{Origin, Provider, Value};
@@ -130,8 +131,8 @@ pub trait Provider: Send + Sync {
     fn provide(&self) -> Result<Value, String>;
 }
 
-/// A value tree is a provider of itself, named after its origin: the
-/// quickest way to add a fixed layer, in tests above all.
+/// A value tree is a provider of itself, named after its origin. This is
+/// the quickest way to add a fixed layer, especially in tests.
 ///
 /// ```
 /// use sokkel_settings::{Origin, Settings, Value};
@@ -157,7 +158,7 @@ impl Provider for Value {
 }
 
 /// One layer of settings. A [`Builder`] merges its sources in order, each
-/// over the ones before it; [`Builder::sources`] changes the order or
+/// over the ones before it. [`Builder::sources`] changes the order or
 /// leaves some out.
 ///
 /// ```
@@ -187,15 +188,16 @@ pub enum Source {
     File,
     /// The secrets directory, set with [`Builder::secrets_dir`].
     SecretsDir,
-    /// The environment variables: the process environment, or those given
-    /// with [`Builder::env_vars`].
+    /// The environment variables: the process environment, or the
+    /// variables given with [`Builder::env_vars`].
     Env,
-    /// A custom provider; see [`Source::provider`].
+    /// A custom provider. See [`Source::provider`].
     Provider(Arc<dyn Provider>),
 }
 
 impl Source {
-    /// A custom provider as a source, to place it anywhere in the order.
+    /// A custom provider as a source. You can put it at any position in
+    /// the order.
     ///
     /// ```
     /// use sokkel_settings::{Origin, Settings, Source, Value};
@@ -221,8 +223,9 @@ impl Source {
         Self::Provider(Arc::new(provider))
     }
 
-    /// The order a builder starts with, lowest first: defaults, `.env`, the
-    /// config file, the secrets directory, then the environment.
+    /// The order that a builder starts with, lowest first: defaults,
+    /// `.env`, the config file, the secrets directory, then the
+    /// environment.
     ///
     /// ```
     /// use sokkel_settings::Source;
@@ -262,15 +265,17 @@ enum DotEnvInput {
 
 /// Loads a [`Settings`] struct from its sources.
 ///
-/// [`Settings::builder`] makes one. It starts from what the struct declares
-/// (`env_prefix`, `nested_delimiter`, `config_file`, `config_env`,
-/// `dotenv`), reads the process environment, and merges
-/// [`Source::default_order`]. Each method changes one of those and returns
-/// the builder, so calls chain; [`load`](Self::load) finishes. A builder
-/// can load more than once.
+/// [`Settings::builder`] makes one. It starts from what the struct
+/// declares (`env_prefix`, `nested_delimiter`, `config_file`,
+/// `config_env`, `dotenv`). It reads the process environment, and merges
+/// [`Source::default_order`].
 ///
-/// Its `Debug` output shows the setup but never the values of variables
-/// or `.env` contents given to it.
+/// Each method changes one of those and returns the builder, so you can
+/// chain the calls. [`load`](Self::load) is the last call. A builder can
+/// load more than once.
+///
+/// Its `Debug` output shows the setup. It never shows the values of
+/// variables or the `.env` contents given to it.
 ///
 /// ```
 /// use sokkel_settings::Settings;
@@ -332,7 +337,7 @@ impl<T: Settings> Default for Builder<T> {
 }
 
 impl<T: Settings> Builder<T> {
-    /// A builder set up as the struct declares; the same as
+    /// A builder set up as the struct declares. It is the same as
     /// [`Settings::builder`].
     ///
     /// ```
@@ -383,8 +388,9 @@ impl<T: Settings> Builder<T> {
         self
     }
 
-    /// Replaces what joins the parts of a nested key in a variable name,
-    /// `__` unless `#[settings(nested_delimiter = "...")]` says otherwise.
+    /// Replaces what joins the parts of a nested key in a variable name.
+    /// It is `__` unless `#[settings(nested_delimiter = "...")]` says
+    /// otherwise.
     ///
     /// ```
     /// use sokkel_settings::Settings;
@@ -414,8 +420,9 @@ impl<T: Settings> Builder<T> {
         self
     }
 
-    /// Reads these variables instead of the process environment. Tests
-    /// use it so they never depend on, or touch, the real environment.
+    /// Reads these variables instead of the process environment. Use it in
+    /// tests, so that they never depend on the real environment or change
+    /// it.
     ///
     /// ```
     /// # use sokkel_settings::Settings;
@@ -444,8 +451,9 @@ impl<T: Settings> Builder<T> {
         self
     }
 
-    /// Reads no environment variables: as if the environment were empty.
-    /// For tests, and for examples that must not depend on the machine.
+    /// Reads no environment variables, as if the environment were empty.
+    /// It is for tests, and for examples that must not depend on the
+    /// machine.
     ///
     /// ```
     /// # use sokkel_settings::Settings;
@@ -461,9 +469,9 @@ impl<T: Settings> Builder<T> {
         self
     }
 
-    /// Reads a `.env` file as a fallback below the config file and the
-    /// environment. A missing file is fine; a malformed one is an error with
-    /// its line. The process environment is not changed.
+    /// Reads a `.env` file, with a rank below the config file and the
+    /// environment. A missing file is not an error. A malformed file is an
+    /// error that names the line. The process environment does not change.
     ///
     /// ```
     /// # use sokkel_settings::Settings;
@@ -530,8 +538,8 @@ impl<T: Settings> Builder<T> {
         self
     }
 
-    /// Reads this config file, which must exist. Its format comes from its
-    /// extension: `.toml`, `.yaml` or `.yml`, each needing its cargo feature.
+    /// Reads this config file, which must exist. Its extension gives its
+    /// format: `.toml`, `.yaml` or `.yml`. Each needs its cargo feature.
     ///
     /// ```
     /// # use sokkel_settings::Settings;
@@ -601,10 +609,11 @@ impl<T: Settings> Builder<T> {
         self
     }
 
-    /// The variable that names the config file, such as `APP_CONFIG`. When
-    /// it is set (in the environment, or failing that in `.env`), the file
-    /// it names replaces the one given with [`file`](Self::file), and must
-    /// exist. `#[settings(config_env = "...")]` sets it on the struct.
+    /// The variable that names the config file, such as `APP_CONFIG`. It
+    /// is read from the environment, or from `.env` if the environment
+    /// does not set it. When it is set, its file replaces the one given
+    /// with [`file`](Self::file), and must exist.
+    /// `#[settings(config_env = "...")]` sets it on the struct.
     ///
     /// ```
     /// # use sokkel_settings::Settings;
@@ -632,12 +641,14 @@ impl<T: Settings> Builder<T> {
         self
     }
 
-    /// Reads settings from a directory with one file per setting, as Docker
-    /// and Kubernetes mount secrets. A file is named like the setting's
-    /// variable (`APP_DATABASE__PASSWORD`, or an alias), in any case, and
-    /// holds the value; a final newline is dropped. A missing directory is
-    /// fine. Values from it rank above the config file and below the
-    /// environment.
+    /// Reads settings from a directory with one file per setting, as
+    /// Docker and Kubernetes mount secrets.
+    ///
+    /// The name of a file is the name of the setting's variable
+    /// (`APP_DATABASE__PASSWORD`, or an alias), in any case. The file
+    /// holds the value, and a final newline is dropped. A missing
+    /// directory is not an error. Its values rank above the config file
+    /// and below the environment.
     ///
     /// ```
     /// use sokkel_settings::{Secret, Settings};
@@ -662,8 +673,8 @@ impl<T: Settings> Builder<T> {
         self
     }
 
-    /// Replaces the sources and their order, lowest first. A source left
-    /// out is not read.
+    /// Replaces the sources and their order, lowest first. If you leave a
+    /// source out, it is not read.
     ///
     /// ```
     /// use sokkel_settings::{Origin, Settings, Source, Value};
@@ -688,9 +699,9 @@ impl<T: Settings> Builder<T> {
         self
     }
 
-    /// Adds a custom provider above every other source. To place it lower,
-    /// use [`sources`](Self::sources) with [`Source::provider`]. See
-    /// [`Provider`] for writing one.
+    /// Adds a custom provider above every other source. To put it lower,
+    /// use [`sources`](Self::sources) with [`Source::provider`].
+    /// [`Provider`] says how to write one.
     ///
     /// ```
     /// use sokkel_settings::{Origin, Settings, Value};
@@ -714,9 +725,9 @@ impl<T: Settings> Builder<T> {
         self
     }
 
-    /// Reads every source and merges them, without deserializing: the raw
-    /// tree, with each value's origin. Useful to debug where a value comes
-    /// from, or to hand the tree to code of your own.
+    /// Reads every source and merges them, but does not deserialize. It
+    /// gives the raw tree, with the origin of each value. Use it to debug
+    /// where a value comes from, or to give the tree to code of your own.
     ///
     /// ```
     /// use sokkel_settings::Origin;
@@ -734,8 +745,8 @@ impl<T: Settings> Builder<T> {
         self.assemble().map(|a| a.tree)
     }
 
-    /// Loads the settings: reads and merges the sources, deserializes,
-    /// then runs the validator. On failure the [`Error`] lists every
+    /// Loads the settings. It reads and merges the sources, deserializes,
+    /// then runs the validator. On failure, the [`Error`] lists every
     /// problem, each with its key and where the value came from.
     ///
     /// ```
@@ -791,10 +802,10 @@ impl<T: Settings> Builder<T> {
         }
     }
 
-    /// Lists every setting with its value (secrets masked), where the value
-    /// came from, its variables and its doc, for a `settings` command. It
-    /// fails only when a source cannot be read, not on bad values, so it
-    /// also helps when [`load`](Self::load) fails.
+    /// Lists every setting with its value (secrets masked), where the
+    /// value came from, its variables and its doc, for a `settings`
+    /// command. It fails only when a source cannot be read, not on bad
+    /// values. Thus it also helps when [`load`](Self::load) fails.
     ///
     /// ```
     /// use sokkel_settings::{Secret, Settings};

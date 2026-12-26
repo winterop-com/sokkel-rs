@@ -14,8 +14,8 @@ use std::fmt;
 pub const WHOLE_BP: i64 = 10_000;
 
 /// `amount` rounded to the nearest multiple of `step` (half away from
-/// zero); a step of 1 or less leaves it as it is. Saturates at the ends of
-/// `i64` rather than overflowing.
+/// zero). A step of 1 or less leaves it as it is. It saturates at the ends
+/// of `i64`, and does not overflow.
 ///
 /// ```
 /// use sokkel_money::round_to;
@@ -39,11 +39,12 @@ pub fn round_to(amount: i64, step: i64) -> i64 {
     saturate(rounded)
 }
 
-/// `amount` times `basis_points` / 10 000, rounded half away from zero:
-/// 2 500 basis points are a quarter. Saturates at the ends of `i64`.
+/// `amount` times `basis_points` / 10 000, rounded half away from zero. A
+/// quarter is 2 500 basis points. It saturates at the ends of `i64`.
 ///
-/// Rounding each share on its own may not add back up to the whole (three
-/// thirds of 100 are 33 + 33 + 33); to divide an amount, use [`allocate`].
+/// If you round each share on its own, the shares do not always add back
+/// up to the whole. For example, three thirds of 100 are 33 + 33 + 33. To
+/// divide an amount, use [`allocate`].
 ///
 /// ```
 /// use sokkel_money::share_bp;
@@ -63,8 +64,8 @@ pub fn share_bp(amount: i64, basis_points: i64) -> i64 {
     saturate(q)
 }
 
-/// The weights given to [`allocate`] add up to zero, or there are none:
-/// there is nothing to divide by.
+/// The weights given to [`allocate`] add up to zero, or there are none.
+/// Thus there is nothing to divide by.
 ///
 /// ```
 /// use sokkel_money::{NoWeights, allocate};
@@ -86,12 +87,13 @@ impl std::error::Error for NoWeights {}
 /// `amount` divided in proportion to `weights`, in whole minor units that
 /// always add back up to `amount`.
 ///
-/// Each part is first its exact share rounded toward zero; the units left
-/// over (fewer than there are parts) go one each to the parts that lost
-/// the most to that rounding, the earlier part first on a tie (the
-/// largest remainder method). A part with weight 0 gets nothing. A
-/// negative amount is divided as its size and each part negated, so the
-/// parts mirror those of the positive amount.
+/// Each part is first its exact share rounded toward zero. The units left
+/// over are fewer than the parts. They go one each to the parts that lost
+/// the most to that rounding, the earlier part first on a tie (the largest
+/// remainder method). A part with weight 0 gets nothing.
+///
+/// For a negative amount, the size is divided and each part is negated.
+/// Thus the parts are the negatives of the parts of the positive amount.
 ///
 /// ```
 /// use sokkel_money::allocate;

@@ -1,6 +1,6 @@
 //! Which signals the environment asks to export.
 
-/// Which signals go out over OTLP, as the standard environment variables
+/// Which signals are sent over OTLP, as the standard environment variables
 /// say.
 ///
 /// ```
@@ -21,14 +21,19 @@ pub struct Signals {
 }
 
 impl Signals {
-    /// The signals the environment `env` asks for: those with an endpoint,
-    /// the general one (`OTEL_EXPORTER_OTLP_ENDPOINT`) or their own
-    /// (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and its kin), and not turned
-    /// off with `none` in `OTEL_TRACES_EXPORTER` and its kin.
+    /// The signals that the environment `env` asks for. A signal is
+    /// exported when both of these are true:
+    ///
+    /// - It has an endpoint: the general one
+    ///   (`OTEL_EXPORTER_OTLP_ENDPOINT`), or its own (such as
+    ///   `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`).
+    /// - It is not turned off with `none` in its exporter variable (such
+    ///   as `OTEL_TRACES_EXPORTER`).
+    ///
     /// `OTEL_SDK_DISABLED=true` turns them all off.
     ///
-    /// `env` looks a variable up: `|name| std::env::var(name).ok()` for the
-    /// process's, a map for a test.
+    /// `env` looks up a variable. Use `|name| std::env::var(name).ok()`
+    /// for the variables of the process, or a map for a test.
     ///
     /// ```
     /// use std::collections::HashMap;
@@ -60,7 +65,7 @@ impl Signals {
         }
     }
 
-    /// Whether any signal goes out.
+    /// Whether any signal is exported.
     ///
     /// ```
     /// use sokkel_telemetry::Signals;

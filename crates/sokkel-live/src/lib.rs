@@ -1,18 +1,26 @@
 //! Live updates for web clients: messages pushed to the clients that read
-//! a topic, as they happen, so the clients need not poll.
+//! a topic, as they occur, so the clients do not have to poll.
 //!
-//! The crate's core is a [`Hub`]: topics a subscriber reads, and the
-//! fan-out of each message published on a topic to its subscribers, each
-//! through a buffer of a fixed size. A subscriber that falls behind loses
-//! its oldest messages and is told so; a publisher never waits. The wire
-//! format is a JSON [`Envelope`] with the topic, a sequence number, a kind
-//! and a payload. With the `axum` feature, [`socket::Socket`] serves one
-//! WebSocket connection: a hello the application authenticates, the
-//! topics it decides the caller may read, what is current, then each
-//! change, with heartbeats and close codes. A [`Relay`] joins the hubs of
-//! several servers, so a message published on any reaches the clients of
-//! all; with the `postgres` feature, [`postgres::PgRelay`] does it on
-//! Postgres `LISTEN`/`NOTIFY`.
+//! The core of the crate is a [`Hub`]. A subscriber reads topics, and the
+//! hub sends each message published on a topic to its subscribers. Each
+//! subscriber has a buffer of a fixed size. A subscriber that falls behind
+//! loses its oldest messages and is told so. A publisher never waits. The
+//! wire format is a JSON [`Envelope`] with the topic, a sequence number, a
+//! kind and a payload.
+//!
+//! With the `axum` feature, [`socket::Socket`] serves one WebSocket
+//! connection:
+//!
+//! - a hello that the application authenticates
+//! - the topics that the application lets the caller read
+//! - what is current, then each change
+//! - heartbeats and close codes
+//!
+//! A [`Relay`] joins the hubs of several servers. A message published on
+//! any of them then reaches the clients of all. With the `postgres`
+//! feature, [`postgres::PgRelay`] does this on Postgres `LISTEN`/`NOTIFY`.
+//!
+//! Contents:
 //!
 //! - [Quick start](#quick-start)
 //! - [Topics and the hub](#topics-and-the-hub)
@@ -25,12 +33,16 @@
 //! - [Features](#features)
 //! - [Not included](#not-included)
 //!
-//! Runnable programs are in the crate's `examples/` directory: `cargo run
-//! --example ticker` (prices fanned out to watchers, one of them slow, in
-//! one process), `cargo run --example chat` (a chat server on axum with
-//! rooms, at `ws://127.0.0.1:8096/live`) and `cargo run --features
-//! postgres --example relay` (two servers' hubs joined through Postgres).
-//! Each takes `-- check` to run once and exit.
+//! Runnable programs are in the crate's `examples/` directory:
+//!
+//! - `cargo run --example ticker`: prices sent to watchers, one of them
+//!   slow, in one process.
+//! - `cargo run --example chat`: a chat server on axum with rooms, at
+//!   `ws://127.0.0.1:8096/live`.
+//! - `cargo run --features postgres --example relay`: the hubs of two
+//!   servers, joined through Postgres.
+//!
+//! With `-- check`, each runs once and exits.
 //!
 //! # Quick start
 //!
@@ -56,45 +68,52 @@
 //!
 //! # Topics and the hub
 //!
-//! A topic is any key the application chooses ([`Topic`]: `Eq + Hash +
-//! Clone`): a string such as `"room:lobby"`, an account's id, an enum of
-//! its own. A [`Subscription`] reads one or more topics, and can
-//! [join](Subscription::join) and [leave](Subscription::leave) them
-//! later; it receives what is published on any of them, in the order it
-//! was published, and dropping it unsubscribes. A topic exists while it
-//! has subscribers: publishing to one with none sends nothing.
+//! A topic is any key that the application chooses ([`Topic`]:
+//! `Eq + Hash + Clone`). It can be a string such as `"room:lobby"`, an
+//! account's id, or an enum of its own.
 //!
-//! Each message published is numbered on its topic, starting at 1 when
-//! the topic gets its first subscriber ([`Delivery::seq`]). Every
-//! subscriber of the hub sees the same number for the same message, so a
-//! client that sees a number skipped knows it missed something. The
-//! numbers start again when a topic is made again, and each hub keeps its
-//! own (see [More than one server](#more-than-one-server)), so they
-//! compare only within one connection.
+//! A [`Subscription`] reads one or more topics, and can
+//! [join](Subscription::join) and [leave](Subscription::leave) them later.
+//! It receives what is published on any of them, in the order of
+//! publication. When it is dropped, it unsubscribes. A topic exists while
+//! it has subscribers. A message published to a topic with none is not
+//! sent.
 //!
-//! [`Hub`] is a handle, cheap to clone, and every clone is the same hub.
-//! [`Hub::close`] (or dropping the last handle) ends every subscription
-//! once it has received what it holds, for a server shutting down.
+//! Each published message has a number on its topic. The numbers start at
+//! 1 when the topic gets its first subscriber ([`Delivery::seq`]). Every
+//! subscriber of the hub sees the same number for the same message. Thus,
+//! if a number is skipped, the client knows that it missed something.
+//!
+//! The numbers start again when a topic is made again. Each hub keeps its
+//! own numbers (see [More than one server](#more-than-one-server)). Thus
+//! you can compare them only within one connection.
+//!
+//! [`Hub`] is a handle that is cheap to clone, and every clone is the same
+//! hub. [`Hub::close`] ends every subscription after it receives what it
+//! holds. Use it for a server that shuts down. The drop of the last handle
+//! does the same.
 //!
 //! # Falling behind
 //!
-//! Each subscriber holds up to the hub's capacity of messages (64 by
-//! default) until it receives them. When a message is published to a
-//! subscriber whose buffer is full, the **oldest** held message is
-//! dropped to make room, and the subscriber's next [`recv`] is
-//! [`RecvError::Missed`] with how many were dropped; the call after
-//! continues with the oldest message still held.
+//! Each subscriber holds messages until it receives them, up to the hub's
+//! capacity (64 by default). If the buffer of a subscriber is full when a
+//! message is published, the **oldest** held message is dropped to make
+//! room. The subscriber's next [`recv`] is then [`RecvError::Missed`] with
+//! how many were dropped. The call after that continues with the oldest
+//! message still held.
 //!
-//! Dropping rather than waiting is the point: a publisher is usually a
-//! request that changed something, and it must not wait on a phone on a
-//! slow network, nor make the other clients wait, nor make the server
-//! hold an unbounded backlog for a client that may never catch up.
+//! The hub drops messages on purpose, and does not wait. A publisher is
+//! usually a request that changed something. It must not wait for a phone
+//! on a slow network, or make the other clients wait. The server must not
+//! hold an unlimited number of messages for a client that possibly never
+//! catches up.
 //!
-//! What a client then does about the gap is the connection's policy, not
-//! the hub's. The WebSocket side closes a client that fell behind
-//! ([`socket::Behind::Close`], code 1013), so it reconnects and gets what
-//! is current; a feed of messages that stand alone, such as the latest
-//! price, can carry on instead ([`socket::Behind::Skip`]).
+//! The connection, and not the hub, decides what a client then does about
+//! the gap. By default, the WebSocket side closes a client that fell
+//! behind ([`socket::Behind::Close`], code 1013). The client then
+//! reconnects and gets what is current. In some feeds each message is
+//! complete by itself, such as the latest price. Such a feed can continue
+//! instead ([`socket::Behind::Skip`]).
 //!
 //! ```
 //! use sokkel_live::{Hub, RecvError};
@@ -114,24 +133,24 @@
 //!
 //! # The wire format
 //!
-//! Each message goes to a client as one WebSocket text frame. The crate's
-//! format is a JSON object, the [`Envelope`]:
+//! Each message goes to a client as one WebSocket text frame. The format
+//! of the crate is a JSON object, the [`Envelope`]:
 //!
 //! | Field | Type | What |
 //! |---|---|---|
-//! | `topic` | string or `null` | The topic it was published on (written with `Display`); `null` for a message sent to this client alone |
-//! | `seq` | integer or `null` | Its number on the topic: one more than the previous message there; `null` with no topic |
+//! | `topic` | string or `null` | The topic that it was published on (written with `Display`). `null` for a message sent to this client alone |
+//! | `seq` | integer or `null` | Its number on the topic: one more than the previous message there. `null` with no topic |
 //! | `kind` | string | What sort of message it is |
-//! | `payload` | any JSON, or absent | The message's content, shaped by its kind |
+//! | `payload` | any JSON, or absent | The content of the message. Its kind gives its shape |
 //!
 //! ```json
 //! {"topic":"room:lobby","seq":12,"kind":"said","payload":{"by":"ada","text":"hello"}}
 //! {"topic":null,"seq":null,"kind":"welcome","payload":{"name":"ada"}}
 //! ```
 //!
-//! The application's message type writes `kind` and `payload`: an enum
-//! with `#[serde(tag = "kind", content = "payload")]`, one variant per
-//! kind. [`Outgoing::to_json`] writes the envelope.
+//! The application's message type writes `kind` and `payload`. It is an
+//! enum with `#[serde(tag = "kind", content = "payload")]`, one variant
+//! per kind. [`Outgoing::to_json`] writes the envelope.
 //!
 //! ```
 //! use serde::Serialize;
@@ -161,7 +180,7 @@
 //! # Ok::<(), serde_json::Error>(())
 //! ```
 //!
-//! A client in TypeScript follows it with a union over the kinds:
+//! A client in TypeScript reads it with a union over the kinds:
 //!
 //! ```ts
 //! type Envelope<K extends string, P> = { topic: string | null; seq: number | null; kind: K; payload: P }
@@ -170,42 +189,41 @@
 //!     | Envelope<'welcome', { name: string }>
 //! ```
 //!
-//! and keeps, per topic, the last `seq` it saw: a number that is not one
-//! more means it missed messages, and should reconnect for what is
-//! current. `@winterop-com/sokkel-api`'s `connectLive` does both with its
-//! `envelope` option. What a client sends is the application's own; the
-//! crate's examples send `{"kind": ..., "payload": ...}` too.
+//! For each topic, the client keeps the last `seq` that it saw. If the
+//! next number is not one more, the client missed messages, and must
+//! reconnect for what is current. `@winterop-com/sokkel-api`'s
+//! `connectLive` does both with its `envelope` option. The application
+//! decides what a client sends. The crate's examples also send
+//! `{"kind": ..., "payload": ...}`.
 //!
-//! The format is the crate's recommendation, not a requirement:
-//! [`socket::Feed::encode`] writes each frame, so an application with a
-//! wire format of its own keeps it, and moves to the envelope when its
+//! The crate recommends the format, but does not require it.
+//! [`socket::Feed::encode`] writes each frame. Thus an application with a
+//! wire format of its own can keep it, and move to the envelope when its
 //! clients do.
 //!
 //! # WebSockets
 //!
 //! With the `axum` feature, the application implements [`socket::Feed`]:
 //!
-//! - [`authenticate`](socket::Feed::authenticate) reads the client's
-//!   first text message, its hello (browsers cannot set headers on a
-//!   WebSocket, so a token comes in the first message), and says who is
-//!   calling, or refuses;
-//! - [`topics`](socket::Feed::topics) says which topics that caller
-//!   reads: the authorization is the application's;
+//! - [`authenticate`](socket::Feed::authenticate) reads the first text
+//!   message of the client, its hello. It says who the caller is, or
+//!   refuses. The token comes in the first message because browsers cannot
+//!   set headers on a WebSocket.
+//! - [`topics`](socket::Feed::topics) says which topics that caller reads.
+//!   The application does the authorization.
 //! - [`snapshot`](socket::Feed::snapshot) gives what is current for the
-//!   caller;
+//!   caller.
 //! - [`receive`](socket::Feed::receive) answers what the client sends
-//!   later, and may join or leave topics (again, as the application
-//!   allows) or close;
-//! - [`recheck`](socket::Feed::recheck), with
-//!   [`recheck_every`](socket::Socket::recheck_every) set, asks again
-//!   whether the caller may still read, so a connection does not outlive
-//!   a sign-out or a removed role: it keeps the caller, replaces it, or
-//!   refuses and closes;
+//!   later. It can join or leave topics (again, as the application allows)
+//!   or close.
+//! - [`recheck`](socket::Feed::recheck) asks again whether the caller may
+//!   still read, if [`recheck_every`](socket::Socket::recheck_every) is
+//!   set. Thus a connection does not outlive a sign-out or a removed role.
+//!   It keeps the caller, replaces it, or refuses and closes.
 //! - [`encode`](socket::Feed::encode) writes a message as a text frame.
 //!
-//! [`socket::Socket`] drives one connection through it, and
-//! [`upgrade`](socket::Socket::upgrade) answers axum's
-//! `WebSocketUpgrade`:
+//! [`socket::Socket`] runs one connection through it.
+//! [`upgrade`](socket::Socket::upgrade) answers axum's `WebSocketUpgrade`:
 //!
 //! ```
 //! # #[cfg(feature = "axum")] {
@@ -277,40 +295,46 @@
 //!
 //! # Snapshot, then changes
 //!
-//! A client that holds state (the open orders, the people in a room)
-//! needs it whole before the changes to it mean anything. A connection
-//! therefore subscribes to its topics first, then sends the
-//! [snapshot](socket::Feed::snapshot), then what was published since.
-//! Subscribing first means nothing published while the snapshot is read
-//! is lost; a change may then arrive that the snapshot already shows, so
-//! changes should be applied in a way that tolerates seeing one twice
-//! (replace a record by its id, rather than add to a count).
+//! Some clients hold state (the open orders, the people in a room). Such a
+//! client needs the whole state before it can use the changes to it. Thus
+//! a connection does these steps:
 //!
-//! Nothing is replayed: a client that reconnects gets the snapshot again,
-//! which is also how it recovers from falling behind.
+//! 1. It subscribes to its topics.
+//! 2. It sends the [snapshot](socket::Feed::snapshot).
+//! 3. It sends what was published since the subscription.
+//!
+//! Because it subscribes first, it loses nothing that is published while
+//! the snapshot is read. But a change can then arrive that the snapshot
+//! already shows. Thus apply changes in a way that lets you see one twice.
+//! For example, replace a record by its id, and do not add to a count.
+//!
+//! Nothing is replayed. A client that reconnects gets the snapshot again.
+//! This is also how it recovers when it falls behind.
 //!
 //! # Heartbeats and close codes
 //!
 //! A connection pings its client every 30 seconds
-//! ([`ping_every`](socket::Socket::ping_every)); browsers answer pings
-//! themselves, unseen by the page. A client from which nothing, not even a
-//! pong, has come for two intervals is taken to be gone and closed, so a
-//! phone that lost its network does not keep a subscription open. Each
-//! write has a deadline too, 10 seconds by default
-//! ([`write_within`](socket::Socket::write_within)): a client that stops
-//! reading fills its connection, and a write that cannot finish drops it
-//! ([`socket::Ended::Stalled`]) rather than holding its subscription
-//! forever. The closes the crate sends:
+//! ([`ping_every`](socket::Socket::ping_every)). Browsers answer pings by
+//! themselves, and the page does not see them. If nothing, not even a
+//! pong, comes from a client for two intervals, the client is considered
+//! gone and is closed. Thus a phone that lost its network does not keep a
+//! subscription open.
+//!
+//! Each write also has a deadline, 10 seconds by default
+//! ([`write_within`](socket::Socket::write_within)). A client that stops
+//! reading fills its connection. A write that cannot finish then drops the
+//! connection ([`socket::Ended::Stalled`]), and does not hold its
+//! subscription forever. The crate sends these closes:
 //!
 //! | Code | Reason | When |
 //! |---|---|---|
 //! | 1008 | `unauthorized` | The hello, or a [recheck](socket::Feed::recheck), was refused ([`socket::Close::UNAUTHORIZED`], the default of a [`socket::Refusal`]) |
-//! | 1013 | `behind` | The client fell behind ([`socket::Close::BEHIND`]); reconnect for what is current |
+//! | 1013 | `behind` | The client fell behind ([`socket::Close::BEHIND`]). Reconnect for what is current |
 //! | 1001 | `silent` | No answer to pings for two intervals ([`socket::Close::SILENT`]) |
 //! | 1001 | `closing` | The hub was closed: the server is shutting down ([`socket::Close::CLOSING`]) |
 //!
 //! A [`socket::Refusal`] or a [`socket::Reply`] can close with any other
-//! code; 4000 to 4999 are the application's.
+//! code. The codes 4000 to 4999 are for the application.
 //!
 //! A message from a client can have 64 KiB at most
 //! ([`max_message`](socket::Socket::max_message)). The server does not
@@ -321,34 +345,37 @@
 //!
 //! # More than one server
 //!
-//! A hub lives in one process: a message published on one server reaches
-//! the clients connected to that server. An application on several
-//! servers makes each server's hub with a [`Relay`] ([`Hub::relayed`]),
-//! which carries what each hub publishes to the others. Every hub then
-//! delivers every message to its own subscribers, once: the one that
-//! published delivers it at once, as without a relay, and ignores it when
-//! the relay brings it back; the others deliver it when it arrives.
+//! A hub is in one process. A message published on one server reaches the
+//! clients connected to that server. An application on several servers
+//! makes the hub of each server with a [`Relay`] ([`Hub::relayed`]). The
+//! relay carries what each hub publishes to the others.
 //!
-//! The relay is a trait, so the transport is the application's choice:
-//! [`postgres::PgRelay`] (the `postgres` feature) uses the database the
-//! servers already share; a message broker would implement the same two
-//! methods. Topics and messages cross as JSON, so a relayed hub needs
-//! them `Serialize` and `Deserialize`; a hub without a relay needs
-//! neither.
+//! Every hub then delivers every message to its own subscribers, once. The
+//! hub that published it delivers it at once, as without a relay. It
+//! ignores the message when the relay brings it back. The other hubs
+//! deliver it when it arrives.
 //!
-//! Sequence numbers stay per process. Each hub numbers what it delivers,
-//! so the same message may have one number on one server and another
-//! on the next, and messages published on different servers at once may
-//! reach two servers in different orders (each server's subscribers all
-//! see its one order). A client compares numbers within one connection,
-//! as it already must: one that reconnects, to the same server or another,
-//! starts again from the snapshot, which is what is current.
+//! The relay is a trait, so the application chooses the transport.
+//! [`postgres::PgRelay`] (the `postgres` feature) uses the database that
+//! the servers already share. A message broker would implement the same
+//! methods. Topics and messages go between processes as JSON. Thus a
+//! relayed hub needs them to be `Serialize` and `Deserialize`. A hub
+//! without a relay does not.
 //!
-//! A relay may lose messages (a dropped connection, a queue that was full).
-//! The subscribers on the processes that missed them see no gap, since
-//! the numbering is their own hub's; the relay logs the loss. A client
-//! that must not miss a change reconnects for what is current, now and
-//! then or when the application tells it to.
+//! Sequence numbers stay per process, because each hub numbers what it
+//! delivers. Thus the same message can have different numbers on two
+//! servers. Messages published on different servers at the same time can
+//! reach two servers in different orders. The subscribers of one server
+//! all see the same order. A client must compare numbers only within one
+//! connection. If it reconnects, to the same server or another, it starts
+//! again from the snapshot, which is what is current.
+//!
+//! A relay can lose messages (a dropped connection, a queue that was
+//! full). The relay logs the loss. The numbers are those of each hub, so
+//! they show no gap to the subscribers on the processes that missed the
+//! messages. If a client must not miss a change, it must reconnect for
+//! what is current. It can do so from time to time, or when the
+//! application tells it to.
 //!
 //! # Features
 //!
@@ -357,21 +384,21 @@
 //! | `axum` | yes | The [`socket`] module: [`socket::Feed`] and [`socket::Socket`] on axum's WebSocket |
 //! | `postgres` | no | The [`postgres`] module: [`postgres::PgRelay`], a [`Relay`] on Postgres `LISTEN`/`NOTIFY`, with its table and migration (sqlx) |
 //!
-//! Without features the crate is the hub, the [`Relay`] trait and the
-//! envelope, on `tokio`'s `sync` alone, `serde` and `serde_json`.
+//! Without features, the crate is the hub, the [`Relay`] trait and the
+//! envelope. It then uses only `tokio`'s `sync`, `serde` and `serde_json`.
 //!
 //! # Not included
 //!
-//! - **Relays other than Postgres.** A message broker or Redis implements
-//!   [`Relay`]; the crate has only [`postgres::PgRelay`].
-//! - **Replay.** Messages are not kept after they are received, and a
-//!   client cannot ask for those after a sequence number; a reconnect
+//! - **Relays other than Postgres.** A message broker or Redis can
+//!   implement [`Relay`]. The crate has only [`postgres::PgRelay`].
+//! - **Replay.** Messages are not kept after they are received. A client
+//!   cannot ask for those after a sequence number. After a reconnect, it
 //!   gets the snapshot.
 //! - **Server-sent events and long polling.** WebSockets only.
-//! - **Binary frames.** Text only; binary messages from clients are
+//! - **Binary frames.** Text only. Binary messages from clients are
 //!   ignored.
-//! - **A client.** The wire format above is what a client follows; the
-//!   crate has no client of its own.
+//! - **A client.** The crate has no client of its own. A client must obey
+//!   the wire format above.
 
 #![warn(missing_docs)]
 

@@ -32,7 +32,7 @@ pub struct LatLng {
     pub lng: f64,
 }
 
-/// The position at `lat`, `lng`, written short.
+/// The position at `lat`, `lng`, in a short form.
 ///
 /// ```
 /// use sokkel_roads::ll;
@@ -45,7 +45,7 @@ pub const fn ll(lat: f64, lng: f64) -> LatLng {
 }
 
 impl LatLng {
-    /// Whether both numbers are finite and within the earth's range.
+    /// Whether both numbers are finite and in the range of the earth.
     ///
     /// ```
     /// use sokkel_roads::ll;
@@ -62,8 +62,8 @@ impl LatLng {
     }
 
     /// The great-circle distance to `o` in meters, by the haversine
-    /// formula on a sphere ([`EARTH_RADIUS_M`]): within half a percent of
-    /// the ellipsoid's.
+    /// formula on a sphere ([`EARTH_RADIUS_M`]). It is within half a
+    /// percent of the distance on the ellipsoid.
     ///
     /// ```
     /// use sokkel_roads::ll;
@@ -99,8 +99,8 @@ impl LatLng {
         (y.atan2(x).to_degrees() + 360.0) % 360.0
     }
 
-    /// The point `t` of the way to `o`: 0 is here, 1 is `o`. Straight in
-    /// degrees, which is fine across a city.
+    /// The point `t` of the way to `o`: 0 is here, 1 is `o`. The line is
+    /// straight in degrees, which is accurate enough across a city.
     ///
     /// ```
     /// use sokkel_roads::ll;
@@ -115,7 +115,8 @@ impl LatLng {
     }
 
     /// This point moved `north_m` meters north and `east_m` meters east
-    /// (negative for south and west). Accurate for the distances of a city.
+    /// (negative for south and west). It is accurate for the distances of
+    /// a city.
     ///
     /// ```
     /// use sokkel_roads::ll;
@@ -131,11 +132,13 @@ impl LatLng {
     }
 }
 
-/// A line through positions, with its length so far at each, for finding
-/// the point a given distance along it: a vehicle moving along its route.
+/// A line through positions, with its length so far at each. It finds the
+/// point a given distance along it, such as for a vehicle that moves along
+/// its route.
 ///
-/// Never empty: [`Path::through`] refuses no points and [`Path::straight`]
-/// always has two, so every method may rely on a first and a last point.
+/// It is never empty: [`Path::through`] refuses an empty list of points
+/// and [`Path::straight`] always has two. Thus every method can rely on a
+/// first and a last point.
 ///
 /// ```
 /// use sokkel_roads::{Path, ll};
@@ -155,7 +158,7 @@ pub struct Path {
 }
 
 impl Path {
-    /// A path through `pts`, in order, or none when there are no points.
+    /// A path through `pts`, in order. None when there are no points.
     ///
     /// ```
     /// use sokkel_roads::{Path, ll};
@@ -207,7 +210,7 @@ impl Path {
         self.cum[self.cum.len() - 1]
     }
 
-    /// Its points, the first and the last included; never empty.
+    /// Its points, the first and the last included. It is never empty.
     ///
     /// ```
     /// use sokkel_roads::{Path, ll};
@@ -269,8 +272,8 @@ impl Path {
         self.pts[i].lerp(self.pts[i + 1], t)
     }
 
-    /// The rest of the path after `d` meters, starting at the point there:
-    /// what is left to drive.
+    /// The rest of the path after `d` meters: what is left to drive. It
+    /// starts at the point there.
     ///
     /// ```
     /// use sokkel_roads::{Path, ll};
@@ -333,8 +336,8 @@ impl BoundingBox {
         }
     }
 
-    /// The box around `center` reaching `radius_m` meters north, south,
-    /// east and west of it.
+    /// The box around `center`, which reaches `radius_m` meters north,
+    /// south, east and west of it.
     ///
     /// ```
     /// use sokkel_roads::{BoundingBox, ll};
@@ -351,8 +354,8 @@ impl BoundingBox {
         BoundingBox::new(sw.lat, sw.lng, ne.lat, ne.lng)
     }
 
-    /// Whether the box is a box: its edges finite, on the earth, and south
-    /// of north and west of east.
+    /// Whether the box is valid. Its edges must be finite and on the
+    /// earth, with south below north and west before east.
     ///
     /// ```
     /// use sokkel_roads::BoundingBox;
@@ -394,9 +397,9 @@ impl BoundingBox {
         )
     }
 
-    /// The box cut into equal tiles at most `max_deg` degrees across each
-    /// way, row by row from the south-west: small enough for a busy server
-    /// to answer. A box smaller than that is one tile.
+    /// The box cut into equal tiles, at most `max_deg` degrees across each
+    /// way, row by row from the south-west. The tiles are small enough for
+    /// a busy server to answer. A box smaller than that is one tile.
     ///
     /// ```
     /// use sokkel_roads::BoundingBox;

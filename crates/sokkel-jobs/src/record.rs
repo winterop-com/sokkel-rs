@@ -10,7 +10,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-/// Where a job is in its life.
+/// The state of a job.
 ///
 /// ```text
 /// queued -> running -> done
@@ -38,16 +38,15 @@ pub enum State {
     Running,
     /// Its handler succeeded.
     Done,
-    /// It ran out of attempts, or its handler gave up. Kept for
-    /// inspection, and can be retried with
-    /// [`admin::retry`](crate::admin::retry).
+    /// It ran out of attempts, or its handler gave up. It is kept for
+    /// inspection, and [`admin::retry`](crate::admin::retry) can retry it.
     Failed,
     /// Cancelled before it finished.
     Cancelled,
 }
 
 impl State {
-    /// Every state, in the order of a job's life.
+    /// Every state, in the usual order.
     pub const ALL: [State; 5] = [
         State::Queued,
         State::Running,
@@ -115,8 +114,8 @@ impl FromStr for State {
     }
 }
 
-/// A job as stored, for inspection: what [`admin::list`](crate::admin::list)
-/// and [`admin::get`](crate::admin::get) return.
+/// A job as stored, for inspection. [`admin::list`](crate::admin::list)
+/// and [`admin::get`](crate::admin::get) return it.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -145,9 +144,9 @@ impl FromStr for State {
 #[derive(Debug, Clone, Serialize)]
 #[non_exhaustive]
 pub struct JobRecord {
-    /// The job's id, a UUID v7: ids sort by creation time.
+    /// The job's id, a UUID v7. Ids sort by creation time.
     pub id: Uuid,
-    /// The queue it waits in.
+    /// The queue that it waits in.
     pub queue: String,
     /// What it is: [`Job::KIND`](crate::Job::KIND).
     pub kind: String,
@@ -155,11 +154,11 @@ pub struct JobRecord {
     pub payload: serde_json::Value,
     /// Higher runs first among due jobs.
     pub priority: i32,
-    /// Where it is in its life.
+    /// Its state.
     pub state: State,
-    /// Not run before this time.
+    /// It does not run before this time.
     pub run_at: DateTime<Utc>,
-    /// Attempts started so far, the one running included.
+    /// Attempts started so far. This includes one that runs now.
     pub attempts: i32,
     /// How many attempts it gets before it fails.
     pub max_attempts: i32,
@@ -167,7 +166,7 @@ pub struct JobRecord {
     pub last_error: Option<String>,
     /// Its de-duplication key, if it has one.
     pub unique_key: Option<String>,
-    /// The worker holding its lease, while it runs.
+    /// The worker that holds its lease, while it runs.
     pub locked_by: Option<String>,
     /// When its lease runs out, while it runs.
     pub locked_until: Option<DateTime<Utc>>,

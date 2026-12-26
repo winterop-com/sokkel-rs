@@ -1,13 +1,18 @@
-//! Fetching an area's streets from Overpass, the query service of
-//! OpenStreetMap: in tiles, from one server or the next, with retries and
-//! waits between rounds. The `fetch` feature.
+//! Fetches the streets of an area from Overpass, the query service of
+//! OpenStreetMap. It fetches in tiles, from one server or the next, with
+//! retries and waits between rounds. This is the `fetch` feature.
 //!
-//! The public Overpass servers are shared and run by volunteers. Their
-//! rules: say who is asking (the `user_agent` header: the application's
-//! name and how to reach its makers), ask for small areas, do not ask for
-//! the same thing again and again (keep the graph, with
-//! [`RoadGraph::to_bytes`]), and back off when they are busy.
-//! An application that asks often runs its own server and names it with
+//! The public Overpass servers are shared, and volunteers run them. Obey
+//! their rules:
+//!
+//! - Say who asks. The `user_agent` header has the application's name and
+//!   how to reach its makers.
+//! - Ask for small areas.
+//! - Do not ask for the same thing again and again. Keep the graph, with
+//!   [`RoadGraph::to_bytes`].
+//! - Wait longer when they are busy.
+//!
+//! If an application asks often, run a server of its own and name it with
 //! [`Overpass::servers`].
 
 use std::fmt;
@@ -17,7 +22,7 @@ use crate::graph::RoadGraph;
 use crate::osm::{GraphBuilder, Response, Speeds, query};
 use crate::position::BoundingBox;
 
-/// The public Overpass servers tried by default, in turn.
+/// The public Overpass servers that are tried by default, in turn.
 ///
 /// ```
 /// assert!(sokkel_roads::fetch::PUBLIC_SERVERS[0].starts_with("https://"));
@@ -28,7 +33,7 @@ pub const PUBLIC_SERVERS: [&str; 2] = [
 ];
 
 /// The default size of a tile, in degrees each way (about 4.5 km north to
-/// south): an area a busy public server answers.
+/// south). A busy public server answers a query for such an area.
 ///
 /// ```
 /// assert_eq!(sokkel_roads::fetch::DEFAULT_TILE_DEG, 0.04);
@@ -48,8 +53,8 @@ pub const DEFAULT_TILE_DEG: f64 = 0.04;
 pub enum FetchError {
     /// The area is not a valid box.
     BadArea,
-    /// Every server failed every round for a tile: `last` is the last
-    /// server's failure.
+    /// Every server failed every round for a tile. `last` is the failure
+    /// of the last server.
     NoAnswer {
         /// The tile, counted from 0.
         tile: usize,
@@ -81,7 +86,7 @@ impl std::error::Error for FetchError {
     }
 }
 
-/// A client of Overpass servers: which to ask, how to say who is asking,
+/// A client of Overpass servers. It says which servers to ask, who asks,
 /// how often to try and how long to wait.
 ///
 /// ```no_run
@@ -111,11 +116,12 @@ pub struct Overpass {
 
 impl Overpass {
     /// A client of the [`PUBLIC_SERVERS`] that sends `user_agent` with
-    /// every request: the application's name and version, and how to reach
-    /// its makers, as the servers' rules ask. It fetches roads for cars, in
-    /// tiles of [`DEFAULT_TILE_DEG`], in four rounds over the servers
-    /// waiting 10, 20 and 40 seconds between them, each request taking up
-    /// to five minutes.
+    /// every request. The rules of the servers ask for the application's
+    /// name and version, and how to reach its makers.
+    ///
+    /// It fetches roads for cars, in tiles of [`DEFAULT_TILE_DEG`]. It
+    /// makes four rounds over the servers, and waits 10, 20 and 40 seconds
+    /// between them. Each request takes up to five minutes.
     ///
     /// # Errors
     ///
@@ -135,7 +141,7 @@ impl Overpass {
         Ok(Overpass::with_client(http, user_agent))
     }
 
-    /// The same, on an HTTP client the application already has (its
+    /// The same, on an HTTP client that the application already has (its
     /// connection pool, proxy and TLS settings). The `user_agent` is still
     /// sent with every request.
     ///
@@ -158,9 +164,10 @@ impl Overpass {
         }
     }
 
-    /// Ask these servers instead, in turn (each an interpreter's URL, such
-    /// as `https://overpass.example.org/api/interpreter`). An empty list
-    /// keeps the ones there were.
+    /// Ask these servers instead, in turn. Each is the URL of an
+    /// interpreter, such as
+    /// `https://overpass.example.org/api/interpreter`. An empty list
+    /// changes nothing.
     ///
     /// ```
     /// use sokkel_roads::fetch::Overpass;
@@ -208,9 +215,9 @@ impl Overpass {
         self
     }
 
-    /// Try each server up to `rounds` times (at least once), waiting
-    /// `first_wait` after the first round and twice as long after each
-    /// one after that.
+    /// Try each server up to `rounds` times (at least once). It waits
+    /// `first_wait` after the first round, and twice as long after each
+    /// later round.
     ///
     /// ```
     /// use std::time::Duration;
@@ -225,8 +232,8 @@ impl Overpass {
         self
     }
 
-    /// Give up on a request after `timeout` (the query itself asks the
-    /// server for at most three minutes).
+    /// Give up on a request after `timeout`. The query itself asks the
+    /// server for at most three minutes.
     ///
     /// ```
     /// use std::time::Duration;
@@ -240,10 +247,9 @@ impl Overpass {
         self
     }
 
-    /// The tiles [`Overpass::fetch_area`] cuts `area` into, for an
-    /// application that fetches them one by one with
-    /// [`Overpass::fetch_tile`] (to record its progress, or spread the
-    /// work out).
+    /// The tiles that [`Overpass::fetch_area`] cuts `area` into. Use them
+    /// to fetch the tiles one by one with [`Overpass::fetch_tile`], such
+    /// as to record the progress or to spread the work.
     ///
     /// ```
     /// use sokkel_roads::BoundingBox;
@@ -256,16 +262,17 @@ impl Overpass {
         area.tiles(self.tile_deg)
     }
 
-    /// One tile's roads: the query for it, asked of each server in turn,
-    /// round after round, until one answers in full. `index` only names it
-    /// in the error.
+    /// The roads of one tile. The query for it goes to each server in
+    /// turn, round after round, until one gives a full answer. `index`
+    /// only names the tile in the error.
     ///
     /// # Errors
     ///
-    /// [`FetchError::BadArea`] for a tile that is not a box on the earth,
-    /// and [`FetchError::NoAnswer`] when every round failed on every server
-    /// (an HTTP error, a body that is not Overpass's JSON, or an answer the
-    /// server cut short).
+    /// - [`FetchError::BadArea`] for a tile that is not a box on the
+    ///   earth.
+    /// - [`FetchError::NoAnswer`] when every round failed on every server.
+    ///   A failure is an HTTP error, a body that is not Overpass's JSON,
+    ///   or an answer that the server cut short.
     ///
     /// ```no_run
     /// use sokkel_roads::BoundingBox;
@@ -327,15 +334,17 @@ impl Overpass {
         }
     }
 
-    /// The roads of `area`, fetched tile by tile (one at a time, to spare
-    /// the servers) and joined into one graph. `progress` is told how many
-    /// tiles are done of how many, before each and at the end.
+    /// The roads of `area`, fetched tile by tile and joined into one
+    /// graph. It fetches one tile at a time, to keep the load on the
+    /// servers low. It calls `progress` with how many tiles are done and
+    /// how many there are, before each tile and at the end.
     ///
     /// # Errors
     ///
-    /// [`FetchError::BadArea`] for an area that is not a box on the earth,
-    /// and [`FetchError::NoAnswer`] for the first tile no server answered:
-    /// the tiles before it are lost with it.
+    /// - [`FetchError::BadArea`] for an area that is not a box on the
+    ///   earth.
+    /// - [`FetchError::NoAnswer`] for the first tile that no server
+    ///   answered. The tiles before it are then lost too.
     ///
     /// ```no_run
     /// use sokkel_roads::{BoundingBox, ll};

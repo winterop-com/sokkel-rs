@@ -24,51 +24,55 @@ const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 const SEC_FETCH_MODE: HeaderName = HeaderName::from_static("sec-fetch-mode");
 const SEC_FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
 
-/// A tower layer refusing what a page on another site makes a browser
-/// send: a guard for a server whose session rides on a cookie, which the
-/// browser sends whatever page caused the request.
+/// A tower layer that refuses what a page on another site makes a browser
+/// send. It is a guard for a server that keeps its session in a cookie.
+/// The browser sends the cookie whatever page caused the request.
 ///
-/// Whether a request came from another site is [`from_another_site`]:
-/// `Sec-Fetch-Site` when the browser sends it (only `same-origin` and
-/// `none` pass; `same-site`, a sibling under the same domain, does not),
-/// otherwise an `Origin` that is not the request's own host. A request
-/// with neither did not come from a browser, and passes. A request whose
-/// `Origin` is on [`allowed_origins`](CrossSiteGuard::allowed_origins),
-/// empty by default, counts as from this site, whatever `Sec-Fetch-Site`
-/// says.
+/// [`from_another_site`] says whether a request came from another site:
 ///
-/// By default ([`new`](CrossSiteGuard::new)) it refuses, with `403
-/// cross_site` as a [`Problem`]:
+/// - If the browser sends `Sec-Fetch-Site`, only `same-origin` and `none`
+///   pass. `same-site`, a sibling under the same domain, does not pass.
+/// - If not, an `Origin` that is not the request's own host shows another
+///   site.
+/// - A request with neither did not come from a browser, and passes.
+/// - A request whose `Origin` is on
+///   [`allowed_origins`](CrossSiteGuard::allowed_origins) (empty by
+///   default) counts as from this site, whatever `Sec-Fetch-Site` says.
 ///
-/// - a request from another site that may change something (any method
-///   but `GET`, `HEAD`, `OPTIONS` and `TRACE`) and carries no bearer
-///   token, so may spend a session cookie or open one (signing in, which
-///   would otherwise sign a victim into the attacker's account). A
-///   bearer token is not sent by a browser on its own, so a request with
-///   one is not guarded;
-/// - a CORS preflight from another site: a server behind the guard never
-///   consents to another site's script, so a custom header such as
-///   [`SessionCookie`](super::SessionCookie)'s client header stays out of
-///   that site's reach;
-/// - an answer to another site's request that grants it credentials
-///   (`Access-Control-Allow-Credentials: true`), which would hand it what
-///   the cookie reads;
-/// - a WebSocket handshake whose `Origin` is not its `Host` (or that
-///   `Sec-Fetch-Site` says another site started). A proxy in front must
+/// By default ([`new`](CrossSiteGuard::new)) it refuses these, with
+/// `403 cross_site` as a [`Problem`]:
+///
+/// - A request from another site that may change something (any method but
+///   `GET`, `HEAD`, `OPTIONS` and `TRACE`) and carries no bearer token.
+///   Such a request can use a session cookie or open one (sign-in). A
+///   forged sign-in would sign a victim into the attacker's account. A
+///   browser does not send a bearer token by itself, so a request with one
+///   is not guarded.
+/// - A CORS preflight from another site. A server behind the guard never
+///   consents to the script of another site. Thus that site cannot send a
+///   custom header, such as the client header of
+///   [`SessionCookie`](super::SessionCookie).
+/// - An answer to a request of another site that grants it credentials
+///   (`Access-Control-Allow-Credentials: true`). Such an answer would give
+///   that site what the cookie reads.
+/// - A WebSocket handshake whose `Origin` is not its `Host`, or that
+///   `Sec-Fetch-Site` says another site started. A proxy in front must
 ///   pass `Host` on as the browser sent it.
 ///
-/// Each part can be turned off or on apart: [`writes`](CrossSiteGuard::writes),
-/// [`websockets`](CrossSiteGuard::websockets), [`strict`](CrossSiteGuard::strict)
-/// (every request from another site, reads included, but for a link
-/// followed to a page),
-/// [`allowed_hosts`](CrossSiteGuard::allowed_hosts) or
-/// [`only_hosts`](CrossSiteGuard::only_hosts) (`421` for any other
-/// `Host`, against DNS rebinding) and
-/// [`same_origin_resources`](CrossSiteGuard::same_origin_resources)
-/// (`Cross-Origin-Resource-Policy: same-origin` on every answer).
+/// Each part has its own setting:
 ///
-/// Add it after any CORS layer (`.layer` wraps what is before it), so it
-/// sees preflights first.
+/// - [`writes`](CrossSiteGuard::writes)
+/// - [`websockets`](CrossSiteGuard::websockets)
+/// - [`strict`](CrossSiteGuard::strict): every request from another site,
+///   reads included, except a link followed to a page
+/// - [`allowed_hosts`](CrossSiteGuard::allowed_hosts) or
+///   [`only_hosts`](CrossSiteGuard::only_hosts): `421` for any other
+///   `Host`, against DNS rebinding
+/// - [`same_origin_resources`](CrossSiteGuard::same_origin_resources):
+///   `Cross-Origin-Resource-Policy: same-origin` on every answer
+///
+/// Add it after any CORS layer (`.layer` wraps what is before it), so that
+/// it gets preflights first.
 ///
 /// ```
 /// use axum::{Router, routing::post};
@@ -104,8 +108,9 @@ impl Default for CrossSiteGuard {
 }
 
 impl CrossSiteGuard {
-    /// The guard with its defaults: writes and WebSocket handshakes from
-    /// another site refused, any host, no resource policy.
+    /// The guard with its defaults. It refuses writes and WebSocket
+    /// handshakes from another site. It serves any host, and sets no
+    /// resource policy.
     ///
     /// ```
     /// use sokkel_accounts::axum::CrossSiteGuard;
@@ -134,9 +139,9 @@ impl CrossSiteGuard {
         }
     }
 
-    /// Whether a request from another site that may change something and
-    /// carries no bearer token is refused, with CORS preflights and
-    /// answers granting credentials: on by default.
+    /// Whether to refuse a request from another site that may change
+    /// something and carries no bearer token. This includes CORS
+    /// preflights and answers that grant credentials. On by default.
     ///
     /// ```
     /// use sokkel_accounts::axum::CrossSiteGuard;
@@ -149,7 +154,7 @@ impl CrossSiteGuard {
         self.with(|r| r.writes = on)
     }
 
-    /// Whether a WebSocket handshake from another origin is refused: on by
+    /// Whether to refuse a WebSocket handshake from another origin. On by
     /// default.
     ///
     /// ```
@@ -162,23 +167,29 @@ impl CrossSiteGuard {
         self.with(|r| r.websockets = on)
     }
 
-    /// Whether every request from another site is refused, reads and
-    /// bearer tokens included: off by default. For a server that adds a
-    /// credential of its own to what it passes on (a local proxy holding a
-    /// token), where a read from another site would read with it.
+    /// Whether to refuse every request from another site, reads and bearer
+    /// tokens included. Off by default. It is for a server that adds a
+    /// credential of its own to what it passes on (a local proxy that
+    /// holds a token). There, a read from another site would use that
+    /// credential.
     ///
-    /// A link from another site to one of the server's pages still opens
-    /// it: a top-level navigation by `GET` or `HEAD` (`Sec-Fetch-Mode:
-    /// navigate` and `Sec-Fetch-Dest: document`) is let through. The
-    /// browser shows its answer in a tab of its own, and the page that
-    /// started it cannot read it. A frame (`Sec-Fetch-Dest: iframe`,
-    /// `frame`, `object`, `embed`), a form posted, and a request from a
-    /// script or an `<img>` are still refused. Like
-    /// [`writes`](CrossSiteGuard::writes), this counts on a `GET` changing
-    /// nothing.
+    /// A link from another site can still open one of the server's pages.
+    /// Such a link is a top-level navigation by `GET` or `HEAD`
+    /// (`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`). The
+    /// browser shows the answer in a tab of its own, and the page that
+    /// started it cannot read it.
     ///
-    /// To keep strict to the API alone, layer a strict guard on the API's
-    /// router and a plain one on the rest.
+    /// These are still refused:
+    ///
+    /// - a frame (`Sec-Fetch-Dest: iframe`, `frame`, `object`, `embed`)
+    /// - a posted form
+    /// - a request from a script or an `<img>`
+    ///
+    /// As with [`writes`](CrossSiteGuard::writes), a `GET` must not change
+    /// anything.
+    ///
+    /// To be strict about the API alone, layer a strict guard on the
+    /// router of the API and a plain guard on the rest.
     ///
     /// ```
     /// use axum::{Router, routing::get};
@@ -198,15 +209,18 @@ impl CrossSiteGuard {
         self.with(|r| r.strict = on)
     }
 
-    /// The only `Host`s served; any other is refused with `421
-    /// unknown_host`. Empty, the default, serves any: to serve none when
-    /// the list is empty, use [`only_hosts`](CrossSiteGuard::only_hosts).
-    /// A name written without a port allows it on any port, and a `Host`
-    /// sent without a port is read as port 80 or 443 ([`host_allowed`]).
+    /// The only `Host`s served. Any other is refused with
+    /// `421 unknown_host`. An empty list, the default, serves any host. To
+    /// serve none when the list is empty, use
+    /// [`only_hosts`](CrossSiteGuard::only_hosts).
     ///
-    /// A server on loopback or a private network names its hosts, so a
-    /// page whose own name was pointed at the server's address (DNS
-    /// rebinding) is refused: its `Host` is its own name.
+    /// A name written without a port allows it on any port. A `Host` sent
+    /// without a port is read as port 80 or 443 ([`host_allowed`]).
+    ///
+    /// A server on loopback or a private network must name its hosts. A
+    /// page can point its own name at the address of the server (DNS
+    /// rebinding). That page is then refused, because its `Host` is its
+    /// own name.
     ///
     /// ```
     /// use sokkel_accounts::axum::CrossSiteGuard;
@@ -223,11 +237,12 @@ impl CrossSiteGuard {
         self.with(|r| r.hosts = (!hosts.is_empty()).then_some(hosts))
     }
 
-    /// The only `Host`s served, as [`allowed_hosts`](CrossSiteGuard::allowed_hosts),
-    /// except that an empty list serves none: every request is refused
-    /// with `421 unknown_host`. For a list read from settings that must
-    /// fail closed, where a list left empty should not open the server to
-    /// any host.
+    /// The only `Host`s served, as
+    /// [`allowed_hosts`](CrossSiteGuard::allowed_hosts). The difference is
+    /// that an empty list serves none: every request is refused with
+    /// `421 unknown_host`. Use it for a list read from settings that must
+    /// fail closed. An empty list then does not open the server to any
+    /// host.
     ///
     /// ```
     /// use sokkel_accounts::axum::CrossSiteGuard;
@@ -246,37 +261,46 @@ impl CrossSiteGuard {
         self.with(|r| r.hosts = Some(hosts))
     }
 
-    /// Origins on other sites whose requests count as this site's own:
-    /// for a server whose API is called from its own apps' pages on other
-    /// origins, which CORS lets in. Empty, the default, counts none. The
-    /// list replaces any set before.
+    /// Origins on other sites whose requests count as this site's own. It
+    /// is for a server whose own apps have pages on other origins, which
+    /// call the API and which CORS lets in. An empty list, the default,
+    /// counts none. The list replaces any list set before.
     ///
-    /// The other sites' pages usually send a bearer token, which the guard
-    /// does not stand in the way of. A page there with no token to send,
-    /// one before signing in, posts without one, and the guard refuses it
-    /// as from another site. A request whose `Origin` is on this list
-    /// passes as one from this site would: its writes and CORS preflights,
-    /// answers that grant it credentials, WebSocket handshakes, and
-    /// [`strict`](CrossSiteGuard::strict). The browser sets `Origin`, and
-    /// a page cannot forge it. A request without an `Origin` is judged as
-    /// before (the guard does not read `Referer`), and so is any `Host`
-    /// that [`allowed_hosts`](CrossSiteGuard::allowed_hosts) refuses.
+    /// The pages of other sites usually send a bearer token, and the guard
+    /// lets such a request through. A page there that is not signed in has
+    /// no token to send. It posts without one, and the guard refuses it as
+    /// from another site. A request whose `Origin` is on this list passes
+    /// as one from this site does. This is true for:
     ///
-    /// Each entry is an origin as a browser sends it, `http://` or
-    /// `https://`, a host and a port if it is not the default:
-    /// `https://app.example.com`, `http://localhost:5173`, `http://[::1]:8080`.
-    /// The match is exact on scheme, host and port, with case ignored and
-    /// the default port (80 for `http`, 443 for `https`) the same as none:
-    /// `https://app.example.com` lets in neither `http://app.example.com`,
-    /// `https://app.example.com:8443` nor `https://www.app.example.com`.
-    /// An entry that is not an origin (a path, a wildcard, another scheme,
-    /// `null`) is refused with [`BadOrigin`], naming it.
+    /// - its writes and CORS preflights
+    /// - answers that grant it credentials
+    /// - WebSocket handshakes
+    /// - [`strict`](CrossSiteGuard::strict)
     ///
-    /// **List only origins you trust like your own pages.** A browser may
-    /// send this server's cookies with their requests too, as `SameSite`
-    /// allows: a sibling under the same domain gets a `SameSite=Lax` or
-    /// `Strict` cookie, another site only a `SameSite=None` one. A script
-    /// injected into a listed page could then act with them.
+    /// The browser sets `Origin`, and a page cannot forge it. A request
+    /// without an `Origin` is judged as before (the guard does not read
+    /// `Referer`). The same is true of any `Host` that
+    /// [`allowed_hosts`](CrossSiteGuard::allowed_hosts) refuses.
+    ///
+    /// Each entry is an origin as a browser sends it: `http://` or
+    /// `https://`, a host, and a port if it is not the default. Examples
+    /// are `https://app.example.com`, `http://localhost:5173` and
+    /// `http://[::1]:8080`.
+    ///
+    /// The match is exact on scheme, host and port. It ignores case, and
+    /// the default port (80 for `http`, 443 for `https`) is the same as no
+    /// port. Thus `https://app.example.com` does not let in
+    /// `http://app.example.com`, `https://app.example.com:8443` or
+    /// `https://www.app.example.com`. An entry that is not an origin (a
+    /// path, a wildcard, another scheme, `null`) is refused with a
+    /// [`BadOrigin`] that names it.
+    ///
+    /// **List only origins that you trust like your own pages.** A browser
+    /// may also send this server's cookies with their requests, as
+    /// `SameSite` allows. A sibling under the same domain gets a
+    /// `SameSite=Lax` or `Strict` cookie. Another site gets only a
+    /// `SameSite=None` cookie. A script injected into a listed page could
+    /// then act with them.
     /// [`SessionCookie::handshake_token`](super::SessionCookie::handshake_token)
     /// still takes a cookie only from the server's own origin.
     ///
@@ -304,12 +328,13 @@ impl CrossSiteGuard {
         Ok(self.with(|r| r.origins = origins))
     }
 
-    /// Whether every answer carries `Cross-Origin-Resource-Policy:
-    /// same-origin`: off by default. A browser sends no `Origin` for an
-    /// `<img>`, `<script>` or `<link>`, so such a request from a page on
-    /// another site passes the other checks; with this header the browser
-    /// does not hand that page the answer, nor let it learn whether it
-    /// loaded.
+    /// Whether every answer carries
+    /// `Cross-Origin-Resource-Policy: same-origin`. Off by default.
+    ///
+    /// A browser sends no `Origin` for an `<img>`, `<script>` or `<link>`.
+    /// Thus such a request from a page on another site passes the other
+    /// checks. With this header, the browser does not give that page the
+    /// answer. The page also cannot learn whether the answer loaded.
     ///
     /// ```
     /// use sokkel_accounts::axum::CrossSiteGuard;
@@ -362,8 +387,8 @@ impl Rules {
     }
 }
 
-/// An entry of [`CrossSiteGuard::allowed_origins`] that is not an origin:
-/// what was written, and why it is not one.
+/// An entry of [`CrossSiteGuard::allowed_origins`] that is not an origin.
+/// It has the text of the entry, and the reason.
 ///
 /// ```
 /// use sokkel_accounts::axum::CrossSiteGuard;
@@ -507,8 +532,8 @@ impl<S> Layer<S> for CrossSiteGuard {
     }
 }
 
-/// The service [`CrossSiteGuard`] wraps around what it guards. Not made
-/// directly.
+/// The service that [`CrossSiteGuard`] wraps around what it guards. Do not
+/// make it directly.
 ///
 /// ```
 /// use axum::{Router, routing::get};
@@ -572,11 +597,14 @@ where
     }
 }
 
-/// Whether a browser says a page on another site caused the request:
-/// `Sec-Fetch-Site` when it is sent (only `same-origin` and `none`, a
-/// request the user started, pass), otherwise an `Origin` that is not
-/// `http://` or `https://` and the `Host`. A request with neither did
-/// not come from a browser, and is not from another site.
+/// Whether a browser says that a page on another site caused the request.
+///
+/// - If `Sec-Fetch-Site` is sent, only `same-origin` and `none` (a request
+///   that the user started) pass.
+/// - If not, an `Origin` that is not `http://` or `https://` and the
+///   `Host` shows another site.
+/// - A request with neither did not come from a browser, and is not from
+///   another site.
 ///
 /// ```
 /// use axum::http::{HeaderMap, HeaderValue};
@@ -593,9 +621,10 @@ pub fn from_another_site(headers: &HeaderMap) -> bool {
     elsewhere(headers, header_str(headers, &HOST))
 }
 
-/// Whether a request's `Origin` names its `Host`: what a WebSocket
-/// handshake from a page on this host carries. A browser sets both, and
-/// a page can forge neither; a handshake without an `Origin` is not one.
+/// Whether the `Origin` of a request names its `Host`. A WebSocket
+/// handshake from a page on this host has such an `Origin`. A browser sets
+/// both, and a page cannot forge them. A handshake without an `Origin` is
+/// not one.
 ///
 /// ```
 /// use axum::http::{HeaderMap, HeaderValue, header::{HOST, ORIGIN}};
@@ -613,10 +642,10 @@ pub fn same_origin(headers: &HeaderMap) -> bool {
     origin_names(headers, header_str(headers, &HOST))
 }
 
-/// Whether a `Host` is one `allowed` lets in: exactly, or, for an allowed
-/// name written without a port, that name on any port. A `Host` sent
-/// without a port is read as on port 80 or 443 too, as a browser leaves
-/// out the port it uses by default. Case does not matter.
+/// Whether `allowed` lets a `Host` in. It must match exactly, or, for an
+/// allowed name written without a port, be that name on any port. A `Host`
+/// sent without a port is also read as on port 80 or 443, because a
+/// browser leaves out its default port. Case does not matter.
 ///
 /// ```
 /// use sokkel_accounts::axum::host_allowed;

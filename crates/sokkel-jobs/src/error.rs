@@ -2,10 +2,9 @@
 
 use std::fmt;
 
-/// What can go wrong when enqueueing, running a worker or administering
-/// jobs.
+/// What can go wrong when you enqueue, run a worker or administer jobs.
 ///
-/// A failing job is not an `Error`: its handler returns a
+/// A job that fails is not an `Error`. Its handler returns a
 /// [`JobError`](crate::JobError), and the worker records it on the job.
 ///
 /// ```
@@ -23,7 +22,7 @@ use std::fmt;
 pub enum Error {
     /// The database refused or could not be reached.
     Database(sqlx::Error),
-    /// Applying the migrations failed.
+    /// The migrations could not be applied.
     Migrate(sqlx::migrate::MigrateError),
     /// A job could not be turned into JSON.
     Payload {

@@ -1,16 +1,25 @@
-//! Accounts for HTTP services: who someone is, how they prove it, how long
-//! they stay signed in, and what they may do.
+//! Accounts for HTTP services: who a person is, how they prove it, how
+//! long they stay signed in, and what they may do.
 //!
-//! The rules are in the crate's core, with no I/O: email addresses
-//! checked and normalized, password rules and argon2id hashing, opaque
-//! session tokens of which only a hash is stored, how long a session
-//! lasts, a lockout for repeated wrong passwords, role sets over the
-//! application's own role type, and the setup code of a first-run claim.
-//! With the `postgres` feature the crate keeps accounts and sessions in
-//! its own tables and runs the flows on them; with the `axum` feature a
-//! handler takes the signed-in account as an extractor; with the
-//! `access-tokens` feature one service issues short-lived signed access
-//! tokens that other services check without storage.
+//! The rules are in the core of the crate, with no I/O:
+//!
+//! - email addresses, checked and normalized
+//! - password rules and argon2id hashing
+//! - opaque session tokens, of which only a hash is stored
+//! - how long a session lasts
+//! - a lockout for repeated wrong passwords
+//! - role sets over the application's own role type
+//! - the setup code of a first-run claim
+//!
+//! Features add more:
+//!
+//! - With `postgres`, the crate keeps accounts and sessions in its own
+//!   tables and runs the flows on them.
+//! - With `axum`, a handler takes the signed-in account as an extractor.
+//! - With `access-tokens`, one service issues short-lived signed access
+//!   tokens that other services check without storage.
+//!
+//! Contents:
 //!
 //! - [Quick start](#quick-start)
 //! - [Emails](#emails)
@@ -28,13 +37,16 @@
 //! - [Not included](#not-included)
 //!
 //! Runnable programs are in the crate's `examples/` directory:
-//! `cargo run --example rules` (no database), `cargo run --example
-//! sign_in` (an axum server with sign-up, sign-in, a protected route and
-//! the lockout, with `DATABASE_URL` pointing at a database it may create
-//! tables in), and, with `--features access-tokens`, `access_tokens` (a
-//! central and a regional service exchanging and taking access tokens,
-//! and a key rotated) and `access_keys` (a new signing key, or the public
-//! key of the one in use).
+//!
+//! - `cargo run --example rules`: the rules, with no database.
+//! - `cargo run --example sign_in`: an axum server with sign-up, sign-in,
+//!   a protected route and the lockout. `DATABASE_URL` must point at a
+//!   database that it may create tables in.
+//! - `access_tokens` (with `--features access-tokens`): a central and a
+//!   regional service that exchange and take access tokens, and the
+//!   rotation of a key.
+//! - `access_keys` (with `--features access-tokens`): a new signing key,
+//!   or the public key of the key in use.
 //!
 //! # Quick start
 //!
@@ -98,10 +110,12 @@
 //! # Emails
 //!
 //! [`Email::parse`] trims an address and checks its shape: a name, an `@`
-//! and a domain with a dot, at most 254 bytes. Whether mail reaches it is
-//! for mail to find out. The address is kept as typed, to show back to its
-//! owner, beside its [normalized](Email::normalized) form (lower case),
-//! which equality uses and storage keeps unique: `Ada@Example.org` and
+//! and a domain with a dot, at most 254 bytes. It does not check that mail
+//! reaches the address.
+//!
+//! The address is kept as typed, to show to its owner. Beside it is its
+//! [normalized](Email::normalized) form (lower case). Equality uses that
+//! form, and storage keeps it unique: `Ada@Example.org` and
 //! `ada@example.org` are one account.
 //!
 //! ```
@@ -115,19 +129,20 @@
 //!
 //! # Passwords
 //!
-//! A new password keeps the [`PasswordRules`]: at least so many characters
-//! (10 by default) and at most so many bytes (1024), and nothing about
-//! kinds of characters, as NIST SP 800-63B advises. The rules make a
-//! [`Password`], whose `Debug` hides it.
+//! A new password must obey the [`PasswordRules`]: at least 10 characters
+//! and at most 1024 bytes by default. There is no rule about kinds of
+//! characters, as NIST SP 800-63B advises. The rules make a [`Password`],
+//! whose `Debug` hides it.
 //!
-//! A [`HashingPolicy`] hashes it with argon2id and a random salt, as a PHC
-//! string that records its own parameters: 64 MiB of memory, 3 passes and
-//! 1 lane by default ([`hash_password`] uses the default).
+//! A [`HashingPolicy`] hashes it with argon2id and a random salt. The hash
+//! is a PHC string that records its own parameters: 64 MiB of memory, 3
+//! passes and 1 lane by default. [`hash_password`] uses the default.
+//!
 //! [`verify_password`] checks a candidate against such a string with the
-//! parameters it records, so hashes made under other policies keep
-//! verifying, and [`HashingPolicy::needs_rehash`] says when one is weaker
-//! than the policy (less memory or fewer passes), so worth hashing again
-//! after it verifies. A stronger one is kept.
+//! parameters that it records. Thus hashes made under other policies
+//! continue to verify. [`HashingPolicy::needs_rehash`] says when a hash is
+//! weaker than the policy (less memory or fewer passes). Hash such a
+//! password again after it verifies. A stronger hash is kept.
 //!
 //! ```
 //! use sokkel_accounts::{HashingPolicy, PasswordRules, verify_password};
@@ -150,38 +165,43 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! Hashing and verifying take about 100 ms each and fill the policy's
-//! memory, on purpose. An async server runs them off its request threads
-//! (`spawn_blocking`) and only so many at once, as the `postgres` flows
-//! do: at most [`max_concurrent`](HashingPolicy::max_concurrent) (the
-//! machine's threads, at most 4, by default), the rest waiting their
-//! turn.
+//! A hash or a verification takes about 100 ms and fills the policy's
+//! memory, on purpose. An async server must run them off its request
+//! threads (`spawn_blocking`), and only a limited number at the same time.
+//! The `postgres` flows do this. They run at most
+//! [`max_concurrent`](HashingPolicy::max_concurrent) at the same time, and
+//! the rest wait their turn. The default is the machine's threads, at most
+//! 4.
 //!
-//! [`postgres::Accounts`] hashes under its
-//! [hashing policy](postgres::Accounts::with_hashing_policy), and a
-//! sign-in whose stored hash is weaker than it stores a new hash of the
-//! password. A stronger policy, the default's included, thus reaches each
-//! account at its next sign-in; accounts that do not sign in keep the
-//! hash they had, which keeps verifying.
+//! [`postgres::Accounts`] hashes under its [hashing
+//! policy](postgres::Accounts::with_hashing_policy). If the stored hash is
+//! weaker than the policy, a sign-in stores a new hash of the password.
+//! Thus a stronger policy, also a new default, reaches each account at its
+//! next sign-in. Accounts that do not sign in keep their old hash, which
+//! continues to verify.
 //!
 //! # Sessions
 //!
 //! A session is a random [`SessionToken`] (256 bits, as 64 hexadecimal
-//! characters) that the client sends with each request, as `Authorization:
-//! Bearer <token>` or in a cookie. The client gets it once; storage keeps
-//! only its [`TokenHash`] (SHA-256), and finds the session by it. Signing
-//! out deletes the session, at once: there is no signed token to wait out,
-//! as there would be with a JWT. (The [access tokens](#access-tokens) of
-//! the `access-tokens` feature are such signed tokens, and last minutes
-//! for that reason.)
+//! characters). The client sends it with each request, as
+//! `Authorization: Bearer <token>` or in a cookie. The client gets it
+//! once. Storage keeps only its [`TokenHash`] (SHA-256), and finds the
+//! session by it.
 //!
-//! A [`SessionPolicy`] says how long a session lasts: it lapses after an
-//! idle time unused (30 days by default), each use renewing it (sliding
-//! expiry), and optionally at a maximum age however much it is used. To
-//! save a write per request, it can record a use only when the last
-//! recorded one is older than an interval. A server that looks a session
-//! up again by itself, as behind an open connection, does so without
-//! renewing it (`check_session`, with the `postgres` feature).
+//! Sign-out deletes the session at once. A JWT is different: it stays good
+//! until it expires. The [access tokens](#access-tokens) of the
+//! `access-tokens` feature are such signed tokens, and for that reason
+//! they last only minutes.
+//!
+//! A [`SessionPolicy`] says how long a session lasts. The session lapses
+//! after an idle time without use (30 days by default). Each use renews it
+//! (sliding expiry). The policy can also end a session at a maximum age,
+//! however much it is used. To save a write per request, the policy can
+//! record a use only when the last recorded use is older than an interval.
+//!
+//! Some servers look up a session again by themselves, as behind an open
+//! connection. They do so without a renewal (`check_session`, with the
+//! `postgres` feature).
 //!
 //! ```
 //! use std::time::Duration;
@@ -200,14 +220,15 @@
 //!
 //! # Sign-in lockout
 //!
-//! A [`Lockout`] counts failures per key in memory. Under its
-//! [`LockoutPolicy`] (5 within 15 minutes by default), a key with that
-//! many failures within the window is locked until the oldest of them is
-//! a window old; a success clears it. Signing in keys it by the
-//! normalized email, not by the address the request came from, because
-//! guessing from many addresses is cheap. The price, paid knowingly: anyone
-//! can keep an account's owner out for a while by sending wrong passwords
-//! on purpose.
+//! A [`Lockout`] counts failures per key in memory. Its [`LockoutPolicy`]
+//! sets the limit: 5 failures within a window of 15 minutes by default. A
+//! key with that many failures within the window is locked until the
+//! oldest of them is a window old. A success clears the key.
+//!
+//! The key of a sign-in is the normalized email. It is not the address
+//! that the request came from, because it is cheap to guess from many
+//! addresses. This has a known cost: a person who sends wrong passwords on
+//! purpose can keep the owner of an account out for a while.
 //!
 //! ```
 //! use std::time::{Duration, Instant};
@@ -223,19 +244,19 @@
 //! assert!(!lockout.is_locked_at(&key, start + Duration::from_secs(600)));
 //! ```
 //!
-//! Where tries can arrive at the same time, call
+//! If tries can arrive at the same time, call
 //! [`attempt`](Lockout::attempt) before the work that checks a try. It
-//! checks the key and counts the try in one step, and its [`Attempt`]
-//! takes how the try ended. Signing in does this.
+//! checks the key and counts the try in one step. Its [`Attempt`] takes
+//! how the try ended. Sign-in does this.
 //!
 //! # Roles
 //!
-//! The application defines its roles as a type implementing [`Role`]: each
-//! with a stable name, and which roles imply which (an administrator that
-//! may act as anyone). A [`RoleSet`] holds an account's roles, each once,
-//! in order; granting and revoking change it, and
-//! [`allows`](RoleSet::allows) is the one question an ability check asks
-//! of it. What each role may do stays in the application's own checks.
+//! The application defines its roles as a type that implements [`Role`].
+//! Each role has a stable name, and the type says which roles imply which
+//! (an administrator that may act as anyone). A [`RoleSet`] holds the
+//! roles of an account, each once, in order. `grant` and `revoke` change
+//! it. An ability check asks it one question: [`allows`](RoleSet::allows).
+//! The application's own checks decide what each role may do.
 //!
 //! ```
 //! use sokkel_accounts::{Role, RoleSet};
@@ -264,13 +285,14 @@
 //!
 //! # The first-run claim
 //!
-//! A fresh installation has no accounts, so no one can be asked to sign in
-//! before the first administrator exists. A [`SetupCode`], made at
-//! start-up and printed where only the operator can read it (the log),
-//! lets whoever has it claim the installation once: a stranger who
-//! reaches the server first cannot. Typed codes are compared without case,
-//! spaces or dashes, in constant time; wrong codes count against one
-//! lockout key for the whole server.
+//! A fresh installation has no accounts, so no person can sign in before
+//! the first administrator exists. A [`SetupCode`] is made at start-up and
+//! printed where only the operator can read it (the log). The person who
+//! has it can claim the installation, once. A stranger who reaches the
+//! server first cannot.
+//!
+//! Typed codes are compared without case, spaces or dashes, in constant
+//! time. Wrong codes count against one lockout key for the whole server.
 //!
 //! ```
 //! use sokkel_accounts::SetupCode;
@@ -281,51 +303,55 @@
 //!
 //! # Storage in Postgres
 //!
-//! The `postgres` feature (on by default) adds [`postgres::Accounts`]:
-//! the pool, the policies and the lockouts, and the flows on three tables.
-//! [`postgres::MIGRATOR`] makes them and records what it ran in its own
-//! history table, `_sokkel_accounts_migrations`, so it runs beside the
-//! application's migrations without colliding:
+//! The `postgres` feature (on by default) adds [`postgres::Accounts`]. It
+//! has the pool, the policies and the lockouts, and the flows on three
+//! tables. [`postgres::MIGRATOR`] makes the tables. It records what it ran
+//! in its own history table, `_sokkel_accounts_migrations`. Thus it does
+//! not collide with the application's migrations. The tables are:
 //!
 //! - `sokkel_accounts`: id (UUID v7), the email as typed and its unique
-//!   normalized key, the password's argon2id hash, the role names, when it
-//!   was made.
+//!   normalized key, the password's argon2id hash, the role names, and
+//!   when it was made.
 //! - `sokkel_account_sessions`: the token's SHA-256, the account, the
-//!   device's label, when the session opened and was last used.
+//!   device's label, and when the session opened and was last used.
 //! - `sokkel_accounts_claim`: one row once the installation is claimed.
 //!
-//! An application keeps what else it knows of an account (a name, a
-//! profile) in its own tables, referencing `sokkel_accounts (id)`; with
-//! [`sign_up_in`](postgres::Accounts::sign_up_in) the account and those
-//! rows are written in one transaction.
+//! An application keeps its other data about an account (a name, a
+//! profile) in its own tables, which refer to `sokkel_accounts (id)`.
+//! [`sign_up_in`](postgres::Accounts::sign_up_in) writes the account and
+//! those rows in one transaction.
 //!
-//! The flows: [`sign_up`](postgres::Accounts::sign_up),
-//! [`sign_in`](postgres::Accounts::sign_in) (with the lockout),
-//! [`authenticate`](postgres::Accounts::authenticate) (a token to a
-//! [`Caller`](postgres::Caller), renewing the session),
-//! [`sign_out`](postgres::Accounts::sign_out),
-//! [`sign_out_everywhere`](postgres::Accounts::sign_out_everywhere),
-//! [`grant`](postgres::Accounts::grant),
-//! [`revoke`](postgres::Accounts::revoke) and
-//! [`set_roles`](postgres::Accounts::set_roles),
-//! [`claim`](postgres::Accounts::claim), and
-//! [`sweep_sessions`](postgres::Accounts::sweep_sessions) to delete lapsed
-//! sessions now and then. Refusals are [`postgres::Error`]s with stable
-//! meanings.
+//! The flows are:
+//!
+//! - [`sign_up`](postgres::Accounts::sign_up)
+//! - [`sign_in`](postgres::Accounts::sign_in), with the lockout
+//! - [`authenticate`](postgres::Accounts::authenticate): from a token to a
+//!   [`Caller`](postgres::Caller). It renews the session.
+//! - [`sign_out`](postgres::Accounts::sign_out) and
+//!   [`sign_out_everywhere`](postgres::Accounts::sign_out_everywhere)
+//! - [`grant`](postgres::Accounts::grant),
+//!   [`revoke`](postgres::Accounts::revoke) and
+//!   [`set_roles`](postgres::Accounts::set_roles)
+//! - [`claim`](postgres::Accounts::claim)
+//! - [`sweep_sessions`](postgres::Accounts::sweep_sessions), to delete
+//!   lapsed sessions from time to time
+//!
+//! Refusals are [`postgres::Error`]s with stable meanings.
 //!
 //! # Axum
 //!
 //! The `axum` feature (on by default) adds [`axum::SignedIn`], an
-//! extractor for the signed-in account: it reads a bearer token, or the
-//! session cookie the state names, and asks the state's
-//! [`Authenticator`](axum::Authenticator), which
-//! [`postgres::Accounts`] is. A request without a live session gets `401
-//! unauthorized` as an RFC 9457 problem (`sokkel-problems`). Every
-//! [`postgres::Error`] converts to a problem with a stable code
-//! (`bad_email`, `weak_password`, `email_taken`, `bad_credentials`,
-//! `locked_out`, `bad_setup_code`, `too_many_tries`, `claimed`), and
-//! [`Caller::require`](postgres::Caller::require) answers `403
-//! forbidden` for a role the caller lacks.
+//! extractor for the signed-in account. It reads a bearer token, or the
+//! session cookie that the state names. It then asks the state's
+//! [`Authenticator`](axum::Authenticator). [`postgres::Accounts`] is one.
+//!
+//! A request without a live session gets `401 unauthorized` as an RFC 9457
+//! problem (`sokkel-problems`). Every [`postgres::Error`] converts to a
+//! problem with a stable code: `bad_email`, `weak_password`,
+//! `email_taken`, `bad_credentials`, `locked_out`, `bad_setup_code`,
+//! `too_many_tries` or `claimed`.
+//! [`Caller::require`](postgres::Caller::require) answers `403 forbidden`
+//! for a role that the caller does not have.
 //!
 //! ```
 //! # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -350,75 +376,84 @@
 //! ```
 //!
 //! An application with its own storage implements
-//! [`Authenticator`](axum::Authenticator) for its state and uses the same
+//! [`Authenticator`](axum::Authenticator) for its state, and uses the same
 //! extractor.
 //!
 //! # Cookies and cross-site requests
 //!
-//! A session can ride on an `HttpOnly` cookie instead of a token the page
-//! keeps, so a script injected into the page cannot read it
+//! An `HttpOnly` cookie can carry a session, instead of a token that the
+//! page keeps. A script injected into the page cannot read it
 //! (`@winterop-com/sokkel-api`'s `cookieSession`). But a browser sends a
-//! cookie with every request to its server, whatever page caused it: a
-//! form on another site that posts to the API carries the session too. **A
-//! server that accepts a session cookie must guard against requests from
-//! other sites**, and the `axum` feature has the parts:
+//! cookie with every request to its server, whatever page caused it. Thus
+//! a form on another site that posts to the API carries the session too.
+//! **A server that accepts a session cookie must guard against requests
+//! from other sites.** The `axum` feature has the parts:
 //!
-//! - [`axum::SessionCookie`] says which cookie a request's session is in,
-//!   and makes the `Set-Cookie` headers that keep and end it (`HttpOnly`,
-//!   `SameSite`, `Path`, `Secure` as set or as the request came, a long
-//!   `Max-Age`). By default a cookie counts only on a request that names
-//!   its client in a header (`X-Client: web`), and that name picks the
-//!   cookie (`session_web`), so each app in one browser keeps its own
-//!   session. A page on another site cannot send that header unless the
-//!   server consents to its script (CORS), so a request it forges carries
-//!   no session. [`hand_over`](axum::SessionCookie::hand_over) puts a new
-//!   session in the cookie for a request that names its client and leaves
-//!   the token in the answer for one that does not (a script),
-//!   [`clear`](axum::SessionCookie::clear) ends the cookie on signing out,
-//!   and a bearer token, when one is sent, comes before any cookie.
-//! - [`axum::CrossSiteGuard`] is a tower layer. It refuses `403
-//!   cross_site` for a request another site caused (`Sec-Fetch-Site`, or
-//!   an `Origin` that is not the host) that may change something and
-//!   carries no bearer token: it may spend the cookie, or open a session
-//!   (signing in). It refuses another site's CORS preflights and any
-//!   answer granting it credentials, and a WebSocket handshake whose
-//!   `Origin` is not its `Host`. Optionally, it refuses every request
-//!   from another site (`strict`) but a link followed to a page (a
-//!   top-level navigation by `GET`, whose answer that site cannot read),
-//!   any `Host` not on a list (`421`, against DNS rebinding:
-//!   `allowed_hosts`, where an empty list serves any host, or
-//!   `only_hosts`, where it serves none), and sends
-//!   `Cross-Origin-Resource-Policy: same-origin`. To be strict about the
-//!   API alone, layer a strict guard on its router.
+//! - [`axum::SessionCookie`] says which cookie has the session of a
+//!   request. It makes the `Set-Cookie` headers that keep and end it:
+//!   `HttpOnly`, `SameSite`, `Path`, a long `Max-Age`, and `Secure` as set
+//!   or as the request came.
+//!   - By default, a cookie counts only on a request that names its client
+//!     in a header (`X-Client: web`). That name picks the cookie
+//!     (`session_web`), so each app in one browser keeps its own session.
+//!   - A page on another site cannot send that header unless the server
+//!     consents to its script (CORS). Thus a request that it forges
+//!     carries no session.
+//!   - [`hand_over`](axum::SessionCookie::hand_over) puts a new session in
+//!     the cookie for a request that names its client. For a request that
+//!     does not (a script), it leaves the token in the answer.
+//!   - [`clear`](axum::SessionCookie::clear) ends the cookie on sign-out.
+//!   - If a bearer token is sent, it comes before any cookie.
+//! - [`axum::CrossSiteGuard`] is a tower layer.
+//!   - It refuses with `403 cross_site` a request that another site
+//!     caused, if the request may change something and carries no bearer
+//!     token. Such a request can use the cookie, or open a session
+//!     (sign-in). `Sec-Fetch-Site` shows it, or an `Origin` that is not
+//!     the host.
+//!   - It refuses another site's CORS preflights, and any answer that
+//!     grants that site credentials.
+//!   - It refuses a WebSocket handshake whose `Origin` is not its `Host`.
+//!   - Optionally (`strict`), it refuses every request from another site.
+//!     It still permits a link followed to a page: a top-level navigation
+//!     by `GET`, whose answer that site cannot read.
+//!   - Optionally, it refuses any `Host` that is not on a list (`421`,
+//!     against DNS rebinding). With `allowed_hosts`, an empty list serves
+//!     any host. With `only_hosts`, an empty list serves none.
+//!   - Optionally, it sends `Cross-Origin-Resource-Policy: same-origin`.
+//!   - To be strict about the API alone, layer a strict guard on its
+//!     router.
 //! - [`allowed_origins`](axum::CrossSiteGuard::allowed_origins) names
-//!   origins on other sites that count as the server's own: its apps'
-//!   pages elsewhere, which CORS lets call the API. A request whose
-//!   `Origin` is on the list passes every check as one from the server's
-//!   own site would, so a page there that is signed out, and has no
-//!   bearer token to send, can still post. The match is exact on scheme,
-//!   host and port (case ignored, a default port the same as none), and
-//!   an entry that is not an origin is refused when the guard is built
-//!   ([`BadOrigin`](axum::BadOrigin)). The list is empty by default.
-//!   **List only origins you trust like your own pages**: a browser may
-//!   send the server's cookies with their requests too, as `SameSite`
-//!   allows.
+//!   origins on other sites that count as the server's own. These are
+//!   pages of its apps that are served elsewhere, and that CORS lets call
+//!   the API.
+//!   - A request whose `Origin` is on the list passes every check, as a
+//!     request from the server's own site does. Thus a page there that is
+//!     signed out, and has no bearer token to send, can still post.
+//!   - The match is exact on scheme, host and port. It ignores case, and a
+//!     default port is the same as no port.
+//!   - An entry that is not an origin is refused when the guard is built
+//!     ([`BadOrigin`](axum::BadOrigin)). The list is empty by default.
+//!   - **List only origins that you trust like your own pages.** A browser
+//!     may also send the server's cookies with their requests, as
+//!     `SameSite` allows.
 //! - [`SessionCookie::handshake_token`](axum::SessionCookie::handshake_token)
 //!   takes the cookie on a WebSocket handshake only when its `Origin`
 //!   names its `Host`.
 //!
-//! The two guards hold each other up: the client header keeps the cookie
-//! off any request another site forges, and the guard refuses such a
-//! request outright, for a browser that sends fetch metadata, and with a
-//! cookie that counts without a header. Both hold only while the API
-//! answers no other site's request with CORS consent: **never add a
-//! permissive CORS layer** (one that allows any origin, or credentials) in
-//! front of routes that read the cookie. The guard refuses the
-//! combination it can see: add it after any CORS layer, so a preflight
-//! reaches it first.
+//! The two guards work together. The client header keeps the cookie off
+//! any request that another site forges. The guard refuses such a request,
+//! if the browser sends fetch metadata. It also does so for a cookie that
+//! counts without a header.
+//!
+//! Both guards hold only while the API gives no other site CORS consent.
+//! **Never add a permissive CORS layer** (one that allows any origin, or
+//! credentials) in front of routes that read the cookie. The guard refuses
+//! the combination that it can see. Add the guard after any CORS layer, so
+//! that a preflight reaches the guard first.
 //!
 //! A proxy in front of the server must pass `Host` on as the browser sent
-//! it (a development server's proxy too: Vite's `changeOrigin` off), or
-//! WebSocket handshakes are refused.
+//! it. If it does not, WebSocket handshakes are refused. This includes the
+//! proxy of a development server (Vite's `changeOrigin` must be off).
 //!
 //! ```
 //! # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -490,48 +525,54 @@
 //!
 //! # Access tokens
 //!
-//! An application split into one central service (accounts, sign-in,
-//! sessions) and several services each with a database of its own needs
-//! those services to know who is signed in without asking the central one
-//! on each request. The `access-tokens` feature adds [`access`]:
+//! Some applications have one central service (accounts, sign-in,
+//! sessions) and several services with databases of their own. These
+//! services must know who is signed in, but not ask the central service on
+//! each request. The `access-tokens` feature adds [`access`]:
 //!
-//! - The central service's [`access::Issuer`] holds an Ed25519
-//!   [`SigningKey`](access::SigningKey) (from the environment or a secret
-//!   store) and a list of the audiences (services) it issues for. It turns
-//!   a signed-in session into an [`AccessToken`](access::AccessToken) for
-//!   one audience, good for a few minutes: 5 by default, at most 60.
-//! - The token is a compact JWS signed with EdDSA: a header naming the key
-//!   (`kid`), and claims naming the account (`sub`), its email, display
-//!   name, phone number (`phone_number`, if the application gives one) and
-//!   roles, the issuer (`iss`), the audience (`aud`), and when it was
-//!   issued and expires (`iat`, `nbf`, `exp`).
-//! - Each other service's [`access::Verifier`] holds the issuer's public
-//!   keys, by key id, and checks a token's signature, issuer, audience and
-//!   times with no storage and no call to the central service. It answers
-//!   the token's [`Claims`](access::Claims), or a
-//!   [`VerifyError`](access::VerifyError) naming the check that failed.
+//! - The [`access::Issuer`] of the central service holds an Ed25519
+//!   [`SigningKey`](access::SigningKey), from the environment or a secret
+//!   store. It also holds a list of the audiences (services) that it
+//!   issues for. It turns a signed-in session into an
+//!   [`AccessToken`](access::AccessToken) for one audience. The token is
+//!   good for a few minutes: 5 by default, at most 60.
+//! - The token is a compact JWS signed with EdDSA. Its header names the
+//!   key (`kid`). Its claims name:
+//!   - the account (`sub`), its email, display name and roles
+//!   - its phone number (`phone_number`), if the application gives one
+//!   - the issuer (`iss`) and the audience (`aud`)
+//!   - when it was issued and when it expires (`iat`, `nbf`, `exp`)
+//! - The [`access::Verifier`] of each other service holds the issuer's
+//!   public keys, by key id. It checks a token's signature, issuer,
+//!   audience and times, with no storage and no call to the central
+//!   service. It answers the token's [`Claims`](access::Claims), or a
+//!   [`VerifyError`](access::VerifyError) that names the check that
+//!   failed.
 //!
-//! With `axum`, [`SignedIn`](axum::SignedIn) takes an access token sent
-//! as `Authorization: Bearer <token>` the same way as a session, when the
-//! state's [`Authenticator::access_token`](axum::Authenticator::access_token)
-//! checks it; the handler gets the account and checks roles as before. A
+//! With `axum`, [`SignedIn`](axum::SignedIn) takes an access token sent as
+//! `Authorization: Bearer <token>` the same way as a session. The state's
+//! [`Authenticator::access_token`](axum::Authenticator::access_token) must
+//! check it. The handler gets the account and checks roles as before. A
 //! state takes:
 //!
-//! - **sessions only**: `access_token` left out, as every state written
-//!   before it;
+//! - **sessions only**: leave `access_token` out, as in every state
+//!   written before it.
 //! - **access tokens only**: `authenticate` answers `Ok(None)`, and
-//!   `access_token` asks the verifier; a service with no accounts of its
-//!   own;
-//! - **both**: each does its part, and a bearer token shaped as a JWS
-//!   (three parts, two dots, which a session token never is) goes to
-//!   `access_token`.
+//!   `access_token` asks the verifier. This is for a service with no
+//!   accounts of its own.
+//! - **both**: each does its part. A bearer token shaped as a JWS (three
+//!   parts, two dots) goes to `access_token`. A session token never has
+//!   that shape.
 //!
-//! On the central service, the [`exchange`](axum::exchange) handler
-//! trades the request's session (a bearer session token or the cookie) for
-//! a token for the audience the body names, refusing an audience the
-//! issuer does not know (`400 unknown_audience`), a request without a
-//! session (`401`), and one signed in by an access token, so a token
-//! cannot buy a newer one.
+//! On the central service, the [`exchange`](axum::exchange) handler trades
+//! the session of the request (a bearer session token or the cookie) for a
+//! token. The token is for the audience that the body names. The handler
+//! refuses:
+//!
+//! - an audience that the issuer does not know (`400 unknown_audience`)
+//! - a request without a session (`401`)
+//! - a request signed in by an access token, so that a token cannot buy a
+//!   newer one
 //!
 //! ```
 //! # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -619,79 +660,92 @@
 //! }
 //! ```
 //!
-//! **Signing out** ends the session at once, but a token issued before
-//! lives until it expires: nothing recalls it, as no service asks the
-//! central one. Keep lifetimes to a few minutes, so a signed-out client,
-//! or an account whose roles were taken, loses access within them; a
-//! client asks for a new token when it gets `401 token_expired`.
+//! **Signing out** ends the session at once, but a token that is already
+//! issued is good until it expires. Nothing recalls it, because no service
+//! asks the central one. Keep lifetimes to a few minutes. Then a
+//! signed-out client, or an account whose roles were taken, loses access
+//! within them. A client must ask for a new token when it gets
+//! `401 token_expired`.
 //!
-//! **Keys** come from the environment (`ACCESS_TOKEN_SIGNING_KEY` on the
-//! central service, `ACCESS_TOKEN_PUBLIC_KEYS` on the others, by
-//! convention: [`access::SIGNING_KEY_VAR`], [`access::PUBLIC_KEYS_VAR`])
-//! or a secret store, as base64url text, never from a file in a
-//! repository. `cargo run -p sokkel-accounts --example access_keys
-//! --features access-tokens` makes a key and prints it with its public key
-//! and key id. **To rotate** it: add the new public key to every verifier,
-//! switch the issuer to the new key, and remove the old public key once
-//! the last token it signed has expired (at most an hour later).
+//! **Keys** are base64url text. They come from the environment or a secret
+//! store, never from a file in a repository. By convention, the central
+//! service uses `ACCESS_TOKEN_SIGNING_KEY` ([`access::SIGNING_KEY_VAR`]),
+//! and the others use `ACCESS_TOKEN_PUBLIC_KEYS`
+//! ([`access::PUBLIC_KEYS_VAR`]).
+//! `cargo run -p sokkel-accounts --example access_keys --features access-tokens`
+//! makes a key and prints it with its public key and key id.
+//!
+//! **To rotate** the key:
+//!
+//! 1. Add the new public key to every verifier.
+//! 2. Switch the issuer to the new key.
+//! 3. Wait until the last token that the old key signed has expired (at
+//!    most an hour later).
+//! 4. Remove the old public key.
 //!
 //! # Security notes
 //!
-//! - **Passwords** are hashed with argon2id (by default 64 MiB, three
-//!   passes, one lane: above OWASP's minimum of 19 MiB and two) and a
-//!   random 16-byte salt per hash. Only the hash is stored. Verification
-//!   compares in constant time (the `argon2` crate's). An email with no
-//!   account is refused after the same argon2 work as a wrong password
-//!   under the [`HashingPolicy`]
-//!   ([`verify_or_dummy`](HashingPolicy::verify_or_dummy)), so timing does
-//!   not tell which emails have accounts; the refusal itself never says
-//!   which part was wrong. An account whose hash was made under another
-//!   policy (an earlier default) is refused in that policy's time until
-//!   its next sign-in hashes it again, so until then timing can tell such
-//!   an account from no account.
-//! - **Hashing's memory is bounded**: each hash or verification fills the
-//!   policy's memory (64 MiB by default) while it runs, and the `postgres`
+//! - **Passwords** are hashed with argon2id and a random 16-byte salt per
+//!   hash. The default is 64 MiB, three passes and one lane, above OWASP's
+//!   minimum of 19 MiB and two passes. Only the hash is stored.
+//!   Verification compares in constant time (the comparison of the
+//!   `argon2` crate).
+//! - **Timing of sign-in:** an email with no account is refused after the
+//!   same argon2 work as a wrong password under the [`HashingPolicy`]
+//!   ([`verify_or_dummy`](HashingPolicy::verify_or_dummy)). Thus timing
+//!   does not tell which emails have accounts. The refusal never says
+//!   which part was wrong. There is one exception: an account whose hash
+//!   was made under another policy (an earlier default). It is refused in
+//!   the time of that policy until its next sign-in hashes the password
+//!   again. Until then, timing can tell such an account from no account.
+//! - **Hashing's memory is bounded.** Each hash or verification fills the
+//!   policy's memory (64 MiB by default) while it runs. The `postgres`
 //!   flows run at most [`max_concurrent`](HashingPolicy::max_concurrent)
-//!   at once (4 at most by default, so 256 MiB), queueing the rest: a
-//!   flood of sign-ins waits its turn rather than exhausting memory.
+//!   at the same time (4 at most by default, so 256 MiB), and queue the
+//!   rest. Thus many sign-ins at the same time wait their turn, and do not
+//!   use up the memory.
 //! - **Session tokens** are 256 bits from the operating system's
 //!   randomness through a cryptographic generator. Only their SHA-256 is
 //!   stored, so a copy of the database holds no working token. A session
-//!   is found by looking up its hash, so no secret is compared byte by
-//!   byte; a fast hash is enough because a 256-bit random token cannot be
-//!   guessed from it.
+//!   is found by a lookup of its hash, so no secret is compared byte by
+//!   byte. A fast hash is sufficient, because a 256-bit random token
+//!   cannot be guessed from it.
 //! - **Setup codes** (60 bits) are compared in constant time and are
 //!   guarded by the lockout.
 //! - **Access tokens** are signed with Ed25519 (`ed25519-dalek`, strict
-//!   verification: no malleable signatures, no weak keys); a verifier
-//!   accepts `EdDSA` and nothing else, so `none` and `HS256` (keyed with
-//!   the public key) are refused before any key is used, and it reads the
-//!   claims only once the signature holds. Tokens over 4 KiB are not read.
-//!   The signing key prints as `hidden`, is zeroed when dropped, and never
-//!   leaves the issuing service; a verifier holds public keys only, so a
-//!   regional service that is broken into cannot mint tokens. A token is
-//!   good until it expires, whatever happens to the session: see
-//!   [access tokens](#access-tokens).
+//!   verification: no malleable signatures, no weak keys).
+//!   - A verifier accepts only `EdDSA`. Thus `none` and `HS256` (keyed
+//!     with the public key) are refused before any key is used.
+//!   - It reads the claims only after the signature holds. Tokens over 4
+//!     KiB are not read.
+//!   - The signing key prints as `hidden`, is zeroed when dropped, and
+//!     never leaves the issuing service. A verifier holds public keys
+//!     only. Thus an attacker who breaks into a regional service cannot
+//!     make tokens.
+//!   - A token is good until it expires, whatever happens to the session:
+//!     see [access tokens](#access-tokens).
 //! - **What is hashed:** passwords (argon2id) and session tokens
 //!   (SHA-256). **What is stored in the clear:** emails, role names,
 //!   session labels and times.
-//! - **What is logged:** nothing by this crate. [`Password`],
-//!   [`SessionToken`] and [`SetupCode`] (and, with `access-tokens`, the
-//!   signing key and access tokens) print as `hidden` with `Debug` and
-//!   have no `Display`, so they do not reach a log by accident. A server
-//!   error converted to a problem logs its cause (a database error), which
-//!   holds no password or token: queries bind them as parameters, which
-//!   sqlx does not put in its errors. Never log a request's
-//!   `Authorization` or `Cookie` header, or a sign-in's body.
-//! - **Lockout counts are per process**: with several instances, a
-//!   guesser spread across them gets that many more tries; they are lost
-//!   on a restart.
+//! - **What is logged:** this crate logs nothing, with one exception. The
+//!   conversion of a server error to a problem logs its cause (a database
+//!   error). The cause holds no password or token: queries bind them as
+//!   parameters, which sqlx does not put in its errors.
+//!   - [`Password`], [`SessionToken`] and [`SetupCode`] print as `hidden`
+//!     with `Debug` and have no `Display`. With `access-tokens`, the same
+//!     is true of the signing key and access tokens. Thus they do not get
+//!     into a log by accident.
+//!   - Never log the `Authorization` or `Cookie` header of a request, or
+//!     the body of a sign-in.
+//! - **Lockout counts are per process.** With several instances, a person
+//!   who guesses across them gets that many more tries. The counts are
+//!   lost on a restart.
 //! - **Cookies**, if used, are set by [`axum::SessionCookie`] (`HttpOnly`,
-//!   `SameSite=Lax` or `Strict`, `Secure` over HTTPS) and guarded by
-//!   [`axum::CrossSiteGuard`]: see
-//!   [cookies and cross-site requests](#cookies-and-cross-site-requests).
-//!   Keep requests that change things off `GET`, which the guard lets
-//!   through, and never answer another site's request with CORS consent.
+//!   `SameSite=Lax` or `Strict`, `Secure` over HTTPS). They are guarded by
+//!   [`axum::CrossSiteGuard`]: see [cookies and cross-site
+//!   requests](#cookies-and-cross-site-requests). Do not use `GET` for
+//!   requests that change things, because the guard lets `GET` through.
+//!   Never answer a request of another site with CORS consent.
 //!
 //! # Features
 //!
@@ -701,21 +755,21 @@
 //! | `axum` | yes | [`axum`]: the [`SignedIn`](axum::SignedIn) extractor, the [`SessionCookie`](axum::SessionCookie), the [`CrossSiteGuard`](axum::CrossSiteGuard) layer, and problems for the flows' errors (axum, sokkel-problems, tower) |
 //! | `access-tokens` | no | `access`: the issuer, the verifier and the keys of signed access tokens; with `axum`, access tokens in [`SignedIn`](axum::SignedIn) and the `exchange` handler (ed25519-dalek, base64, serde_json, uuid) |
 //!
-//! Without any, the crate is the rules alone, with no I/O.
+//! Without any feature, the crate has only the rules, with no I/O.
 //!
 //! # Not included
 //!
-//! - **Changing or resetting a password**, and **verifying an email**:
-//!   they need mail, and a token flow of their own.
-//! - **Disabling an account** other than ending its sessions and taking
-//!   its roles.
-//! - **A list of an account's sessions** to end one by one.
+//! - **A change or reset of a password**, and **the verification of an
+//!   email**: they need mail, and a token flow of their own.
+//! - **A way to disable an account**, other than to end its sessions and
+//!   take its roles.
+//! - **A list of the sessions of an account**, to end one by one.
 //! - **Multi-factor sign-in**, passkeys and sign-in with other providers.
 //! - **A lockout shared between processes** (in the database or a cache).
-//! - **Recalling an access token** before it expires (a list of revoked
-//!   tokens every service would have to ask), refresh tokens, and a JWKS
-//!   endpoint publishing the public keys: they are handed to the services
-//!   as settings.
+//! - **A way to recall an access token** before it expires (a list of
+//!   revoked tokens that every service must ask).
+//! - **Refresh tokens**, and a JWKS endpoint that publishes the public
+//!   keys. The services get the public keys as settings.
 
 #![warn(missing_docs)]
 

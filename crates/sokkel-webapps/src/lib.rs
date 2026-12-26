@@ -1,12 +1,15 @@
-//! Web apps built into the binary, served beside the API: one artifact
+//! Web apps built into the binary, and served beside the API. One artifact
 //! holds the server and the apps that match it.
 //!
-//! A [`WebApp`] is one build (Vite's `dist/`, say) and how its files are
-//! answered; [`WebApps`] says which app answers which host and path.
-//! Client routes get the app's `index.html`, a missing file is `404`
-//! (never a page), hashed assets are kept for good and everything else is
-//! checked again, and every page carries a Content-Security-Policy
-//! ([`Policy`]) that lets in its own inline scripts by their hash.
+//! A [`WebApp`] is one build (such as Vite's `dist/`) and how its files
+//! are answered. [`WebApps`] says which app answers which host and path.
+//!
+//! - Client routes get the app's `index.html`.
+//! - A missing file is `404`, never a page.
+//! - Browsers keep hashed assets for a year, and check everything else
+//!   again.
+//! - Every page has a Content-Security-Policy ([`Policy`]) that lets in
+//!   its own inline scripts by their hash.
 //!
 //! - [Quick start](#quick-start)
 //! - [What a request gets](#what-a-request-gets)
@@ -16,14 +19,15 @@
 //! - [Where the files come from](#where-the-files-come-from)
 //! - [Features](#features)
 //!
-//! Runnable programs are in the crate's `examples/` directory: `cargo run
-//! -p sokkel-webapps --example embedded`, and `--example hosts`.
+//! Runnable programs are in the crate's `examples/` directory:
+//! `cargo run -p sokkel-webapps --example embedded`, and
+//! `--example hosts`.
 //!
 //! # Quick start
 //!
-//! Embed the build with rust-embed's derive (re-exported, so no
-//! dependency of your own), and hand the apps to the API's router as its
-//! fallback:
+//! Embed the build with rust-embed's derive. It is re-exported, so you
+//! need no dependency of your own. Then give the apps to the API's router
+//! as its fallback:
 //!
 //! ```
 //! use axum::{Router, routing::get};
@@ -55,18 +59,27 @@
 //! | A route of the app: `/notes/7` | `index.html`, `no-cache` |
 //! | A missing file under `assets/`: `/assets/old-chunk.js` | `404` |
 //! | A missing name with an extension: `/favicon.ico` | `404`, unless under one of [`WebApp::client_routes`] |
-//! | Anything under `/api` the API does not answer | `404` ([`WebApps::reserve`]) |
+//! | Anything under `/api` that the API does not answer | `404` ([`WebApps::reserve`]) |
 //! | An app's path without its slash: `/admin` | `308` to `/admin/` |
 //! | Not `GET` or `HEAD` | `405` |
 //!
-//! Every file has its `Content-Type` ([`content_type`], with a charset for
-//! text), an `ETag` (`If-None-Match` gets `304`), `X-Content-Type-Options:
-//! nosniff` and `Cross-Origin-Resource-Policy: same-origin`. A page (an
-//! HTML file, `index.html` for a route) has its `Content-Security-Policy`,
-//! `Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy:
-//! same-origin`, and `X-Frame-Options: DENY` while no page may frame it.
+//! Every file has these headers:
+//!
+//! - its `Content-Type` ([`content_type`], with a charset for text)
+//! - an `ETag` (`If-None-Match` gets `304`)
+//! - `X-Content-Type-Options: nosniff`
+//! - `Cross-Origin-Resource-Policy: same-origin`
+//!
+//! A page is an HTML file, or `index.html` for a route. It also has these
+//! headers:
+//!
+//! - its `Content-Security-Policy`
+//! - `Referrer-Policy: same-origin`
+//! - `Cross-Origin-Opener-Policy: same-origin`
+//! - `X-Frame-Options: DENY`, while no page may frame it
+//!
 //! [`WebApp::referrer_policy`], [`WebApp::resource_policy`] and
-//! [`WebApp::opener_policy`] change or drop them.
+//! [`WebApp::opener_policy`] change or remove them.
 //!
 //! ```
 //! use sokkel_webapps::{MemoryFiles, WebApp, WebApps};
@@ -98,14 +111,20 @@
 //!
 //! # The policy
 //!
-//! [`Policy::new`] lets a page run the build's own scripts and its inline
-//! scripts by their SHA-256 (sokkel-ui's appearance script, which runs
-//! before the page draws), talk to its own host (the API and its
-//! WebSockets), load images, fonts and workers from it, and be framed by
-//! no page. Styles may be inline. The hashes are read from each page when
-//! it is first served (`index.html` when the app is made, at start-up)
-//! and kept by the page's own hash, so a rebuilt page gets its new
-//! scripts' hashes.
+//! With [`Policy::new`], a page can do these things:
+//!
+//! - run the build's own scripts, and its inline scripts by their SHA-256.
+//!   An example is sokkel-ui's appearance script, which runs before the
+//!   page draws.
+//! - talk to its own host (the API and its WebSockets)
+//! - load images, fonts and workers from its own host
+//!
+//! No page can frame it. Styles can be inline.
+//!
+//! The hashes are read from each page when it is first served. For
+//! `index.html`, this is when the app is made, at start-up. They are kept
+//! by the page's own hash. Thus a rebuilt page gets the hashes of its new
+//! scripts.
 //!
 //! Add what an app needs, such as a map's tiles:
 //!
@@ -124,13 +143,15 @@
 //!
 //! # Several apps, and hosts of their own
 //!
-//! Apps go under paths of their own ([`WebApps::at`]), and an app can be
-//! walled off on a host of its own ([`WebApps::on_host`]): pages on one
-//! host share the browser's cookies and storage, so a script injected
-//! into one app could act with another's sign-in. A host of its own
-//! serves only its apps, and they are served on no other host. A build
-//! served under a path loads its files by relative paths (Vite's `base:
-//! './'`) and routes after `#`, or names its path (`base: '/admin/'`).
+//! Put apps under paths of their own with [`WebApps::at`]. To isolate an
+//! app, put it on a host of its own with [`WebApps::on_host`]. Pages on
+//! one host share the browser's cookies and storage. Thus a script
+//! injected into one app could act with the sign-in of another. A host of
+//! its own serves only its apps, and no other host serves them.
+//!
+//! A build served under a path has two options. It can load its files by
+//! relative paths (Vite's `base: './'`) and route after `#`, or it can
+//! name its path (`base: '/admin/'`).
 //!
 //! ```
 //! use sokkel_webapps::{MemoryFiles, WebApp, WebApps};
@@ -155,31 +176,34 @@
 //! # With the session cookie and the cross-site guard
 //!
 //! `sokkel-accounts` keeps a web app's session in an `HttpOnly` cookie
-//! (`SessionCookie`) and guards the routes that read it against requests
-//! another site causes (`CrossSiteGuard`). The three fit like this:
+//! (`SessionCookie`). It guards the routes that read the cookie against
+//! requests that another site causes (`CrossSiteGuard`). Use the three
+//! together like this:
 //!
-//! - **Put the apps inside the guard.** Mount them on the router the
-//!   guard is layered on (`.fallback_service(apps)` before `.layer(guard)`),
-//!   so its host list (`allowed_hosts`, `only_hosts`) covers the pages
-//!   too, against DNS rebinding. Pages are read with `GET`, which the
-//!   guard lets through from another site; under `strict(true)` a link
-//!   from another site to a page still opens it.
+//! - **Put the apps inside the guard.** Mount them on the router that has
+//!   the guard as a layer (`.fallback_service(apps)` before
+//!   `.layer(guard)`). Its host list (`allowed_hosts`, `only_hosts`) then
+//!   also covers the pages, against DNS rebinding. Pages are read with
+//!   `GET`, which the guard lets through from another site. Under
+//!   `strict(true)`, a link from another site to a page still opens it.
 //! - **Resource policy.** Each file is sent with
-//!   `Cross-Origin-Resource-Policy: same-origin`, the header the guard's
-//!   `same_origin_resources(true)` puts on every answer; with both, the
-//!   guard's comes last and they agree. A file other sites may embed
-//!   needs [`WebApp::resource_policy`] and a guard without it.
-//! - **Scope the cookie to the API.** `SessionCookie::path("/api")`
-//!   keeps the cookie off page and file requests, and `SameSite=Strict`
-//!   keeps it off requests another site starts. The policy's
-//!   `connect-src 'self'` keeps a page's script talking to its own host,
-//!   and `frame-ancestors 'none'` keeps another site from framing a
-//!   signed-in page.
+//!   `Cross-Origin-Resource-Policy: same-origin`. The guard's
+//!   `same_origin_resources(true)` puts the same header on every answer.
+//!   With both, the guard's comes last, and they agree. A file that other
+//!   sites may embed needs [`WebApp::resource_policy`], and a guard
+//!   without that setting.
+//! - **Scope the cookie to the API.** `SessionCookie::path("/api")` keeps
+//!   the cookie off page and file requests. `SameSite=Strict` keeps it off
+//!   requests that another site starts. With the policy's
+//!   `connect-src 'self'`, a page's script talks only to its own host.
+//!   With `frame-ancestors 'none'`, another site cannot frame a signed-in
+//!   page.
 //! - **One app per host when apps hold different sign-ins.** The client
-//!   header (`X-Client`) gives each app its own cookie, but a script
-//!   injected into one page reads the same origin's storage and can send
-//!   any app's header; a host of its own ([`WebApps::on_host`]) keeps an
-//!   app with more power, such as an admin's, out of reach.
+//!   header (`X-Client`) gives each app its own cookie. But a script
+//!   injected into one page reads the storage of the same origin, and can
+//!   send any app's header. Put an app with more power, such as an
+//!   admin's, on a host of its own ([`WebApps::on_host`]). The script then
+//!   cannot reach it.
 //!
 //! ```
 //! use axum::{Router, routing::get};
@@ -196,22 +220,26 @@
 //!
 //! # Where the files come from
 //!
-//! An app's build is any [`Files`]: [`Embedded`] (the `rust-embed`
-//! feature, and [`WebApp::embedded`]) for a build compiled into the
-//! binary, [`MemoryFiles`] for files given in the program, or a source of
-//! your own. rust-embed reads the folder at run time in a debug build, so
-//! a web app rebuilt during development shows without building the
-//! server again, and compiles it in for a release build.
+//! An app's build is any [`Files`]:
+//!
+//! - [`Embedded`] (the `rust-embed` feature, and [`WebApp::embedded`]),
+//!   for a build compiled into the binary
+//! - [`MemoryFiles`], for files given in the program
+//! - a source of your own
+//!
+//! In a debug build, rust-embed reads the folder at run time. Thus a web
+//! app rebuilt during development shows without a new build of the server.
+//! For a release build, it compiles the folder in.
 //!
 //! # Features
 //!
 //! - `axum` (default): [`WebApps`] is a tower `Service`, for axum's
-//!   `Router::fallback_service`, and [`WebApps::router`] makes a `Router`
-//!   of it.
+//!   `Router::fallback_service`. [`WebApps::router`] makes a `Router` of
+//!   it.
 //! - `rust-embed` (default): [`Embedded`], [`WebApp::embedded`], and
 //!   [`rust_embed`] re-exported for its derive.
 //!
-//! Without features the crate needs `http` and `sha2`, and
+//! Without features, the crate needs `http` and `sha2`.
 //! [`WebApps::answer`] turns an `http::Request` into an `http::Response`
 //! for any server.
 
@@ -229,8 +257,8 @@ pub use files::{File, Files, MemoryFiles};
 pub use policy::{Policy, inline_scripts, script_hash};
 pub use serve::{Body, IMMUTABLE, REVALIDATE, WebApp, WebApps, content_type};
 
-/// rust-embed, whose derive compiles a build's folder into the binary
-/// (the `rust-embed` feature). Name it as the derive's `crate_path`, so a
+/// rust-embed, whose derive compiles a build's folder into the binary (the
+/// `rust-embed` feature). Name it as the derive's `crate_path`, so that a
 /// program needs no dependency of its own on it:
 ///
 /// ```

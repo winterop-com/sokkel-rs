@@ -6,24 +6,25 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The protocol this crate speaks. A manifest that asks for a later one is refused.
+/// The version of the protocol that this crate uses. A manifest that asks for a later one is
+/// refused.
 pub const PROTOCOL: u32 = 1;
 
 /// How a plugin's program runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
-    /// Once for each question: the words are its last argument, it prints one JSON object and ends.
+    /// Once for each question. The words are its last argument. It prints one JSON object and ends.
     #[default]
     Once,
-    /// It stays, and answers requests as JSON lines until its standard input closes.
+    /// It continues to run, and answers requests as JSON lines until its standard input closes.
     Session,
 }
 
-/// Something a plugin does for the app and for other plugins, by name.
+/// Something that a plugin does for the app and for other plugins, by name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Method {
-    /// What it is called by.
+    /// The name to call it by.
     pub name: String,
     /// What it does, in a sentence.
     #[serde(default)]
@@ -32,8 +33,8 @@ pub struct Method {
 
 /// A `plugin.json`.
 ///
-/// Whatever it holds besides the fields here is a section for one app, by the app's name. An app
-/// reads its own with [`Manifest::section`] and never sees the others.
+/// All other fields are sections, each for one app, by the app's name. An app reads its own section
+/// with [`Manifest::section`] and never gets the others.
 ///
 /// ```
 /// use sokkel_plugins::{Manifest, Mode};
@@ -61,30 +62,31 @@ pub struct Method {
 pub struct Manifest {
     /// What it is called, for a person.
     pub name: String,
-    /// Its version, as its author counts.
+    /// Its version, as its author writes it.
     #[serde(default)]
     pub version: String,
     /// What it does, in a sentence.
     #[serde(default)]
     pub description: String,
-    /// The program and its arguments. `./` in front of the program finds it in the plugin's folder.
+    /// The program and its arguments. If the program starts with `./`, it is in the plugin's
+    /// folder.
     pub run: Vec<String>,
     /// How the program runs.
     #[serde(default)]
     pub mode: Mode,
-    /// The protocol it speaks, [`PROTOCOL`] when left out.
+    /// The protocol that it uses. [`PROTOCOL`] when left out.
     #[serde(default = "protocol")]
     pub protocol: u32,
-    /// What it reaches, by name, and why: `{"network": "Asks GitHub"}`. A promise to show before the
-    /// plugin is enabled. Nothing holds the program to it.
+    /// What it reaches, by name, and why: `{"network": "Asks GitHub"}`. It is a promise to show
+    /// before the plugin is enabled. Nothing makes the program keep it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub permissions: BTreeMap<String, String>,
-    /// What other plugins may ask of it.
+    /// What other plugins can ask of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub offers: Vec<Method>,
-    /// What it asks of other plugins, as an id and a method: `github.search`. The host holds it to
-    /// these. The other plugin runs with its own permissions, so what is shown before enabling says
-    /// that this one gets that through it.
+    /// What it asks of other plugins, as an id and a method: `github.search`. The host refuses any
+    /// other call. The other plugin runs with its own permissions. Thus, before a person enables
+    /// this plugin, show that it gets those permissions through the other one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<String>,
     /// The apps' own sections, by the app's name.
@@ -139,8 +141,8 @@ impl Manifest {
     }
 }
 
-/// Whether `id` can name a plugin: lowercase letters, digits and hyphens, from a letter to a letter
-/// or a digit.
+/// Whether `id` can name a plugin. It has lowercase letters, digits and hyphens. It starts with a
+/// letter, and ends with a letter or a digit.
 ///
 /// ```
 /// assert!(sokkel_plugins::is_id("git-hub2"));

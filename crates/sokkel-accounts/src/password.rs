@@ -1,5 +1,5 @@
-//! Passwords: the rules a new one must meet, and hashing with argon2id
-//! under a [`HashingPolicy`].
+//! Passwords: the rules that a new one must obey, and hashing with
+//! argon2id under a [`HashingPolicy`].
 
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -20,13 +20,14 @@ use thiserror::Error;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum PasswordError {
-    /// Fewer characters than the rules ask for.
+    /// Fewer characters than the rules require.
     #[error("A password is at least {min_chars} characters.")]
     TooShort {
         /// The fewest characters allowed.
         min_chars: usize,
     },
-    /// More bytes than the rules allow, which would make hashing it costly.
+    /// More bytes than the rules allow. The hash of such a password would
+    /// cost too much.
     #[error("A password is at most {max_bytes} bytes.")]
     TooLong {
         /// The most bytes allowed.
@@ -34,16 +35,16 @@ pub enum PasswordError {
     },
 }
 
-/// What a new password must be: at least so many characters, and at
-/// most so many bytes.
+/// What a new password must be: at least a number of characters, and at
+/// most a number of bytes.
 ///
-/// Length is the one rule worth enforcing (NIST SP 800-63B): rules about
-/// kinds of characters make passwords harder to remember, not to guess.
-/// The upper bound keeps hashing cheap enough to offer to anyone. The
-/// default is 10 characters and 1024 bytes.
+/// Length is the one rule worth enforcing (NIST SP 800-63B). Rules about
+/// kinds of characters make passwords harder to remember, not harder to
+/// guess. The upper limit keeps the cost of a hash low enough to offer to
+/// anyone. The default is 10 characters and 1024 bytes.
 ///
-/// Rules apply to new passwords only. Signing in checks a password against
-/// its hash whatever its length, so tightening the rules locks no one out.
+/// Rules apply to new passwords only. Sign-in checks a password against
+/// its hash, whatever its length. Thus stricter rules lock no one out.
 ///
 /// ```
 /// use sokkel_accounts::PasswordRules;
@@ -94,7 +95,7 @@ impl PasswordRules {
         self.max_bytes
     }
 
-    /// `text`, as typed, as a [`Password`] if it keeps the rules.
+    /// `text`, as typed, as a [`Password`] if it obeys the rules.
     ///
     /// ```
     /// use sokkel_accounts::{PasswordError, PasswordRules};
@@ -128,10 +129,10 @@ impl Default for PasswordRules {
     }
 }
 
-/// A new password that keeps the rules, on its way to the hasher.
+/// A new password that obeys the rules, to give to the hasher.
 ///
-/// Made by [`PasswordRules::check`]. It is never stored, and its `Debug`
-/// does not show it; [`reveal`](Password::reveal) is the one way to read
+/// [`PasswordRules::check`] makes it. It is never stored, and its `Debug`
+/// does not show it. [`reveal`](Password::reveal) is the one way to read
 /// it, for the hasher.
 ///
 /// ```
@@ -164,9 +165,9 @@ impl fmt::Debug for Password {
     }
 }
 
-/// Hashing a password failed. With the parameters a [`HashingPolicy`]
-/// allows it does not happen in practice; it is an error rather than a
-/// panic all the same.
+/// The hash of a password failed. With the parameters that a
+/// [`HashingPolicy`] allows, this does not occur in practice. It is still
+/// an error and not a panic.
 ///
 /// ```
 /// use sokkel_accounts::HashError;
@@ -178,26 +179,29 @@ impl fmt::Debug for Password {
 pub struct HashError;
 
 /// How passwords are hashed: argon2id's memory, passes and lanes, and how
-/// many hashes the `postgres` flows run at once.
+/// many hashes the `postgres` flows run at the same time.
 ///
-/// - **Memory** (KiB): what one hash fills, and what makes guessing
-///   costly on hardware built for it.
-/// - **Passes**: how many times it is filled.
-/// - **Lanes**: how many independent parts it is split into. This crate
-///   computes them one after another, so more lanes add no speed, only a
-///   parameter an attacker could use.
-/// - **At most so many at once**: each hash and each verification holds
-///   its memory while it runs, so the `postgres` flows run at most this
-///   many together and queue the rest. By default, as many as the machine
-///   has threads, and at most 4 (256 MiB with the default memory).
+/// - **Memory** (KiB): what one hash fills. It makes guesses costly on
+///   hardware built for them.
+/// - **Passes**: how many times the memory is filled.
+/// - **Lanes**: how many independent parts the memory is split into. This
+///   crate computes them one after another. Thus more lanes add no speed,
+///   only a parameter that an attacker could use.
+/// - **The most at the same time**: each hash and each verification holds
+///   its memory while it runs. Thus the `postgres` flows run at most this
+///   many together and queue the rest. The default is as many as the
+///   machine has threads, and at most 4 (256 MiB with the default memory).
 ///
-/// The default is argon2id with 64 MiB, 3 passes and 1 lane, above
-/// OWASP's minimum (19 MiB, 2 passes, which this crate used up to 0.4.1).
-/// A hash then takes about 100 ms on a current machine (the earlier
-/// default, under 20 ms), on purpose; so does checking a password. Hashes made
-/// with other parameters keep verifying, since a hash records its own;
-/// [`needs_rehash`](HashingPolicy::needs_rehash) says when one is weaker
-/// than the policy, and signing in hashes such a password again.
+/// The default is argon2id with 64 MiB, 3 passes and 1 lane. This is above
+/// OWASP's minimum (19 MiB, 2 passes), which this crate used up to 0.4.1.
+/// A hash then takes about 100 ms on a current machine, on purpose (under
+/// 20 ms with the earlier default). The check of a password takes the same
+/// time.
+///
+/// A hash records its own parameters, so hashes made with other parameters
+/// continue to verify. [`needs_rehash`](HashingPolicy::needs_rehash) says
+/// when one is weaker than the policy. Sign-in hashes such a password
+/// again.
 ///
 /// ```
 /// use sokkel_accounts::HashingPolicy;
@@ -222,10 +226,10 @@ const DEFAULT_MAX_CONCURRENT: usize = 4;
 
 impl HashingPolicy {
     /// Argon2id with `memory_kib` KiB of memory, `passes` passes and
-    /// `lanes` lanes, at most as many at once as the default.
+    /// `lanes` lanes. The most hashes at the same time is the default.
     ///
-    /// Out-of-range values are raised to what argon2 accepts: at least
-    /// one pass, one to 2^24 - 1 lanes, and at least 8 KiB per lane.
+    /// Values out of range change to what argon2 accepts: at least one
+    /// pass, one to 2^24 - 1 lanes, and at least 8 KiB per lane.
     ///
     /// ```
     /// use sokkel_accounts::HashingPolicy;
@@ -261,8 +265,8 @@ impl HashingPolicy {
         }
     }
 
-    /// The same, running at most `max` hashes at once in the `postgres`
-    /// flows. At least one; zero counts as one.
+    /// The same, but the `postgres` flows run at most `max` hashes at the
+    /// same time. The minimum is one: zero counts as one.
     ///
     /// ```
     /// use sokkel_accounts::HashingPolicy;
@@ -306,9 +310,9 @@ impl HashingPolicy {
         self.lanes
     }
 
-    /// How many hashes the `postgres` flows run at once: as set, or else
-    /// the machine's threads (`std::thread::available_parallelism`), at
-    /// most 4.
+    /// How many hashes the `postgres` flows run at the same time. If it is
+    /// not set, it is the machine's threads
+    /// (`std::thread::available_parallelism`), at most 4.
     ///
     /// ```
     /// use sokkel_accounts::HashingPolicy;
@@ -327,15 +331,17 @@ impl HashingPolicy {
     }
 
     /// The hash to store for `password`: argon2id with this policy's
-    /// parameters and a random 16-byte salt, as a PHC string
+    /// parameters and a random 16-byte salt. It is a PHC string
     /// (`$argon2id$v=19$m=65536,t=3,p=1$<salt>$<hash>`).
     ///
-    /// It hashes whatever it is given: check a new password with
+    /// It hashes any text that it gets. Check a new password with
     /// [`PasswordRules::check`] first, and pass [`Password::reveal`].
-    /// It takes a while and fills the policy's memory on purpose, so in an
-    /// async program run it off the threads that serve requests
-    /// (`tokio::task::spawn_blocking`); the `postgres` flows do, at most
-    /// [`max_concurrent`](HashingPolicy::max_concurrent) at once.
+    ///
+    /// It takes time and fills the policy's memory, on purpose. In an
+    /// async program, run it off the threads that serve requests
+    /// (`tokio::task::spawn_blocking`). The `postgres` flows do so, at
+    /// most [`max_concurrent`](HashingPolicy::max_concurrent) at the same
+    /// time.
     ///
     /// ```
     /// use sokkel_accounts::{HashingPolicy, PasswordRules, verify_password};
@@ -357,16 +363,16 @@ impl HashingPolicy {
             .map_err(|_| HashError)
     }
 
-    /// Whether `hash` is weaker than this policy, so it is worth hashing
-    /// the password again after it verifies: not argon2id version 19, or
-    /// less memory or fewer passes than the policy's. A hash that does not
-    /// read needs it too.
+    /// Whether `hash` is weaker than this policy. If so, hash the password
+    /// again after it verifies. A hash is weaker if it is not argon2id
+    /// version 19, or has less memory or fewer passes than the policy. A
+    /// hash that cannot be read also gives true.
     ///
     /// A hash with more memory or more passes than the policy is not
-    /// weaker, and is kept: lowering the policy saves work on new hashes
-    /// but takes no strength from stored ones. Lanes do not count either
-    /// way, since this crate computes them one after another and they do
-    /// not change what a guess costs.
+    /// weaker, and is kept. A lower policy saves work on new hashes but
+    /// does not weaken stored ones. Lanes do not count. This crate
+    /// computes them one after another, so they do not change the cost of
+    /// a guess.
     ///
     /// ```
     /// use sokkel_accounts::HashingPolicy;
@@ -397,14 +403,14 @@ impl HashingPolicy {
         }
     }
 
-    /// [`verify_password`] when there is a hash, and otherwise the same
-    /// work as hashing under this policy, returning false.
+    /// [`verify_password`] when there is a hash. If there is none, it does
+    /// the same work as a hash under this policy, and gives false.
     ///
-    /// For signing in: an email with no account then takes as long to
-    /// refuse as a wrong password for one whose hash was made under this
-    /// policy, so timing does not tell which emails have accounts. A hash
-    /// made under other parameters takes as long as those take, until the
-    /// next sign-in hashes it again.
+    /// It is for sign-in. An email with no account then takes as long to
+    /// refuse as a wrong password whose hash was made under this policy.
+    /// Thus timing does not tell which emails have accounts. A hash made
+    /// under other parameters takes as long as those take, until the next
+    /// sign-in hashes the password again.
     ///
     /// ```
     /// use sokkel_accounts::HashingPolicy;
@@ -461,13 +467,15 @@ pub fn hash_password(password: &str) -> Result<String, HashError> {
     HashingPolicy::default().hash(password)
 }
 
-/// Whether `candidate` is the password `hash` was made from.
+/// Whether `candidate` is the password that `hash` was made from.
 ///
-/// `hash` is a PHC string; its own algorithm and parameters are used, so a
-/// hash made under any [`HashingPolicy`], or by an older version of this
-/// crate, still verifies. A hash that does not read is a mismatch. The
-/// comparison of the computed hash takes as long whether or not it
-/// matches. As slow as hashing with the hash's own parameters.
+/// `hash` is a PHC string, and its own algorithm and parameters are used.
+/// Thus a hash made under any [`HashingPolicy`], or by an older version of
+/// this crate, still verifies. A hash that cannot be read is a mismatch.
+///
+/// The comparison of the computed hash takes the same time for a match and
+/// a mismatch. The function is as slow as a hash with the parameters of
+/// `hash`.
 ///
 /// ```
 /// use sokkel_accounts::{HashingPolicy, verify_password};
@@ -500,9 +508,9 @@ pub fn verify_password_or_dummy(candidate: &str, hash: Option<&str>) -> bool {
     HashingPolicy::default().verify_or_dummy(candidate, hash)
 }
 
-/// [`HashingPolicy::needs_rehash`] under the default policy: true for a
-/// hash made with less than 64 MiB or fewer than 3 passes, such as one
-/// made by this crate up to 0.4.1 (19 MiB, 2 passes).
+/// [`HashingPolicy::needs_rehash`] under the default policy. It is true
+/// for a hash made with less than 64 MiB or fewer than 3 passes. This
+/// includes a hash that this crate made up to 0.4.1 (19 MiB, 2 passes).
 ///
 /// ```
 /// use sokkel_accounts::{hash_password, needs_rehash};

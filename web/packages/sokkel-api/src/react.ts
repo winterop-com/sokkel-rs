@@ -15,7 +15,7 @@ import type { Session, SessionStore } from './session'
 export type { FileUrl, FileUrlOptions } from './file-url'
 
 /**
- * The store's session, re-rendering when it changes.
+ * The store's session. The component renders again when it changes.
  *
  * @example
  * ```tsx
@@ -27,17 +27,20 @@ export function useStoredSession<Me>(store: SessionStore<Me>): Session<Me> | nul
     return useSyncExternalStore(store.subscribe, store.get, () => null)
 }
 
-/** The live feed as a hook gives it: where it stands, and a `send` that stays the same between renders. */
+/**
+ * The live feed as a hook gives it: its state, and a `send` that stays the same between renders.
+ */
 export interface LiveHook<Out extends LiveOut> {
     status: LiveStatus
     send: (message: Out) => boolean
 }
 
 /**
- * The live feed for as long as the calling component is mounted and `token` is set. Every message
- * goes to the latest `onMessage` given; a new token opens a new feed, and from the render that gives
- * it, nothing the old feed sends reaches a handler or the status. `options` is read when the feed
- * opens.
+ * The live feed, for as long as the component that calls it is mounted and `token` is set. Every
+ * message goes to the latest `onMessage` given. `options` is read when the feed opens.
+ *
+ * A new token opens a new feed. From the render that gives the new token, nothing that the old feed
+ * sends gets to a handler or the status.
  *
  * @example
  * ```tsx
@@ -75,12 +78,14 @@ export function useLive<In extends LiveIn, Out extends LiveOut>(
 }
 
 /**
- * A file behind the session's token, as an object URL an `<img src>` (or a link, or a `<video>`) can
- * use: `<img src>` cannot send a token, so the file is fetched through `api`, which can. The URL is
- * revoked when the component unmounts or `path` changes, and a fetch still under way then is aborted.
- * A refusal is a `ProblemError` in `error`; a 401 reaches the client's `onUnauthorized`. `path` is
- * the file's path as the server gives it, such as `/api/files/f-1`; null fetches nothing. `options`
- * is read when the fetch starts.
+ * A file behind the session's token, as an object URL that an `<img src>` (or a link, or a
+ * `<video>`) can use. An `<img src>` cannot send a token. Thus the file is fetched through `api`,
+ * which can.
+ *
+ * `path` is the file's path as the server gives it, such as `/api/files/f-1`. Null fetches nothing.
+ * `options` is read when the fetch starts. When the component unmounts or `path` changes, the URL
+ * is revoked, and a fetch still in progress is aborted. A refusal is a `ProblemError` in `error`. A
+ * 401 also calls the client's `onUnauthorized`.
  *
  * @example
  * ```tsx

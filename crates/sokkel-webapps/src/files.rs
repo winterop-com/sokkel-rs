@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 
-/// One file of a build: its bytes and their SHA-256, which is its ETag.
+/// One file of a build: its bytes and their SHA-256, from which its ETag
+/// is made.
 ///
 /// ```
 /// use sokkel_webapps::File;
@@ -18,14 +19,15 @@ use sha2::{Digest, Sha256};
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct File {
-    /// The file's bytes: borrowed from the binary when it was compiled in.
+    /// The file's bytes. They are borrowed from the binary if it was
+    /// compiled in.
     pub data: Cow<'static, [u8]>,
     /// The SHA-256 of [`data`](File::data).
     pub sha256: [u8; 32],
 }
 
 impl File {
-    /// A file of `data`, its hash computed.
+    /// A file of `data`. Its hash is computed.
     ///
     /// ```
     /// use sokkel_webapps::File;
@@ -39,8 +41,8 @@ impl File {
         File { data, sha256 }
     }
 
-    /// A file of `data` whose SHA-256 is known already, as a build
-    /// compiled in records it.
+    /// A file of `data` whose SHA-256 is already known, such as from a
+    /// build that is compiled in.
     ///
     /// ```
     /// use sokkel_webapps::File;
@@ -60,9 +62,9 @@ impl File {
 /// The files of one web app's build, by their path in it: `index.html`,
 /// `assets/index-4f2a1c.js`. A path has no leading `/`.
 ///
-/// [`MemoryFiles`] holds files given to it, and [`Embedded`] (the
-/// `rust-embed` feature) a build compiled into the binary. Implement it
-/// for any other source.
+/// [`MemoryFiles`] holds files that are given to it. [`Embedded`] (the
+/// `rust-embed` feature) holds a build that is compiled into the binary.
+/// Implement this trait for any other source.
 ///
 /// ```
 /// use sokkel_webapps::{File, Files};
@@ -91,8 +93,8 @@ pub trait Files: Send + Sync + 'static {
     fn file(&self, path: &str) -> Option<File>;
 }
 
-/// A build held in memory: files given by path, for tests, for a page or
-/// two written in the program, or for files read at start-up.
+/// A build held in memory, with files given by path. Use it for tests, for
+/// one or two pages written in the program, or for files read at start-up.
 ///
 /// ```
 /// use sokkel_webapps::{Files, MemoryFiles};
@@ -119,8 +121,8 @@ impl MemoryFiles {
         MemoryFiles::default()
     }
 
-    /// These files with `data` at `path` (no leading `/`), in place of
-    /// any there.
+    /// These files with `data` at `path` (no leading `/`). It replaces a
+    /// file that is already there.
     ///
     /// ```
     /// use sokkel_webapps::{Files, MemoryFiles};
@@ -133,7 +135,8 @@ impl MemoryFiles {
         self
     }
 
-    /// Put `data` at `path` (no leading `/`), in place of any there.
+    /// Put `data` at `path` (no leading `/`). It replaces a file that is
+    /// already there.
     ///
     /// ```
     /// use sokkel_webapps::{Files, MemoryFiles};
@@ -156,14 +159,16 @@ impl Files for MemoryFiles {
 }
 
 /// A build compiled into the binary by rust-embed's derive (the
-/// `rust-embed` feature): the files of the folder it names, borrowed from
-/// the binary in a release build and read from the folder in a debug one
-/// (so a rebuilt web app shows without building the server again).
+/// `rust-embed` feature). It has the files of the folder that the derive
+/// names. A release build borrows them from the binary. A debug build
+/// reads them from the folder, so a rebuilt web app shows without a new
+/// build of the server.
 ///
-/// The derive comes from the re-exported [`rust_embed`](crate::rust_embed),
-/// so a program needs no dependency of its own on it: name it in
-/// `crate_path`. `allow_missing` builds the server even when the web app
-/// has not been built, serving nothing until it is.
+/// The derive comes from the re-exported
+/// [`rust_embed`](crate::rust_embed), so a program needs no dependency of
+/// its own on it. Name it in `crate_path`. With `allow_missing`, the
+/// server builds even when the web app is not built. It then serves
+/// nothing until the web app is built.
 ///
 /// ```
 /// use sokkel_webapps::rust_embed::Embed;

@@ -7,7 +7,7 @@ use std::hash::{Hash, Hasher};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// The text is not an email address: it needs a name, an `@` and a
+/// The text is not an email address. An address has a name, an `@` and a
 /// domain with a dot, in at most [`Email::MAX_LEN`] bytes.
 ///
 /// ```
@@ -20,15 +20,15 @@ use thiserror::Error;
 #[error("That is not an email address.")]
 pub struct EmailError;
 
-/// An email address: trimmed, checked for shape, and kept as it was
-/// typed, with a normalized form beside it for comparing.
+/// An email address: trimmed, checked for shape, and kept as it was typed.
+/// A normalized form beside it is for comparison.
 ///
-/// The check is of shape only (`name@domain.tld`); whether mail reaches
-/// the address is for mail to find out. Two addresses that differ only in
-/// case are the same address here: equality, ordering and hashing use the
+/// The check is of shape only (`name@domain.tld`). It does not check that
+/// mail reaches the address. Two addresses that differ only in case are
+/// the same address here. Equality, order and hash use the
 /// [normalized](Email::normalized) form, so `Ada@Example.org` and
-/// `ada@example.org` cannot hold two accounts. The address as typed
-/// ([`as_str`](Email::as_str)) is what is shown back to its owner.
+/// `ada@example.org` cannot have two accounts. Show the owner the address
+/// as typed ([`as_str`](Email::as_str)).
 ///
 /// ```
 /// use sokkel_accounts::Email;
@@ -57,8 +57,8 @@ impl Email {
     /// ```
     pub const MAX_LEN: usize = 254;
 
-    /// The address in `text`, spaces at the ends removed, or
-    /// [`EmailError`] when it is not shaped like one.
+    /// The address in `text`, without the spaces at the ends. It gives
+    /// [`EmailError`] when the text does not have the shape of an address.
     ///
     /// ```
     /// use sokkel_accounts::Email;
@@ -84,9 +84,9 @@ impl Email {
     }
 
     /// The normalized form of any text, address or not: trimmed and in
-    /// lower case. For keys that must agree with
-    /// [`normalized`](Email::normalized) even for text that does not parse,
-    /// such as a sign-in lockout's.
+    /// lower case. It is for keys that must agree with
+    /// [`normalized`](Email::normalized), also for text that does not
+    /// parse. The key of a sign-in lockout is an example.
     ///
     /// ```
     /// use sokkel_accounts::Email;
@@ -110,8 +110,8 @@ impl Email {
         &self.given
     }
 
-    /// The address in lower case: what two addresses are compared by, and
-    /// what storage keeps unique.
+    /// The address in lower case. Two addresses are compared by it, and
+    /// storage keeps it unique.
     ///
     /// ```
     /// use sokkel_accounts::Email;

@@ -9,39 +9,43 @@
 
 /** How an app's languages are recognized and written. */
 export interface LanguageOptions<Language extends string> {
-    /** The languages the app speaks, as their tags: `['en', 'nb']`. */
+    /** The languages that the app speaks, as their tags: `['en', 'nb']`. */
     languages: readonly Language[]
-    /** The one spoken when nothing else fits. */
+    /** The language to use when no other one matches. */
     fallback: Language
     /**
      * Other first parts of a browser's tags that mean one of the languages, such as `no` and `nn`
-     * for `nb`. Each language's own tag is recognized without it.
+     * for `nb`. Each language's own tag is recognized without this.
      */
     aliases?: Readonly<Record<string, Language>>
-    /** Where a language's numbers and dates are written when the browser names no region: `{ nb: 'nb-NO' }`. */
+    /**
+     * The region for a language's numbers and dates when the browser names none: `{ nb: 'nb-NO' }`.
+     */
     regions?: Readonly<Partial<Record<Language, string>>>
-    /** The storage key the picked language is kept under. */
+    /** The storage key that the chosen language is kept under. */
     storageKey: string
 }
 
-/** The language chosen for this page, and how to pick another. */
+/** The language chosen for this page, and how to choose another. */
 export interface LanguageChoice<Language extends string> {
-    /** The language this page speaks. */
+    /** The language that this page speaks. */
     language: Language
     /**
-     * The BCP 47 tag numbers, money and dates are written in: the browser's own tag for the language
-     * when it has one (`en-GB`), so its region's habits hold, or else the language's region, or the language.
+     * The BCP 47 tag that numbers, money and dates are written in. It is the browser's own tag for
+     * the language when it has one (`en-GB`), so that its region's rules apply. If not, it is the
+     * language's region, or else the language.
      */
     locale: string
     /** This page's words, from one set per language. */
     inLanguage<W>(words: Readonly<Record<Language, W>>): W
-    /** Keeps another language and loads the page again in it. */
+    /** Keeps another language, and loads the page again in it. */
     choose(next: Language): void
 }
 
 /**
  * Words in the shape of an app's English words: a string wherever the English has one, and the same
- * phrase functions, so a translation that leaves a word out or takes other arguments does not compile.
+ * phrase functions. Thus a translation that leaves a word out, or takes other arguments, does not
+ * compile.
  *
  * @example
  * ```ts
@@ -55,7 +59,7 @@ export type Translation<T> = T extends string
       ? (...args: A) => R extends string ? string : R
       : { readonly [K in keyof T]: Translation<T[K]> }
 
-/** The browser's languages, most wanted first; none outside a browser. */
+/** The browser's languages, the most wanted first. None outside a browser. */
 export function browserLanguages(): readonly string[] {
     if (typeof navigator === 'undefined') return []
     return navigator.languages.length > 0 ? navigator.languages : [navigator.language]
@@ -67,8 +71,8 @@ function spoken<Language extends string>(tag: string, options: Pick<LanguageOpti
 }
 
 /**
- * The language to speak: `picked` when it is one of the app's, or else the first of `preferred` the
- * app speaks, or else the fallback.
+ * The language to speak. It is `picked` when that is one of the app's. If not, it is the first of
+ * `preferred` that the app speaks, or else the fallback.
  *
  * @example
  * ```ts
@@ -92,8 +96,8 @@ export function detectLanguage<Language extends string>(
 }
 
 /**
- * The locale to write `language` in: the first of `preferred` in that language with a region, or else
- * the language's region from `regions`, or else the language's tag itself.
+ * The locale to write `language` in. It is the first of `preferred` in that language with a region.
+ * If there is none, it is the language's region from `regions`, or else the language's tag itself.
  *
  * @example
  * ```ts
@@ -119,7 +123,7 @@ function readStored(key: string): string | null {
 
 /**
  * Chooses this page's language once, from storage and the browser, and sets `<html lang>` to it.
- * Call it at module load, and export what it gives.
+ * Call it when the module loads, and export what it gives.
  *
  * @example
  * ```ts

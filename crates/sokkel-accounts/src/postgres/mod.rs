@@ -1,10 +1,15 @@
 //! Accounts, sessions and the first-run claim in Postgres (the `postgres`
 //! feature).
 //!
-//! [`Accounts`] holds the pool and the policies, and runs each flow: sign
-//! up, sign in, authenticate a token, sign out, sign out everywhere,
-//! grant and revoke roles, and claim a fresh installation. Its tables come
-//! from [`MIGRATOR`]. See the [crate guide](crate#storage-in-postgres).
+//! [`Accounts`] has the pool and the policies, and runs each flow:
+//!
+//! - sign up, sign in, sign out, and sign out everywhere
+//! - authenticate a token
+//! - grant and revoke roles
+//! - claim a fresh installation
+//!
+//! Its tables come from [`MIGRATOR`]. See the [crate
+//! guide](crate#storage-in-postgres).
 
 mod migrate;
 
@@ -28,8 +33,8 @@ use crate::{
     RoleSet, SessionPolicy, SessionToken, SetupCode, TokenHash, session,
 };
 
-/// An account as stored: its id, email, roles and when it was made. Its
-/// password's hash stays in the database.
+/// An account as stored: its id, email, roles and when it was made. The
+/// hash of its password stays in the database.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -131,9 +136,9 @@ impl<R: Role> Account<R> {
     }
 }
 
-/// Who is asking: the account a session token belongs to, with its roles
-/// as they are now. What [`Accounts::authenticate`] gives, and what the
-/// `axum` extractor gives handlers.
+/// The caller: the account that a session token belongs to, with its roles
+/// as they are now. [`Accounts::authenticate`] gives it, and the `axum`
+/// extractor gives it to handlers.
 ///
 /// ```
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -178,8 +183,8 @@ impl<R: Role> Caller<R> {
     }
 }
 
-/// A session just opened: its token, to send to the client this once, and
-/// the account signed in.
+/// A session that just opened: its token, to send to the client this once,
+/// and the signed-in account.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -201,7 +206,7 @@ impl<R: Role> Caller<R> {
 /// ```
 #[derive(Debug)]
 pub struct NewSession<R: Role> {
-    /// The session's token. Shown once: only its hash is kept.
+    /// The session's token. It is shown once: only its hash is kept.
     pub token: SessionToken,
     /// The account it is for.
     pub account: Account<R>,
@@ -209,11 +214,11 @@ pub struct NewSession<R: Role> {
 
 /// Why a flow refused or failed.
 ///
-/// The refusals have stable meanings an application can map to its own
-/// codes; with the `axum` feature each is also a
+/// The refusals have stable meanings that an application can map to its
+/// own codes. With the `axum` feature, each is also a
 /// [`Problem`](sokkel_problems::Problem) with a status and a stable code
-/// (in brackets below). The last three are failures: the server's, not
-/// the caller's.
+/// (in brackets below). The last three are failures of the server, not of
+/// the caller.
 ///
 /// ```
 /// use sokkel_accounts::postgres::Error;
@@ -228,15 +233,15 @@ pub enum Error {
     /// Not an email address (400 `bad_email`).
     #[error("That is not an email address.")]
     BadEmail,
-    /// A new password breaks the rules (400 `weak_password`).
+    /// A new password does not obey the rules (400 `weak_password`).
     #[error(transparent)]
     WeakPassword(PasswordError),
     /// An account has this email already (409 `email_taken`).
     #[error("That email already has an account.")]
     EmailTaken,
-    /// The email has no account, or the password is not its own; which of
-    /// the two is never said, so the answer cannot be used to find
-    /// accounts (401 `bad_credentials`).
+    /// The email has no account, or the password is wrong (401
+    /// `bad_credentials`). The answer never says which of the two. Thus
+    /// nobody can use it to find accounts.
     #[error("The email or the password is wrong.")]
     BadCredentials,
     /// Too many wrong passwords for this email lately (429 `locked_out`).
@@ -251,7 +256,7 @@ pub enum Error {
     /// Too many wrong setup codes lately (429 `too_many_tries`).
     #[error("Too many wrong setup codes. Try again later.")]
     TooManyTries {
-        /// How long until claiming unlocks.
+        /// How long until the claim unlocks.
         retry_after: Duration,
     },
     /// The installation is claimed already (409 `claimed`).
@@ -260,11 +265,11 @@ pub enum Error {
     /// No account has this id (404 `not_found`).
     #[error("No such account.")]
     NoSuchAccount,
-    /// Something stored does not read: an unknown role name, or an email
-    /// that is not one. Written by something other than this crate.
+    /// Stored data cannot be read: an unknown role name, or an email that
+    /// is not one. Something other than this crate wrote it.
     #[error("stored account data does not read: {0}")]
     Corrupt(String),
-    /// Hashing a password failed.
+    /// The hash of a password failed.
     #[error(transparent)]
     Hashing(#[from] HashError),
     /// The database failed.
@@ -273,8 +278,8 @@ pub enum Error {
 }
 
 impl Error {
-    /// Whether this is the server's failure rather than a refusal of what
-    /// was asked: [`Corrupt`](Error::Corrupt), [`Hashing`](Error::Hashing)
+    /// Whether this is a failure of the server, and not a refusal of a
+    /// request: [`Corrupt`](Error::Corrupt), [`Hashing`](Error::Hashing)
     /// or [`Database`](Error::Database).
     ///
     /// ```
@@ -294,14 +299,14 @@ impl Error {
 /// The result of a flow.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Accounts in Postgres, with the rules they keep: the password rules, how
-/// passwords are hashed, how long sessions last, and the sign-in and claim
-/// lockouts.
+/// Accounts in Postgres, with their rules: the password rules, how
+/// passwords are hashed, how long sessions last, and the lockouts of
+/// sign-in and claim.
 ///
-/// Cheap to clone; clones share the pool, the lockouts' counts and the
-/// limit on hashes at once, so make one at start-up and hand it around (or
-/// put it in the server's state).
-/// Generic over the application's [`Role`] type.
+/// A clone is cheap. Clones share the pool, the counts of the lockouts and
+/// the limit on hashes at the same time. Make one at start-up and pass it
+/// on, or put it in the server's state. It is generic over the
+/// application's [`Role`] type.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -427,10 +432,12 @@ impl Hashing {
 }
 
 impl<R: Role> Accounts<R> {
-    /// Accounts on `pool`, with the default rules: passwords of 10
-    /// characters or more, hashed with argon2id at 64 MiB and 3 passes,
-    /// sessions that lapse after 30 days unused, and 5 wrong passwords (or
-    /// setup codes) in 15 minutes locking.
+    /// Accounts on `pool`, with the default rules:
+    ///
+    /// - Passwords have 10 characters or more.
+    /// - argon2id hashes them at 64 MiB and 3 passes.
+    /// - Sessions lapse after 30 days without use.
+    /// - 5 wrong passwords (or setup codes) in 15 minutes lock.
     ///
     /// ```no_run
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -477,10 +484,11 @@ impl<R: Role> Accounts<R> {
         self
     }
 
-    /// The same, with this policy for hashing passwords: new passwords
-    /// are hashed under it, and a password whose stored hash is
-    /// [weaker](HashingPolicy::needs_rehash) is hashed again when it signs
-    /// in. It also sets how many hashes run at once.
+    /// The same, with this policy for the hash of passwords. New passwords
+    /// are hashed under it. If a stored hash is
+    /// [weaker](HashingPolicy::needs_rehash), the password is hashed again
+    /// when its account signs in. The policy also sets how many hashes run
+    /// at the same time.
     ///
     /// ```no_run
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -530,7 +538,7 @@ impl<R: Role> Accounts<R> {
     }
 
     /// The same, with this lockout policy for wrong passwords and wrong
-    /// setup codes. Counts so far are dropped.
+    /// setup codes. It drops the counts so far.
     ///
     /// ```no_run
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -553,7 +561,7 @@ impl<R: Role> Accounts<R> {
         self
     }
 
-    /// The pool it works on.
+    /// The pool that it works on.
     ///
     /// ```no_run
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -570,7 +578,7 @@ impl<R: Role> Accounts<R> {
         &self.pool
     }
 
-    /// The rules new passwords must keep.
+    /// The rules that new passwords must obey.
     ///
     /// ```no_run
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -638,13 +646,13 @@ impl<R: Role> Accounts<R> {
         self.sign_in.policy()
     }
 
-    /// Someone signs up: a new account with `roles`, signed in on a
+    /// Signs a person up: a new account with `roles`, signed in on a
     /// device labelled `label`.
     ///
-    /// Refused with [`Error::BadEmail`], [`Error::WeakPassword`] or
-    /// [`Error::EmailTaken`]. The password is hashed under the
-    /// [hashing policy](Accounts::with_hashing_policy) before the account
-    /// is written, off the async threads.
+    /// It refuses with [`Error::BadEmail`], [`Error::WeakPassword`] or
+    /// [`Error::EmailTaken`]. The password is hashed under the [hashing
+    /// policy](Accounts::with_hashing_policy) before the account is
+    /// written, off the async threads.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -680,9 +688,9 @@ impl<R: Role> Accounts<R> {
             .await
     }
 
-    /// [`sign_up`](Accounts::sign_up) on the caller's connection: in its
-    /// transaction, if it has one, so the application's own rows for the
-    /// account (a profile, say) are written with it or not at all.
+    /// [`sign_up`](Accounts::sign_up) on the caller's connection, in its
+    /// transaction if it has one. Thus the application's own rows for the
+    /// account (such as a profile) are written with it or not at all.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -738,27 +746,27 @@ impl<R: Role> Accounts<R> {
         Ok(NewSession { token, account })
     }
 
-    /// Someone signs in with their email and password, on a device
+    /// Signs a person in with their email and password, on a device
     /// labelled `label`.
     ///
-    /// Refused with [`Error::BadCredentials`] whether the email has no
-    /// account or the password is wrong, after the same work either way,
-    /// so neither the answer nor its timing tells which. Each refusal
-    /// counts against the normalized email; at the lockout policy's limit
+    /// It refuses with [`Error::BadCredentials`] if the email has no
+    /// account or the password is wrong. The work is the same for both, so
+    /// the answer and its timing do not tell which. Each refusal counts
+    /// against the normalized email. At the limit of the lockout policy,
     /// the email is refused with [`Error::LockedOut`], without a check of
     /// the password, until the window has passed. A success clears the
     /// count.
     ///
     /// A sign-in counts from its start until it has its answer. Thus
     /// sign-ins for one email that run at the same time cannot pass the
-    /// limit, and the sign-ins above the limit get [`Error::LockedOut`].
-    /// A sign-in that another error stops, such as a database error, does
+    /// limit, and the sign-ins above the limit get [`Error::LockedOut`]. A
+    /// sign-in that another error stops, such as a database error, does
     /// not count.
     ///
-    /// A success whose stored hash is weaker than the
-    /// [hashing policy](Accounts::with_hashing_policy) (made under an
-    /// earlier one) stores a new hash of the password under the current
-    /// one, so existing accounts move to a stronger policy as they sign in.
+    /// If the stored hash is weaker than the [hashing
+    /// policy](Accounts::with_hashing_policy) (made under an earlier one),
+    /// a success stores a new hash of the password. Thus existing accounts
+    /// move to a stronger policy as they sign in.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -851,10 +859,10 @@ impl<R: Role> Accounts<R> {
         Ok(NewSession { token, account })
     }
 
-    /// Who holds `token`, or none for a token that is unknown, signed out,
-    /// or lapsed under the session policy (a lapsed one is deleted then).
-    /// A use is recorded, which keeps the session going;
-    /// [`check_session`](Self::check_session) asks without recording one.
+    /// The caller that holds `token`. None for a token that is unknown,
+    /// signed out, or lapsed under the session policy (a lapsed session is
+    /// then deleted). It records a use, which renews the session.
+    /// [`check_session`](Self::check_session) asks and records no use.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -896,13 +904,15 @@ impl<R: Role> Accounts<R> {
         Ok(Some(caller))
     }
 
-    /// Who a session token belongs to, as [`authenticate`](Self::authenticate)
-    /// answers, but without counting as a use of the session: its idle time
-    /// goes on. For a server that asks again by itself whether somebody is
-    /// still signed in, such as behind an open WebSocket connection, which
-    /// would otherwise keep an unused session alive for as long as it is
-    /// open. `None` for a token that is unknown, signed out or lapsed; a
-    /// lapsed session is deleted.
+    /// The caller that a session token belongs to, as
+    /// [`authenticate`](Self::authenticate) answers. But it does not count
+    /// as a use of the session: its idle time continues.
+    ///
+    /// It is for a server that asks again by itself whether a person is
+    /// still signed in, such as behind an open WebSocket connection.
+    /// Without it, an open connection would keep an unused session alive.
+    /// `None` for a token that is unknown, signed out or lapsed. A lapsed
+    /// session is deleted.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -958,8 +968,8 @@ impl<R: Role> Accounts<R> {
         Ok(Some((caller, last_used)))
     }
 
-    /// The session of `token` ends. Ending one that has already ended is
-    /// not an error.
+    /// Ends the session of `token`. It is not an error if the session has
+    /// already ended.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -988,8 +998,9 @@ impl<R: Role> Accounts<R> {
         Ok(())
     }
 
-    /// Every session of `account` ends, on every device: for a lost phone,
-    /// or a password someone else may know. How many ended.
+    /// Ends every session of `account`, on every device, and gives how
+    /// many ended. It is for a lost phone, or a password that another
+    /// person may know.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -1078,10 +1089,11 @@ impl<R: Role> Accounts<R> {
         row.map(account).transpose()
     }
 
-    /// Give `account` the role `role`; its roles after. The account's
-    /// sessions have it at their next request.
+    /// Gives `account` the role `role`, and returns its roles after that.
+    /// The sessions of the account have it at their next request.
     ///
-    /// Who may grant roles is the application's check, made before calling.
+    /// The application must check who may grant roles before it calls
+    /// this.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -1111,7 +1123,8 @@ impl<R: Role> Accounts<R> {
         .await
     }
 
-    /// Take the role `role` from `account`; its roles after.
+    /// Takes the role `role` from `account`, and returns its roles after
+    /// that.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -1140,7 +1153,7 @@ impl<R: Role> Accounts<R> {
         .await
     }
 
-    /// Set every role of `account` at once.
+    /// Sets all the roles of `account` in one step.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -1222,15 +1235,20 @@ impl<R: Role> Accounts<R> {
     }
 
     /// The first administrator claims a fresh installation with the setup
-    /// code `code` (as `typed`): a new account with `roles`, signed in.
-    /// It happens once.
+    /// code `code` (as `typed`). This makes a new account with `roles`,
+    /// signed in. It occurs once.
     ///
-    /// Refused with [`Error::Claimed`] once claimed, whatever the code;
-    /// [`Error::BadSetupCode`] for a wrong code, each counting against one
-    /// key for the whole server, and [`Error::TooManyTries`] at the
-    /// lockout policy's limit; and as [`sign_up`](Accounts::sign_up) for
-    /// the email and password. Two claims at once are taken in turn: the
-    /// second finds the installation claimed.
+    /// It refuses with:
+    ///
+    /// - [`Error::Claimed`] after a claim, whatever the code
+    /// - [`Error::BadSetupCode`] for a wrong code. Each wrong code counts
+    ///   against one key for the whole server.
+    /// - [`Error::TooManyTries`] at the limit of the lockout policy
+    /// - the errors of [`sign_up`](Accounts::sign_up) for the email and
+    ///   password
+    ///
+    /// Two claims at the same time are taken in turn. The second finds the
+    /// installation claimed.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -1311,10 +1329,10 @@ impl<R: Role> Accounts<R> {
         Ok(NewSession { token, account })
     }
 
-    /// Delete the sessions that have lapsed under the session policy; how
-    /// many. A lapsed session is refused whether or not it was deleted,
-    /// so this only keeps the table small: run it now and then, such as
-    /// daily from a scheduled job.
+    /// Deletes the sessions that have lapsed under the session policy, and
+    /// gives how many. A lapsed session is refused whether or not it was
+    /// deleted, so this only keeps the table small. Run it from time to
+    /// time, such as daily from a scheduled job.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]

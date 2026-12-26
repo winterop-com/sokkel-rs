@@ -1,12 +1,13 @@
-//! Typed settings for Rust programs, in the spirit of Python's
+//! Typed settings for Rust programs, on the model of Python's
 //! [pydantic-settings](https://docs.pydantic.dev/latest/concepts/pydantic_settings/).
 //!
-//! Derive [`Settings`](derive@Settings) on a serde struct, and
-//! [`Settings::load`] fills it from defaults, a `.env` file, a TOML or YAML
-//! file, a secrets directory and environment variables. Every value
-//! remembers where it came from, so an error says which variable or which
-//! line of which file holds the bad value, and a `settings` command can
-//! list each setting with its source.
+//! Derive [`Settings`](derive@Settings) on a serde struct.
+//! [`Settings::load`] fills it from defaults, a `.env` file, a TOML or
+//! YAML file, a secrets directory and environment variables.
+//!
+//! Every value keeps a record of where it came from. Thus an error says
+//! which variable, or which line of which file, holds the bad value. A
+//! `settings` command can list each setting with its source.
 //!
 //! - [Quick start](#quick-start)
 //! - [Where values come from](#where-values-come-from)
@@ -29,9 +30,9 @@
 //! - [Features](#features)
 //!
 //! Runnable programs for each topic are in the crate's `examples/`
-//! directory: `cargo run --example basic`, and likewise `nested`,
-//! `secrets`, `validation`, `yaml`, `layered`, `explain`, `provider` and
-//! `testing`.
+//! directory. Run one with `cargo run --example basic`. The others are
+//! `nested`, `secrets`, `validation`, `yaml`, `layered`, `explain`,
+//! `provider` and `testing`.
 //!
 //! # Quick start
 //!
@@ -77,20 +78,21 @@
 //!
 //! # Where values come from
 //!
-//! [`Settings::load`] merges these sources, lowest precedence first; each
+//! [`Settings::load`] merges these sources, lowest precedence first. Each
 //! one overrides the ones above it:
 //!
 //! | | Source | Set with | Why it ranks here |
 //! |---|---|---|---|
-//! | 1 | Defaults | `#[setting(default = ...)]` | In the code, documented, always there: the floor |
-//! | 2 | `.env` file | `#[settings(dotenv = ".env")]`, [`Builder::dotenv`] | A developer's local convenience; it only fills gaps, so it never overrides what a deployment sets |
-//! | 3 | Config file | `#[settings(config_file = "app.toml")]`, [`Builder::file`] | Shared settings, often committed; per environment through `config_env` |
-//! | 4 | Secrets directory | [`Builder::secrets_dir`] | Mounted by the deployment (Docker, Kubernetes); a committed file must not override it |
-//! | 5 | Environment variables | the process environment, [`Builder::env_vars`] | The most specific, set per process: an operator can override anything without editing a file |
+//! | 1 | Defaults | `#[setting(default = ...)]` | In the code, documented, always there: the lowest rank |
+//! | 2 | `.env` file | `#[settings(dotenv = ".env")]`, [`Builder::dotenv`] | For the convenience of a developer. It only fills gaps, so it never overrides what a deployment sets |
+//! | 3 | Config file | `#[settings(config_file = "app.toml")]`, [`Builder::file`] | Shared settings, often committed. `config_env` gives a file per environment |
+//! | 4 | Secrets directory | [`Builder::secrets_dir`] | The deployment mounts it (Docker, Kubernetes). A committed file must not override it |
+//! | 5 | Environment variables | the process environment, [`Builder::env_vars`] | The most specific, set per process. An operator can override anything and does not edit a file |
 //!
-//! A higher source replaces a setting's value whole, lists and maps
-//! included; only the tables of nested structs merge key by key, so a file
-//! can set `database.url` while the environment sets `database.password`.
+//! A higher source replaces the whole value of a setting, lists and maps
+//! included. Only the tables of nested structs merge key by key. Thus a
+//! file can set `database.url` while the environment sets
+//! `database.password`.
 //!
 //! ```
 //! use sokkel_settings::Settings;
@@ -113,18 +115,18 @@
 //! # Ok::<(), sokkel_settings::Error>(())
 //! ```
 //!
-//! The secrets directory sits above the config file, unlike in
-//! pydantic-settings, for the reason in the table: files are usually
-//! committed, secrets are mounted by the deployment.
+//! The secrets directory is above the config file, but not in
+//! pydantic-settings. The reason is in the table: files are usually
+//! committed, and the deployment mounts secrets.
 //!
 //! # Sources
 //!
 //! ## Defaults
 //!
-//! `#[setting(default = expr)]` gives a value, of the field's type;
+//! `#[setting(default = expr)]` gives a value, of the field's type.
 //! `#[setting(default)]` uses the type's `Default`. An `Option` needs no
 //! default: it is `None` when no source sets it. Serde's own
-//! `#[serde(default)]` works too.
+//! `#[serde(default)]` also works.
 //!
 //! ```
 //! use sokkel_settings::Settings;
@@ -159,13 +161,19 @@
 //!
 //! ## `.env` files
 //!
-//! A `.env` file fills gaps below the config file and the environment. It is
-//! parsed by this crate and never written into the process environment, so
-//! child processes and other code do not see its values.
+//! A `.env` file fills gaps below the config file and the environment.
+//! This crate parses it and never writes it into the process environment.
+//! Thus child processes and other code do not see its values.
 //!
-//! It supports comments, `export`, unquoted values (a `#` after a space
-//! starts a comment), single quotes (taken literally), double quotes (with
-//! `\n`, `\t`, `\"` and `\\` escapes), and quoted values over several lines.
+//! It supports:
+//!
+//! - comments
+//! - `export`
+//! - unquoted values (a `#` after a space starts a comment)
+//! - single quotes (the text is literal)
+//! - double quotes (with `\n`, `\t`, `\"` and `\\` escapes)
+//! - quoted values over several lines
+//!
 //! `$VARIABLES` are not expanded.
 //!
 //! ```
@@ -195,16 +203,16 @@
 //! # Ok::<(), sokkel_settings::Error>(())
 //! ```
 //!
-//! Programs name the file with `#[settings(dotenv = ".env")]` or
-//! [`Builder::dotenv`]; a missing file is fine, a malformed one is an
-//! error with its line.
+//! A program names the file with `#[settings(dotenv = ".env")]` or
+//! [`Builder::dotenv`]. A missing file is not an error. A malformed file
+//! is an error that names the line.
 //!
 //! ## TOML files
 //!
-//! With the `toml` feature (on by default), a `.toml` file is read.
-//! Tables are nested settings. [`Builder::file`] names a file that must
-//! exist, [`Builder::optional_file`] or `#[settings(config_file = "...")]`
-//! one that may not.
+//! With the `toml` feature (on by default), a `.toml` file is read. Tables
+//! are nested settings. [`Builder::file`] names a file that must exist.
+//! [`Builder::optional_file`] or `#[settings(config_file = "...")]` names
+//! a file that can be missing.
 //!
 //! ```
 //! # #[cfg(feature = "toml")] {
@@ -248,15 +256,15 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! `config_env` names a variable that, when set, points at the file to
-//! read instead: one binary, a file per environment. See
+//! `config_env` names a variable. When it is set, it points at the file to
+//! read instead. Thus one binary can have a file per environment. See
 //! [`Builder::config_env`].
 //!
 //! ## YAML files
 //!
 //! With the `yaml` feature (on by default), `.yaml` and `.yml` files are
-//! read the same way; the extension picks the format. The document must be
-//! a mapping; an empty file counts as an empty one.
+//! read the same way. The extension picks the format. The document must be
+//! a mapping. An empty file counts as an empty mapping.
 //!
 //! ```
 //! # #[cfg(feature = "yaml")] {
@@ -285,9 +293,9 @@
 //! ## The secrets directory
 //!
 //! [`Builder::secrets_dir`] reads one file per setting, as Docker
-//! (`/run/secrets`) and Kubernetes mount secrets. A file is named like the
-//! setting's variable, in any case; its content is the value, less one
-//! final newline. A missing directory is fine.
+//! (`/run/secrets`) and Kubernetes mount secrets. The name of a file is
+//! the name of the setting's variable, in any case. Its content is the
+//! value, without one final newline. A missing directory is not an error.
 //!
 //! ```
 //! use sokkel_settings::{Secret, Settings};
@@ -316,19 +324,23 @@
 //!
 //! ## Environment variables
 //!
-//! A setting's variable is the prefix, then its key path in upper case,
-//! joined by the nested delimiter: `port` is `APP_PORT`, and
-//! `database.url` is `APP_DATABASE__URL`. Names match ignoring case.
+//! The variable of a setting is the prefix, then its key path in upper
+//! case, joined by the nested delimiter. `port` is `APP_PORT`, and
+//! `database.url` is `APP_DATABASE__URL`. Names match in any case.
 //!
-//! Variables are text, converted to the field's type: numbers; booleans
-//! from `true`/`false`, `yes`/`no`, `on`/`off` and `1`/`0`; lists from
-//! `a, b` or `[a, b]`; maps from `{ key = value }` (or `key: value`); enums
-//! from a variant's name, or `{ Variant = value }` for one with data.
+//! Variables are text, converted to the type of the field:
 //!
-//! The conversion follows the field's type, so it needs a type that says
-//! what it expects. One that takes whatever it is given, such as an
-//! `#[serde(untagged)]` enum or `serde_json::Value`, gets the variable's
-//! text as a string: set such a setting from a file instead.
+//! - numbers
+//! - booleans from `true`/`false`, `yes`/`no`, `on`/`off` and `1`/`0`
+//! - lists from `a, b` or `[a, b]`
+//! - maps from `{ key = value }` (or `key: value`)
+//! - enums from a variant's name, or `{ Variant = value }` for one with
+//!   data
+//!
+//! The conversion follows the type of the field, so the type must say what
+//! it expects. Some types take any value, such as an `#[serde(untagged)]`
+//! enum or `serde_json::Value`. Such a type gets the text of the variable
+//! as a string. Set such a setting from a file instead.
 //!
 //! ```
 //! use std::collections::BTreeMap;
@@ -370,9 +382,9 @@
 //!
 //! ## Custom providers
 //!
-//! A [`Provider`] adds a source of your own: a vault, a database, parsed
-//! command-line flags. It returns a [`Value`] tree whose nodes carry an
-//! [`Origin`]; a [`Value`] is itself a provider.
+//! A [`Provider`] adds a source of your own: a vault, a database, or
+//! parsed command-line flags. It returns a [`Value`] tree whose nodes
+//! carry an [`Origin`]. A [`Value`] is itself a provider.
 //!
 //! ```
 //! use sokkel_settings::{Origin, Provider, Settings, Value};
@@ -416,9 +428,9 @@
 //!
 //! ## Choosing and ordering sources
 //!
-//! [`Builder::sources`] replaces the list of [`Source`]s, lowest first.
-//! A source left out is not read; [`Source::provider`] places a provider
-//! anywhere.
+//! [`Builder::sources`] replaces the list of [`Source`]s, lowest first. If
+//! you leave a source out, it is not read. [`Source::provider`] puts a
+//! provider at any position.
 //!
 //! ```
 //! use sokkel_settings::{Settings, Source};
@@ -442,11 +454,10 @@
 //! # Nested settings
 //!
 //! A field marked `#[setting(nested)]` holds a struct that derives
-//! [`Settings`](derive@Settings) itself: a table in a file, a key prefix
-//! in variable names. `__` joins the parts of a variable name unless
-//! `#[settings(nested_delimiter = "...")]` says otherwise. Nested
-//! structs nest as deep as needed, and keep their own defaults and
-//! validators.
+//! [`Settings`](derive@Settings) itself. It is a table in a file, and a
+//! key prefix in variable names. `__` joins the parts of a variable name,
+//! unless `#[settings(nested_delimiter = "...")]` says otherwise. Nested
+//! structs can have any depth, and keep their own defaults and validators.
 //!
 //! ```
 //! use sokkel_settings::Settings;
@@ -498,16 +509,19 @@
 //! # Ok::<(), sokkel_settings::Error>(())
 //! ```
 //!
-//! A nested field with `#[serde(default)]` or `#[serde(default = "path")]`
-//! takes that default as a whole when no source sets anything inside it.
+//! A nested field can have `#[serde(default)]` or
+//! `#[serde(default = "path")]`. It takes that whole default when no
+//! source sets anything inside it.
 //!
 //! # Variable names and aliases
 //!
-//! `#[setting(env = "NAME")]` replaces a setting's derived variable name,
-//! prefix included: for names other programs share, such as
-//! `DATABASE_URL`. `#[setting(alias = "NAME")]` adds more names, read when
-//! the earlier ones are not set: for names being retired. The first name
-//! set wins.
+//! `#[setting(env = "NAME")]` replaces the derived variable name of a
+//! setting, prefix included. Use it for names that other programs share,
+//! such as `DATABASE_URL`.
+//!
+//! `#[setting(alias = "NAME")]` adds more names, read when the earlier
+//! ones are not set. Use it for names that you retire. The first name that
+//! is set is used.
 //!
 //! ```
 //! use sokkel_settings::Settings;
@@ -538,11 +552,11 @@
 //!
 //! # Secrets
 //!
-//! [`Secret<T>`](Secret) prints `[redacted]` in `Debug` and `Display`;
+//! [`Secret<T>`](Secret) prints `[redacted]` in `Debug` and `Display`.
 //! [`Secret::expose`] gives the value. Fields of type `Secret<T>` or
 //! `Option<Secret<T>>`, aliases included, are also masked in the listing
-//! and in error messages; `#[setting(secret)]` does the same for a field of
-//! another type, or for every setting in a nested struct.
+//! and in error messages. `#[setting(secret)]` does the same for a field
+//! of another type, or for every setting in a nested struct.
 //!
 //! ```
 //! use sokkel_settings::{Secret, Settings};
@@ -583,17 +597,18 @@
 //! # Ok::<(), sokkel_settings::Error>(())
 //! ```
 //!
-//! A secret's value is kept out of every error message the crate writes.
-//! Messages from your own validator are shown as written: say what is
-//! wrong without repeating the value.
+//! No error message that the crate writes contains the value of a secret.
+//! Messages from your own validator are shown as written. In them, say
+//! what is wrong, but do not repeat the value.
 //!
 //! # Validation
 //!
-//! `#[settings(validate = path)]` names a function, `fn(&Self) ->
-//! Result<(), Violations>`, run once every value has its type. It records
-//! each problem against a key with [`Violations`]; the loader adds where
-//! the value came from and reports them all. Validators of nested structs
-//! run too, their keys put under the field's.
+//! `#[settings(validate = path)]` names a function,
+//! `fn(&Self) -> Result<(), Violations>`. It runs after every value has
+//! its type. It records each problem against a key with [`Violations`].
+//! The loader adds where the value came from, and reports all the
+//! problems. Validators of nested structs run too, and their keys are put
+//! under the key of the field.
 //!
 //! ```
 //! use sokkel_settings::{Settings, Violations};
@@ -633,11 +648,16 @@
 //!
 //! # Listing the settings
 //!
-//! [`Builder::explain`] lists every setting with its value (secrets
-//! masked), where the value came from, the variables that set it and its
-//! doc, then any keys a file set that no setting reads. It does not
-//! deserialize, so it works even when loading fails: print it from a
-//! `settings` subcommand.
+//! [`Builder::explain`] lists every setting with:
+//!
+//! - its value (secrets masked)
+//! - where the value came from
+//! - the variables that set it
+//! - its doc
+//!
+//! After them come any keys that a file set and that no setting reads. It
+//! does not deserialize, so it works also when the load fails. Print it
+//! from a `settings` subcommand.
 //!
 //! ```
 //! use sokkel_settings::{Secret, Settings};
@@ -679,21 +699,26 @@
 //! # Ok::<(), sokkel_settings::Error>(())
 //! ```
 //!
-//! The [`Explanation`] can also be read entry by entry, for a JSON endpoint
-//! or a table of your own.
+//! You can also read the [`Explanation`] entry by entry, for a JSON
+//! endpoint or a table of your own.
 //!
 //! # Example files
 //!
-//! The struct can write its own example files, so they never drift from
-//! the code: [`Settings::template`] (TOML), [`Settings::template_for`]
-//! (TOML or YAML) and [`Settings::env_template`] (a `.env` file). Each has
-//! every setting with its doc and the variables that set it, and shows its
-//! default, or a placeholder marked `Required.`, `Optional.` or secret;
-//! a secret's value is never written.
+//! The struct can write its own example files, so they always agree with
+//! the code:
 //!
-//! Settings are commented out with a bare `#` and explanations with `# `,
-//! as in `sshd_config`. The file loads as the defaults do, and removing the
-//! `#` before a setting gives the value it shows, ready to edit:
+//! - [`Settings::template`] writes TOML.
+//! - [`Settings::template_for`] writes TOML or YAML.
+//! - [`Settings::env_template`] writes a `.env` file.
+//!
+//! Each has every setting with its doc and the variables that set it. It
+//! shows the default of the setting, or a placeholder marked `Required.`,
+//! `Optional.` or secret. The value of a secret is never written.
+//!
+//! Settings are commented out with a bare `#`, and explanations with `# `,
+//! as in `sshd_config`. The file loads as the defaults do. If you remove
+//! the `#` before a setting, it has the value that it shows, and you can
+//! edit it:
 //!
 //! ```
 //! use sokkel_settings::{Format, Secret, Settings};
@@ -754,8 +779,8 @@
 //! assert!(Config::env_template().contains("# Also read: DATABASE_URL\n# Required.\n#APP_DATABASE__URL=\n"));
 //! ```
 //!
-//! Check the generated files into the repository and compare them in a
-//! test, so a change to the settings that forgets them fails CI:
+//! Commit the generated files to the repository and compare them in a
+//! test. Then CI fails if a change to the settings does not update them:
 //!
 //! ```no_run
 //! # use sokkel_settings::Settings;
@@ -782,10 +807,10 @@
 //!
 //! # Errors
 //!
-//! [`Error`] lists every problem at once, not only the first: each bad or
-//! missing value, or each source that could not be read. Each names the
-//! key and where the value came from: a file and line, a variable, a
-//! `.env` entry, a secret file or a provider.
+//! [`Error`] lists every problem in one report, not only the first. A
+//! problem is a bad or missing value, or a source that could not be read.
+//! Each names the key and where the value came from: a file and line, a
+//! variable, a `.env` entry, a secret file or a provider.
 //!
 //! ```
 //! # #[cfg(feature = "toml")] {
@@ -836,19 +861,19 @@
 //! ```
 //!
 //! [`Error::problems`] gives the [`Problem`]s one by one, with their keys
-//! and [`Origin`]s, for programs that report them their own way.
+//! and [`Origin`]s. It is for programs that report them in their own way.
 //!
 //! # Testing
 //!
-//! Tests should not depend on the machine's environment, nor change it.
-//! The builder takes everything a test needs instead:
+//! Tests must not depend on the environment of the machine, and must not
+//! change it. The builder takes everything that a test needs instead:
 //!
-//! - [`Builder::env_vars`] replaces the process environment with a map;
-//!   [`Builder::no_env`] with an empty one.
+//! - [`Builder::env_vars`] replaces the process environment with a map.
+//!   [`Builder::no_env`] replaces it with an empty one.
 //! - [`Builder::dotenv_contents`] gives `.env` entries as a string.
 //! - [`Builder::provider`] with a [`Value`] adds a layer, as a file would.
-//! - [`Builder::no_file`] and [`Builder::no_dotenv`] ignore the files the
-//!   struct names.
+//! - [`Builder::no_file`] and [`Builder::no_dotenv`] ignore the files that
+//!   the struct names.
 //!
 //! ```
 //! use sokkel_settings::{Origin, Problem, Settings, Source, Value};
@@ -890,10 +915,11 @@
 //!
 //! # Moving from environment-only configuration
 //!
-//! A program that reads `std::env::var` in many places can move to one
-//! struct without changing a single variable name: give each field the
-//! name it had with `env = "..."`. Later, a prefix can be introduced with
-//! the old names kept as aliases, so deployments move at their own pace.
+//! Some programs read `std::env::var` in many places. Such a program can
+//! move to one struct and keep every variable name: give each field the
+//! name that it had with `env = "..."`. Later, you can add a prefix and
+//! keep the old names as aliases. Then each deployment can change when it
+//! is ready.
 //!
 //! Before:
 //!
@@ -904,8 +930,8 @@
 //! # let _ = (port, database_url, debug);
 //! ```
 //!
-//! After, step one: the same variables, now typed, documented, listed and
-//! reported together.
+//! After step one, the variables are the same. They are now typed,
+//! documented, listed and reported together.
 //!
 //! ```
 //! use sokkel_settings::Settings;
@@ -930,8 +956,8 @@
 //! # Ok::<(), sokkel_settings::Error>(())
 //! ```
 //!
-//! Step two: a prefix for the program's own settings, the old names still
-//! read.
+//! Step two adds a prefix for the program's own settings. The old names
+//! are still read.
 //!
 //! ```
 //! use sokkel_settings::Settings;
@@ -965,8 +991,8 @@
 //!
 //! # Attributes
 //!
-//! The derive's attributes, each with an example, are documented on
-//! [`Settings`](derive@Settings). In short, on the struct:
+//! [`Settings`](derive@Settings) documents the attributes of the derive,
+//! each with an example. In short, on the struct:
 //!
 //! | `#[settings(...)]` | Meaning |
 //! |---|---|
@@ -984,23 +1010,28 @@
 //! | `default` | The type's `Default` |
 //! | `default = expr` | This value, of the field's type |
 //! | `env = "NAME"` | Variable to read instead of the derived one |
-//! | `alias = "NAME"` | A further variable; may repeat |
+//! | `alias = "NAME"` | One more variable. It can repeat |
 //! | `nested` | A struct that derives `Settings` itself |
-//! | `secret` | Mask it, when its type is not [`Secret`]; on a `nested` field, every setting in it |
+//! | `secret` | Mask it, when its type is not [`Secret`]. On a `nested` field, mask every setting in it |
 //!
-//! Serde's `rename`, `rename_all`, `default`, `skip`, `deserialize_with` and
-//! `with` are honored; `flatten` is refused at compile time.
+//! Serde's `rename`, `rename_all`, `default`, `skip`, `deserialize_with`
+//! and `with` are obeyed. `flatten` is refused at compile time.
 //!
 //! # Features
 //!
 //! `toml` (the `toml` crate's parser) and `yaml` (`saphyr`) are on by
-//! default. Without them the crate depends on serde alone, and a config
-//! file in a format that is off is refused with a message naming the
+//! default. Without them, the crate depends on serde alone. A config file
+//! in a format that is off is then refused with a message that names the
 //! feature.
 //!
-//! Not included, and possible later work: command-line arguments as a
-//! source (use a [`Provider`] meanwhile), reloading when a file changes,
-//! remote sources, JSON, more than one config file, and profiles.
+//! These are not included, and are possible later work:
+//!
+//! - command-line arguments as a source (use a [`Provider`] meanwhile)
+//! - a reload when a file changes
+//! - remote sources
+//! - JSON
+//! - more than one config file
+//! - profiles
 
 #![warn(missing_docs, clippy::pedantic)]
 #![allow(
@@ -1037,13 +1068,18 @@ pub use ser::SerializeError;
 pub use validate::{Violation, Violations};
 pub use value::{Map, Origin, Value, ValueKind};
 
-/// Derives [`Settings`](trait@Settings) for a struct with named fields that
-/// also derives serde's `Deserialize`.
+/// Derives [`Settings`](trait@Settings) for a struct with named fields
+/// that also derives serde's `Deserialize`.
 ///
-/// The derive reads the struct's doc comment, each field's name, type and
-/// doc comment, the attributes below, and the serde attributes that change
-/// names or defaults. Generic structs, tuple structs and
-/// `#[serde(flatten)]` are refused at compile time.
+/// The derive reads:
+///
+/// - the struct's doc comment
+/// - the name, type and doc comment of each field
+/// - the attributes below
+/// - the serde attributes that change names or defaults
+///
+/// Generic structs, tuple structs and `#[serde(flatten)]` are refused at
+/// compile time.
 ///
 /// ```
 /// use sokkel_settings::Settings;
@@ -1062,12 +1098,12 @@ pub use value::{Map, Origin, Value, ValueKind};
 ///
 /// # On the struct: `#[settings(...)]`
 ///
-/// Options may be combined in one attribute or spread over several.
+/// You can put options together in one attribute or in several.
 ///
 /// ## `env_prefix = "APP_"`
 ///
-/// The prefix of every derived variable name. There is none by default,
-/// so `port` reads `PORT`. [`Builder::env_prefix`] changes it at run time.
+/// The prefix of every derived variable name. There is none by default, so
+/// `port` reads `PORT`. [`Builder::env_prefix`] changes it at run time.
 ///
 /// ```
 /// # use sokkel_settings::Settings;
@@ -1084,8 +1120,8 @@ pub use value::{Map, Origin, Value, ValueKind};
 ///
 /// ## `nested_delimiter = "__"`
 ///
-/// What joins the parts of a nested key in a variable name; `__` unless
-/// set, and never empty.
+/// What joins the parts of a nested key in a variable name. It is `__`
+/// unless set, and never empty.
 ///
 /// ```
 /// # use sokkel_settings::Settings;
@@ -1108,9 +1144,10 @@ pub use value::{Map, Origin, Value, ValueKind};
 ///
 /// ## `config_env = "APP_CONFIG"`
 ///
-/// A variable that names the config file. When it is set, in the
-/// environment or failing that in `.env`, its file is read instead of
-/// `config_file`, and must exist. See [`Builder::config_env`].
+/// A variable that names the config file. It is read from the environment,
+/// or from `.env` if the environment does not set it. When it is set, its
+/// file is read instead of `config_file`, and must exist. See
+/// [`Builder::config_env`].
 ///
 /// ```
 /// # use sokkel_settings::Settings;
@@ -1133,9 +1170,9 @@ pub use value::{Map, Origin, Value, ValueKind};
 ///
 /// ## `config_file = "app.toml"`
 ///
-/// A config file read when it exists, relative to the working directory.
-/// Its extension picks the format. [`Builder::file`] makes one required,
-/// [`Builder::no_file`] ignores it.
+/// A config file that is read when it exists, relative to the working
+/// directory. Its extension picks the format. [`Builder::file`] makes a
+/// file required, and [`Builder::no_file`] ignores it.
 ///
 /// ```
 /// # use sokkel_settings::Settings;
@@ -1154,8 +1191,8 @@ pub use value::{Map, Origin, Value, ValueKind};
 ///
 /// ## `dotenv = ".env"`
 ///
-/// A `.env` file read when it exists, below the config file and the
-/// environment. [`Builder::no_dotenv`] ignores it.
+/// A `.env` file that is read when it exists, below the config file and
+/// the environment. [`Builder::no_dotenv`] ignores it.
 ///
 /// ```
 /// # use sokkel_settings::Settings;
@@ -1174,8 +1211,9 @@ pub use value::{Map, Origin, Value, ValueKind};
 ///
 /// ## `validate = path`
 ///
-/// A function `fn(&Self) -> Result<(), Violations>` run after loading, by
-/// path: a free function or an associated one. See [`Violations`].
+/// A function `fn(&Self) -> Result<(), Violations>` that runs after the
+/// load. Give its path: a free function or an associated one. See
+/// [`Violations`].
 ///
 /// ```
 /// use sokkel_settings::{Settings, Violations};
@@ -1206,9 +1244,10 @@ pub use value::{Map, Origin, Value, ValueKind};
 ///
 /// ## `default` and `default = expr`
 ///
-/// The value used when no source sets the field: the type's `Default`, or
-/// an expression of the field's type, which may call functions and name
-/// `Self`. The type must implement `Serialize`, or be a `Secret` of one.
+/// The value used when no source sets the field. It is the type's
+/// `Default`, or an expression of the field's type. The expression can
+/// call functions and name `Self`. The type must implement `Serialize`, or
+/// be a `Secret` of a type that does.
 ///
 /// ```
 /// # use sokkel_settings::Settings;
@@ -1236,7 +1275,7 @@ pub use value::{Map, Origin, Value, ValueKind};
 ///
 /// ## `env = "NAME"`
 ///
-/// The variable to read instead of the derived one; no prefix is added.
+/// The variable to read instead of the derived one. No prefix is added.
 ///
 /// ```
 /// # use sokkel_settings::Settings;
@@ -1254,8 +1293,8 @@ pub use value::{Map, Origin, Value, ValueKind};
 ///
 /// ## `alias = "NAME"`
 ///
-/// A further variable, read when the ones before it are not set. It may
-/// repeat; the first name set wins.
+/// One more variable, read when the ones before it are not set. The
+/// attribute can repeat. The first name that is set is used.
 ///
 /// ```
 /// # use sokkel_settings::Settings;
@@ -1277,8 +1316,8 @@ pub use value::{Map, Origin, Value, ValueKind};
 ///
 /// The field is a struct that derives `Settings` itself: a table in a
 /// file, and a key prefix in variable names. It takes its defaults and
-/// variable names from its own fields, so `default`, `env` and `alias` are
-/// refused beside it.
+/// variable names from its own fields. Thus `default`, `env` and `alias`
+/// are refused beside it.
 ///
 /// ```
 /// # use sokkel_settings::Settings;
@@ -1303,8 +1342,8 @@ pub use value::{Map, Origin, Value, ValueKind};
 /// ## `secret`
 ///
 /// Masks the value in listings and error messages, for a field whose type
-/// is not [`Secret`]; on a `nested` field, every setting inside. Fields of
-/// type `Secret<T>` or `Option<Secret<T>>` need no attribute.
+/// is not [`Secret`]. On a `nested` field, it masks every setting inside.
+/// Fields of type `Secret<T>` or `Option<Secret<T>>` need no attribute.
 ///
 /// ```
 /// # use sokkel_settings::Settings;
@@ -1322,10 +1361,11 @@ pub use value::{Map, Origin, Value, ValueKind};
 ///
 /// # Serde attributes
 ///
-/// `rename` and `rename_all` change a setting's key and its derived
-/// variable name alike; `default` (on the struct or a field) makes a field
-/// optional, `skip` and `skip_deserializing` leave it out, and
-/// `deserialize_with` and `with` are used as serde uses them.
+/// - `rename` and `rename_all` change the key of a setting and its derived
+///   variable name.
+/// - `default` (on the struct or a field) makes a field optional.
+/// - `skip` and `skip_deserializing` leave a field out.
+/// - `deserialize_with` and `with` work as in serde.
 ///
 /// ```
 /// # use sokkel_settings::Settings;
@@ -1349,7 +1389,7 @@ pub use sokkel_settings_derive::Settings;
 use serde::de::DeserializeOwned;
 
 /// A struct of settings. Derive it with
-/// [`#[derive(Settings)]`](derive@Settings); do not implement it by hand.
+/// [`#[derive(Settings)]`](derive@Settings). Do not implement it by hand.
 ///
 /// ```
 /// use sokkel_settings::Settings;
@@ -1371,8 +1411,8 @@ use serde::de::DeserializeOwned;
 /// # Ok::<(), sokkel_settings::Error>(())
 /// ```
 pub trait Settings: DeserializeOwned {
-    /// The description of the struct the derive generates: its fields,
-    /// docs, defaults and variable names.
+    /// The description of the struct that the derive generates: its
+    /// fields, docs, defaults and variable names.
     ///
     /// ```
     /// use sokkel_settings::Settings;
@@ -1389,8 +1429,8 @@ pub trait Settings: DeserializeOwned {
     fn schema() -> &'static Schema;
 
     /// Checks the loaded settings. The derive runs the function named with
-    /// `#[settings(validate = path)]` and the validators of nested structs;
-    /// [`Builder::load`] calls it after deserializing.
+    /// `#[settings(validate = path)]` and the validators of nested
+    /// structs. [`Builder::load`] calls it after it deserializes.
     ///
     /// ```
     /// use sokkel_settings::{Settings, Violations};
@@ -1418,7 +1458,7 @@ pub trait Settings: DeserializeOwned {
     #[doc(hidden)]
     fn __check(_checker: &mut builder::Checker<'_>, _path: &[&'static str]) {}
 
-    /// A [`Builder`] to choose the sources, then load.
+    /// A [`Builder`], to choose the sources and then load.
     ///
     /// ```
     /// use sokkel_settings::Settings;
@@ -1437,8 +1477,8 @@ pub trait Settings: DeserializeOwned {
         Builder::new()
     }
 
-    /// Loads from the sources the struct declares and the process
-    /// environment: the usual first line of `main`.
+    /// Loads from the process environment and the sources that the struct
+    /// declares. It is usually the first line of `main`.
     ///
     /// ```no_run
     /// use sokkel_settings::Settings;
@@ -1466,8 +1506,9 @@ pub trait Settings: DeserializeOwned {
     }
 
     /// An example TOML config file, the same as
-    /// [`template_for(Format::Toml)`](Self::template_for): every setting
-    /// with its doc, its variables, and its default or a placeholder.
+    /// [`template_for(Format::Toml)`](Self::template_for). It has every
+    /// setting with its doc, its variables, and its default or a
+    /// placeholder.
     ///
     /// ```
     /// use sokkel_settings::Settings;
@@ -1489,25 +1530,27 @@ pub trait Settings: DeserializeOwned {
         template::file(Self::schema(), Format::Toml)
     }
 
-    /// An example config file in TOML or YAML, written from the struct's
-    /// docs and defaults, so it never drifts from the code.
+    /// An example config file in TOML or YAML. It is written from the
+    /// struct's docs and defaults, so it always agrees with the code.
     ///
     /// Every setting is there, with its doc comment and the variables that
     /// set it (aliases included). Settings are commented out with a bare
     /// `#`, explanations with `# `:
     ///
-    /// - a setting with a default shows it, so the file loads as the
-    ///   defaults do, and removing the `#` changes nothing until the value
-    ///   is edited;
-    /// - a setting without one shows a placeholder, marked `Required.` or
-    ///   `Optional.`;
-    /// - a secret shows a placeholder, never its value or its default;
-    /// - nested structs are TOML tables or YAML nested maps. One whose field
-    ///   has a serde default is commented out whole, header included, since
-    ///   even an empty table would stop that default from applying.
+    /// - A setting with a default shows it. Thus the file loads as the
+    ///   defaults do. If you remove the `#`, nothing changes until you
+    ///   edit the value.
+    /// - A setting without a default shows a placeholder, marked
+    ///   `Required.` or `Optional.`.
+    /// - A secret shows a placeholder, never its value or its default.
+    /// - Nested structs are TOML tables or YAML nested maps. If the field
+    ///   of a nested struct has a serde default, the whole struct is
+    ///   commented out, header included. The reason is that an empty table
+    ///   would stop that default.
     ///
-    /// Writing YAML needs no cargo feature; reading it back does.
-    /// [`env_template`](Self::env_template) writes the same as a `.env` file.
+    /// You need no cargo feature to write YAML, but you need one to read
+    /// it back. [`env_template`](Self::env_template) writes the same as a
+    /// `.env` file.
     ///
     /// ```
     /// use sokkel_settings::{Format, Secret, Settings};
@@ -1569,16 +1612,19 @@ pub trait Settings: DeserializeOwned {
         template::file(Self::schema(), format)
     }
 
-    /// An example `.env` file: every variable the settings read, commented
-    /// out, with the doc of its setting. The names are the ones the
-    /// environment source reads, prefix and nested delimiter included; a
-    /// setting's further names are listed as `Also read`. Defaults and
-    /// placeholders follow the same rules as in
-    /// [`template_for`](Self::template_for), and a nested struct's
-    /// variables are grouped under its key. A default is written as the
-    /// variable's text; like any variable, it reads back only into a type
-    /// that says what it expects, not into an `#[serde(untagged)]` enum
-    /// (see [Environment variables](crate#environment-variables)).
+    /// An example `.env` file: every variable that the settings read,
+    /// commented out, with the doc of its setting. The names are the ones
+    /// that the environment source reads, prefix and nested delimiter
+    /// included. The other names of a setting are listed as `Also read`.
+    ///
+    /// Defaults and placeholders follow the same rules as in
+    /// [`template_for`](Self::template_for). The variables of a nested
+    /// struct are grouped under its key.
+    ///
+    /// A default is written as the text of the variable. Like any
+    /// variable, it reads back only into a type that says what it expects,
+    /// not into an `#[serde(untagged)]` enum (see [Environment
+    /// variables](crate#environment-variables)).
     ///
     /// ```
     /// use sokkel_settings::{Secret, Settings};

@@ -1,5 +1,5 @@
-//! The WebSocket side (feature `axum`): one connection driven from its
-//! hello to its close, through the [`Feed`] the application implements.
+//! The WebSocket side (feature `axum`): one connection from its hello to
+//! its close, through the [`Feed`] that the application implements.
 
 use std::borrow::Cow;
 use std::future::{Future, pending, ready};
@@ -15,13 +15,17 @@ use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, timeout, t
 use crate::envelope::Outgoing;
 use crate::hub::{Hub, RecvError, Subscription, Topic};
 
-/// The application's side of a live feed: who may connect, which topics
-/// they read, what is current when they connect, what to do with what
-/// they send, and how a message is written on the wire.
+/// The application's side of a live feed. It says:
 ///
-/// Only [`authenticate`](Feed::authenticate), [`topics`](Feed::topics)
-/// and [`encode`](Feed::encode) must be written; a feed that sends nothing
-/// on connecting and ignores what clients send needs no more.
+/// - who may connect, and which topics they read
+/// - what is current when they connect
+/// - what to do with what they send
+/// - how a message is written on the wire
+///
+/// You must write only [`authenticate`](Feed::authenticate),
+/// [`topics`](Feed::topics) and [`encode`](Feed::encode). This is
+/// sufficient for a feed that sends nothing when a client connects and
+/// ignores what clients send.
 ///
 /// ```
 /// use sokkel_live::socket::{Feed, Refusal};
@@ -54,36 +58,38 @@ pub trait Feed: Send + Sync + 'static {
     /// What is published to clients and sent to them.
     type Message: Clone + Send + Sync + 'static;
     /// Who is connected, as `authenticate` found: an account, a session,
-    /// its roles. Handed to every later call for this connection.
+    /// its roles. Every later call for this connection gets it.
     type Caller: Send + Sync + 'static;
 
-    /// Who is calling, from the first text message the client sends (its
-    /// hello: a token, say). `None` when no text message came within the
-    /// time allowed ([`Socket::hello_within`]) or a binary one came first.
-    /// A refusal is sent to the client and the socket closes.
+    /// Who the caller is, from the first text message that the client
+    /// sends (its hello, such as a token). `None` when no text message
+    /// came within the time allowed ([`Socket::hello_within`]), or when a
+    /// binary one came first. A refusal is sent to the client and the
+    /// socket closes.
     fn authenticate(
         &self,
         hello: Option<&str>,
     ) -> impl Future<Output = Result<Self::Caller, Refusal<Self::Message>>> + Send;
 
-    /// The topics `caller` reads, decided by the application: it is the
-    /// authorization of the feed. The connection subscribes to them before
-    /// [`snapshot`](Feed::snapshot) is called, so nothing published while
-    /// the snapshot is made is missed.
+    /// The topics that `caller` reads. The application decides them: this
+    /// is the authorization of the feed. The connection subscribes to them
+    /// before it calls [`snapshot`](Feed::snapshot). Thus it misses
+    /// nothing that is published while the snapshot is made.
     fn topics(&self, caller: &Self::Caller) -> impl Future<Output = Vec<Self::Topic>> + Send;
 
-    /// What is current for `caller`, sent to them alone, in order, before
-    /// anything published. A client that reconnects gets it again, so
-    /// nothing needs replaying. Nothing by default.
+    /// What is current for `caller`. It is sent to them alone, in order,
+    /// before anything published. A client that reconnects gets it again,
+    /// so there is no need to replay anything. Nothing by default.
     fn snapshot(&self, caller: &Self::Caller) -> impl Future<Output = Vec<Self::Message>> + Send {
         let _ = caller;
         ready(Vec::new())
     }
 
-    /// A text message `caller` sent after the hello, and what to do about
-    /// it: messages back to this client, topics to join or leave (the
-    /// application decides whether the caller may), or a close. Ignored by
-    /// default. Binary messages are always ignored.
+    /// A text message that `caller` sent after the hello, and what to do
+    /// about it. The reply has messages back to this client, topics to
+    /// join or leave, or a close. The application decides whether the
+    /// caller may join or leave. Ignored by default. Binary messages are
+    /// always ignored.
     fn receive(
         &self,
         caller: &Self::Caller,
@@ -93,25 +99,27 @@ pub trait Feed: Send + Sync + 'static {
         ready(Reply::none())
     }
 
-    /// Whether `caller` may still read the feed, asked again every
-    /// [`Socket::recheck_every`] while the connection is open (never,
-    /// unless that is set). Without it a connection keeps the caller
-    /// [`authenticate`](Feed::authenticate) found for its whole life, and
+    /// Whether `caller` may still read the feed. While the connection is
+    /// open, it is asked again every [`Socket::recheck_every`] (never,
+    /// unless that is set). Without it, a connection always keeps the
+    /// caller that [`authenticate`](Feed::authenticate) found, and
     /// outlives a sign-out or a removed role.
     ///
-    /// - `Ok(None)`, the default: unchanged.
+    /// - `Ok(None)`, the default: no change.
     /// - `Ok(Some(caller))`: the caller is replaced, and later calls get
-    ///   the new one. The topics are not asked again: a caller whose
-    ///   topics should change is refused, and reconnects.
-    /// - `Err(refusal)`: the refusal's message is sent, the socket closes
-    ///   with its close (1008 by default, as for a refused hello) and the
-    ///   connection ends with [`Ended::Revoked`].
+    ///   the new one. The topics are not asked again. If the topics of a
+    ///   caller must change, refuse the caller. The client then
+    ///   reconnects.
+    /// - `Err(refusal)`: the message of the refusal is sent, and the
+    ///   socket closes with its close (1008 by default, as for a refused
+    ///   hello). The connection ends with [`Ended::Revoked`].
     ///
-    /// A recheck runs beside the connection, not in its way: published
-    /// messages, the client's messages and pings go on while it runs. One
-    /// still running when the next is due is dropped, the caller kept,
-    /// and the next one started; a feed that would rather close on a slow
-    /// check puts its own timeout around it and refuses.
+    /// A recheck runs beside the connection and does not delay it.
+    /// Published messages, the client's messages and pings continue while
+    /// it runs. If a recheck still runs when the next is due, it is
+    /// dropped, the caller is kept, and the next one starts. If a feed
+    /// must close on a slow check, it must put its own timeout around the
+    /// check and refuse.
     ///
     /// ```
     /// use std::collections::HashSet;
@@ -164,13 +172,13 @@ pub trait Feed: Send + Sync + 'static {
     }
 
     /// The text frame for a message, published or sent to this client
-    /// alone; `None` skips it. [`Outgoing::to_json`] writes the crate's
+    /// alone. `None` skips it. [`Outgoing::to_json`] writes the crate's
     /// [envelope](crate::Envelope).
     fn encode(&self, out: Outgoing<'_, Self::Topic, Self::Message>) -> Option<String>;
 }
 
-/// A WebSocket close: its code and a short reason (at most 123 bytes; a
-/// longer one is cut).
+/// A WebSocket close: its code and a short reason. The reason has at most
+/// 123 bytes, and a longer one is cut.
 ///
 /// ```
 /// use sokkel_live::socket::Close;
@@ -181,8 +189,8 @@ pub trait Feed: Send + Sync + 'static {
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Close {
-    /// The close code: 1000 to 1015 are the protocol's (RFC 6455), 4000 to
-    /// 4999 are for applications.
+    /// The close code. 1000 to 1015 are for the protocol (RFC 6455). 4000
+    /// to 4999 are for applications.
     pub code: u16,
     /// Why, for people and logs.
     pub reason: Cow<'static, str>,
@@ -193,12 +201,12 @@ impl Close {
     pub const NORMAL: Close = Close::fixed(1000, "");
     /// 1001: the server is shutting down (the hub was closed).
     pub const CLOSING: Close = Close::fixed(1001, "closing");
-    /// 1001: the client answered no ping for two intervals, so it is taken
-    /// to be gone.
+    /// 1001: the client answered no ping for two intervals, so it is
+    /// considered gone.
     pub const SILENT: Close = Close::fixed(1001, "silent");
     /// 1008: the hello was refused. The default of [`Refusal::new`].
     pub const UNAUTHORIZED: Close = Close::fixed(1008, "unauthorized");
-    /// 1013: the client fell behind and messages were dropped; reconnect
+    /// 1013: the client fell behind and messages were dropped. Reconnect
     /// for what is current. See [`Behind`].
     pub const BEHIND: Close = Close::fixed(1013, "behind");
 
@@ -234,8 +242,8 @@ impl Close {
     }
 }
 
-/// Why a hello was refused, or a caller on a [recheck](Feed::recheck):
-/// an optional message for the client, sent before the close, and the
+/// Why a hello, or a caller on a [recheck](Feed::recheck), was refused. It
+/// has an optional message for the client, sent before the close, and the
 /// close.
 ///
 /// ```
@@ -254,7 +262,8 @@ pub struct Refusal<M> {
 }
 
 impl<M> Refusal<M> {
-    /// A refusal with no message, closing with [`Close::UNAUTHORIZED`].
+    /// A refusal with no message, which closes with
+    /// [`Close::UNAUTHORIZED`].
     ///
     /// ```
     /// let r = sokkel_live::socket::Refusal::<()>::new();
@@ -267,7 +276,7 @@ impl<M> Refusal<M> {
         }
     }
 
-    /// Send `message` before closing.
+    /// Sends `message` before the close.
     ///
     /// ```
     /// let r = sokkel_live::socket::Refusal::new().with_message(42);
@@ -278,7 +287,7 @@ impl<M> Refusal<M> {
         self
     }
 
-    /// Close with `close` instead.
+    /// Closes with `close` instead.
     ///
     /// ```
     /// use sokkel_live::socket::{Close, Refusal};
@@ -297,9 +306,9 @@ impl<M> Default for Refusal<M> {
     }
 }
 
-/// What to do about a message a client sent ([`Feed::receive`]): messages
-/// back to it, topics to join and leave, and whether to close. Applied in
-/// that order.
+/// What to do about a message that a client sent ([`Feed::receive`]):
+/// messages back to it, topics to join and leave, and whether to close.
+/// They are applied in that order.
 ///
 /// ```
 /// use sokkel_live::socket::Reply;
@@ -334,7 +343,7 @@ impl<T, M> Reply<T, M> {
         }
     }
 
-    /// Send `message` to this client alone.
+    /// Sends `message` to this client alone.
     ///
     /// ```
     /// let _ = sokkel_live::socket::Reply::<u8, &str>::none().send("noted");
@@ -344,8 +353,8 @@ impl<T, M> Reply<T, M> {
         self
     }
 
-    /// Subscribe this connection to `topic` as well. The application has
-    /// decided the caller may read it.
+    /// Also subscribes this connection to `topic`. The application must
+    /// first decide that the caller may read it.
     ///
     /// ```
     /// let _ = sokkel_live::socket::Reply::<&str, ()>::none().join("news");
@@ -355,7 +364,7 @@ impl<T, M> Reply<T, M> {
         self
     }
 
-    /// Unsubscribe this connection from `topic`.
+    /// Unsubscribes this connection from `topic`.
     ///
     /// ```
     /// let _ = sokkel_live::socket::Reply::<&str, ()>::none().leave("news");
@@ -365,7 +374,7 @@ impl<T, M> Reply<T, M> {
         self
     }
 
-    /// Close the connection, after sending what the reply sends.
+    /// Closes the connection, after it sends what the reply sends.
     ///
     /// ```
     /// use sokkel_live::socket::{Close, Reply};
@@ -383,8 +392,8 @@ impl<T, M> Default for Reply<T, M> {
     }
 }
 
-/// What a connection does when its client falls behind: when its buffer
-/// in the hub filled up and the oldest messages were dropped
+/// What a connection does when its client falls behind. The client's
+/// buffer in the hub was then full, and the oldest messages were dropped
 /// ([`RecvError::Missed`]).
 ///
 /// ```
@@ -392,15 +401,16 @@ impl<T, M> Default for Reply<T, M> {
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Behind {
-    /// Close with [`Close::BEHIND`] (1013), the default. A client that
-    /// keeps its state from a snapshot and the changes after it cannot
-    /// repair a gap, and would show a wrong state without knowing; closed,
-    /// it reconnects and gets what is current.
+    /// Close with [`Close::BEHIND`] (1013), the default. Some clients keep
+    /// their state from a snapshot and the changes after it. Such a client
+    /// cannot repair a gap, and would show a wrong state and not know it.
+    /// When it is closed, it reconnects and gets what is current.
     #[default]
     Close,
-    /// Carry on with the messages still held, the gap unmended. For feeds
-    /// where each message stands alone (the latest price, a position), or
-    /// clients that refresh by other means.
+    /// Continue with the messages still held, and do not repair the gap.
+    /// It is for feeds where each message is complete by itself (the
+    /// latest price, a position). It is also for clients that refresh by
+    /// other means.
     Skip,
 }
 
@@ -426,8 +436,8 @@ pub enum Ended {
     },
     /// The client answered no ping for two intervals.
     Silent,
-    /// A write did not finish in time ([`Socket::write_within`]): the
-    /// client stopped reading and its connection is full.
+    /// A write did not finish in time ([`Socket::write_within`]). The
+    /// client stopped reading, and its connection is full.
     Stalled,
     /// The hub was closed.
     HubClosed,
@@ -436,35 +446,40 @@ pub enum Ended {
 }
 
 /// One WebSocket connection to a feed: the hello, the snapshot, then what
-/// is published on the caller's topics until either side closes.
+/// is published on the caller's topics until one side closes.
 ///
 /// In order, a connection:
 ///
-/// 1. waits for the client's first text message, for 10 seconds by
-///    default ([`hello_within`](Socket::hello_within)), and hands it to
-///    [`Feed::authenticate`]; a [`Refusal`] sends its message, closes with
-///    its code (1008 by default) and ends;
-/// 2. subscribes to [`Feed::topics`] in the hub;
+/// 1. waits for the client's first text message, for 10 seconds by default
+///    ([`hello_within`](Socket::hello_within)), and gives it to
+///    [`Feed::authenticate`]. A [`Refusal`] sends its message, closes with
+///    its code (1008 by default) and ends the connection.
+/// 2. subscribes to [`Feed::topics`] in the hub.
 /// 3. sends [`Feed::snapshot`], each message encoded as
-///    [`Outgoing::Direct`];
-/// 4. then sends each message published on its topics
-///    ([`Outgoing::Published`]), hands each text message the client sends
-///    to [`Feed::receive`] and applies its [`Reply`], pings the client
-///    every 30 seconds by default ([`ping_every`](Socket::ping_every)),
-///    and closes with [`Close::SILENT`] when two intervals pass without a
-///    word from it (browsers answer pings on their own);
-/// 5. closes with [`Close::BEHIND`] when the client falls behind (or
-///    carries on, with [`Behind::Skip`]), and with [`Close::CLOSING`] when
-///    the hub closes;
-/// 6. with [`recheck_every`](Socket::recheck_every) set, asks
-///    [`Feed::recheck`] on that timer whether the caller may still read,
-///    beside the rest, and closes as for a refused hello when not.
+///    [`Outgoing::Direct`].
+/// 4. sends each message published on its topics
+///    ([`Outgoing::Published`]).
+///
+/// While it is open, a connection also does this:
+///
+/// - It gives each text message that the client sends to
+///   [`Feed::receive`], and applies its [`Reply`].
+/// - It pings the client every 30 seconds by default
+///   ([`ping_every`](Socket::ping_every)). It closes with
+///   [`Close::SILENT`] when nothing comes from the client for two
+///   intervals. Browsers answer pings by themselves.
+/// - It closes with [`Close::BEHIND`] when the client falls behind, or
+///   continues, with [`Behind::Skip`].
+/// - It closes with [`Close::CLOSING`] when the hub closes.
+/// - If [`recheck_every`](Socket::recheck_every) is set, it asks
+///   [`Feed::recheck`] on that timer whether the caller may still read. If
+///   not, it closes as for a refused hello.
 ///
 /// Every write has a deadline, 10 seconds by default
-/// ([`write_within`](Socket::write_within)): a client that stops reading
-/// fills its connection and would hold a write, and with it the heartbeat
-/// and the subscription, forever. A write that misses it drops the
-/// connection ([`Ended::Stalled`]).
+/// ([`write_within`](Socket::write_within)). A client that stops reading
+/// fills its connection. Without a deadline, it would hold a write, the
+/// heartbeat and the subscription forever. A write that misses the
+/// deadline drops the connection ([`Ended::Stalled`]).
 ///
 /// ```no_run
 /// use axum::{Router, extract::{State, WebSocketUpgrade}, response::Response, routing::get};
@@ -515,10 +530,13 @@ pub struct Socket<F: Feed> {
 const MAX_MESSAGE: usize = 64 * 1024;
 
 impl<F: Feed> Socket<F> {
-    /// A connection to `feed`, receiving from `hub`, with the defaults: 10
-    /// seconds for the hello and for each write, a ping every 30 seconds,
-    /// and a client that falls behind closed. The caller is not rechecked.
-    /// A message from the client can have 64 KiB at most.
+    /// A connection to `feed` that receives from `hub`, with the defaults:
+    ///
+    /// - 10 seconds for the hello and for each write
+    /// - a ping every 30 seconds
+    /// - a client that falls behind is closed
+    /// - the caller is not rechecked
+    /// - a message from the client can have 64 KiB at most
     ///
     /// ```
     /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
@@ -564,8 +582,8 @@ impl<F: Feed> Socket<F> {
         self
     }
 
-    /// How long a write to the client may take before the connection is
-    /// dropped as stalled ([`Ended::Stalled`]).
+    /// How long a write to the client can take. After that, the connection
+    /// is dropped as stalled ([`Ended::Stalled`]).
     ///
     /// ```
     /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
@@ -584,8 +602,8 @@ impl<F: Feed> Socket<F> {
         self
     }
 
-    /// How often to ping the client; `None` for never, and then a silent
-    /// client is never closed for it.
+    /// How often to ping the client. With `None`, it never pings, and
+    /// never closes a silent client.
     ///
     /// ```
     /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
@@ -605,10 +623,12 @@ impl<F: Feed> Socket<F> {
     }
 
     /// How often to ask [`Feed::recheck`] whether the caller may still
-    /// read; `None`, the default, for never. The first recheck comes one
-    /// interval after the connection opens. A recheck runs beside the
-    /// connection, so a slow one holds up nothing; one still running when
-    /// the next is due is dropped, the caller kept, and the next started.
+    /// read. With `None`, the default, it never asks. The first recheck
+    /// comes one interval after the connection opens.
+    ///
+    /// A recheck runs beside the connection, so a slow one delays nothing.
+    /// If one still runs when the next is due, it is dropped, the caller
+    /// is kept, and the next one starts.
     ///
     /// ```
     /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
@@ -627,7 +647,7 @@ impl<F: Feed> Socket<F> {
         self
     }
 
-    /// What to do when the client falls behind; see [`Behind`].
+    /// What to do when the client falls behind. See [`Behind`].
     ///
     /// ```
     /// # use sokkel_live::{Hub, Outgoing, socket::{Behind, Feed, Refusal, Socket}};
@@ -670,9 +690,10 @@ impl<F: Feed> Socket<F> {
         self
     }
 
-    /// Answer a WebSocket upgrade request, then [`serve`](Socket::serve)
-    /// the socket. The usual end of an axum handler. It sets
-    /// [`max_message`](Socket::max_message) on the connection.
+    /// Answers a WebSocket upgrade request, then runs
+    /// [`serve`](Socket::serve) on the socket. It is usually the last call
+    /// of an axum handler. It sets [`max_message`](Socket::max_message) on
+    /// the connection.
     ///
     /// ```
     /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
@@ -698,9 +719,9 @@ impl<F: Feed> Socket<F> {
             })
     }
 
-    /// Drive an upgraded socket until it ends, and say why. For a handler
-    /// that wants to log or count how connections end; otherwise use
-    /// [`upgrade`](Socket::upgrade).
+    /// Runs an upgraded socket until it ends, and says why it ended. It is
+    /// for a handler that logs or counts how connections end. If you do
+    /// not need that, use [`upgrade`](Socket::upgrade).
     ///
     /// The handler does the upgrade, so [`max_message`](Socket::max_message)
     /// does not apply. Set the limits of the connection on the

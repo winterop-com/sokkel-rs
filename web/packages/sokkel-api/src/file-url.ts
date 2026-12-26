@@ -9,19 +9,28 @@ import type { Client } from 'openapi-fetch'
 import { type FetchResult, unwrap } from './client'
 import type { Problem, UNKNOWN_CODE } from './problems'
 
-/** A file as `useFileUrl` gives it: an object URL for `<img src>`, and where its fetch stands. */
+/** A file as `useFileUrl` gives it: an object URL for `<img src>`, and the state of its fetch. */
 export interface FileUrl {
-    /** The file's object URL once it has come; null while loading, after a failure, and with no file. */
+    /**
+     * The file's object URL after it is fetched. Null while it loads, after a failure, and with no
+     * file.
+     */
     url: string | null
     /** Whether the file is being fetched. */
     loading: boolean
-    /** Why the file could not be had: a `ProblemError` when the server refused, or the fetch's own error. */
+    /**
+     * Why the file is not available: a `ProblemError` when the server refused, or the fetch's own
+     * error.
+     */
     error: Error | null
 }
 
 /** How `useFileUrl` reads a failure. */
 export interface FileUrlOptions {
-    /** The words a refusal's `ProblemError` carries, as for `unwrap`; the problem's `detail` otherwise. */
+    /**
+     * The words of a refusal's `ProblemError`, as for `unwrap`. Without it, they are the problem's
+     * `detail`.
+     */
     message?: (problem: Problem<string | typeof UNKNOWN_CODE>) => string
 }
 

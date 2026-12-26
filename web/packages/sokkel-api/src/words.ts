@@ -10,9 +10,9 @@
 export type Messages = Readonly<Record<string, string>>
 
 /**
- * One catalog: for each language it has, a function that fetches its words, usually a dynamic
- * `import()` of a JSON file so each language is its own chunk. The import's module or the words
- * themselves both do.
+ * One catalog. For each language that it has, there is a function that fetches its words. This is
+ * usually a dynamic `import()` of a JSON file, so that each language is its own chunk. The function
+ * can give the import's module or the words themselves.
  */
 export type Catalog<Language extends string> = Readonly<Partial<Record<Language, () => Promise<Messages | { default: Messages }>>>>
 
@@ -21,12 +21,12 @@ function isModule(value: Messages | { default: Messages }): value is { default: 
 }
 
 /**
- * The words of `catalogs` in `language`, merged, a later catalog's word winning over an earlier
- * one's; undefined when no catalog has the language, as for the one the parts speak by default.
- * The catalogs are fetched at once, side by side.
+ * The words of `catalogs` in `language`, merged. If two catalogs have the same word, the later
+ * one's is used. The result is undefined when no catalog has the language, such as the one that the
+ * parts speak by default. The catalogs are fetched at the same time.
  *
- * Imports in the catalogs are written out in full, one per language: a bundler splits only an
- * import it can read.
+ * Write the imports in the catalogs in full, one per language. A bundler splits only an import that
+ * it can read.
  *
  * @example
  * ```ts

@@ -4,11 +4,11 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer};
 
-/// A setting that must not leak into logs: `Debug` and `Display` print
-/// `[redacted]`, and the value comes out only through [`Secret::expose`].
+/// A setting that must not get into logs. `Debug` and `Display` print
+/// `[redacted]`, and only [`Secret::expose`] gives the value.
 ///
-/// It deserializes like the type it wraps. It does not implement
-/// `Serialize`, so serializing a settings struct cannot write the value out
+/// It deserializes like the type that it wraps. It does not implement
+/// `Serialize`, so a serialized settings struct cannot contain the value
 /// by accident. Fields of this type are also masked in the
 /// [`Explanation`](crate::Explanation) and in error messages.
 ///
@@ -21,8 +21,8 @@ use serde::{Deserialize, Deserializer};
 /// assert_eq!(password.expose(), "hunter2");
 /// ```
 ///
-/// As a setting, it loads from any source like the type it wraps, and stays
-/// masked in listings and errors:
+/// As a setting, it loads from any source like the type that it wraps. It
+/// stays masked in listings and errors:
 ///
 /// ```
 /// use sokkel_settings::{Secret, Settings};
@@ -69,7 +69,8 @@ impl<T> Secret<T> {
         Self(value)
     }
 
-    /// The value. Name the call site well: this is where it can leak.
+    /// The value. It can leak from the place where you call this, so name
+    /// that place well.
     ///
     /// ```
     /// use sokkel_settings::Secret;

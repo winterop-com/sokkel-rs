@@ -9,21 +9,21 @@ use std::time::Duration;
 pub enum Error {
     /// There is no such plugin.
     Unknown(String),
-    /// It is there and not enabled.
+    /// The plugin is there, but is not enabled.
     NotEnabled(String),
-    /// It is not declared, or not something this plugin does.
+    /// The method is not declared, or is not something that this plugin does.
     Refused(String),
     /// Nobody waits for the answer any more.
     Cancelled,
-    /// It took longer than it may.
+    /// The answer took longer than the limit.
     TimedOut(Duration),
     /// Its program does not start.
     NotStarted(String),
-    /// Its program ended, or was ended for what it printed.
+    /// Its program ended, or the host ended it because of what it printed.
     Ended(String),
-    /// What it printed is not what was asked for.
+    /// The host cannot read what it printed as the answer.
     Unreadable(String),
-    /// It answered that it could not.
+    /// It answered that it could not do what was asked.
     Failed(String),
 }
 

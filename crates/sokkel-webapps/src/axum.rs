@@ -25,8 +25,8 @@ impl<B> tower::Service<http::Request<B>> for WebApps {
 }
 
 impl WebApps {
-    /// A `Router` answering every request with these apps: merge it into
-    /// one that has no fallback of its own, or hand the apps to
+    /// A `Router` that answers every request with these apps. Merge it
+    /// into one that has no fallback of its own, or give the apps to
     /// `Router::fallback_service` directly.
     ///
     /// ```

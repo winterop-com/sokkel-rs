@@ -47,14 +47,14 @@ pub struct Balance<A> {
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatementLine<K> {
-    /// The entry the posting is part of.
+    /// The entry that the posting is part of.
     pub entry: EntryId,
     /// What moved the money.
     pub kind: K,
     /// When it moved.
     pub time: DateTime<Utc>,
-    /// What moved into the account; negative, out of it. An entry with
-    /// several postings on the account has a line for each.
+    /// What moved into the account. A negative amount moved out of it. An
+    /// entry with several postings on the account has a line for each.
     pub amount: Money,
     /// The account's balance after this line.
     pub balance: Money,
@@ -65,10 +65,11 @@ pub struct StatementLine<K> {
 /// An account's postings in one currency over a span of time, with the
 /// balance before, after each, and at the end.
 ///
-/// The span is half open: from its start, up to and not including its
-/// end, so consecutive statements (one per month) neither miss nor repeat
-/// a posting. Lines are in the order the money moved; postings at the
-/// same time are ordered by entry id, then by their place in the entry.
+/// The span is half open: from its start, up to and not including its end.
+/// Thus consecutive statements (one per month) do not miss or repeat a
+/// posting. Lines are in the order in which the money moved. Postings at
+/// the same time are ordered by entry id, then by their place in the
+/// entry.
 ///
 /// ```
 /// use chrono::{TimeZone, Utc};
@@ -97,13 +98,13 @@ pub struct Statement<A, K> {
     pub opening: Money,
     /// The postings in the span, each with the balance after it.
     pub lines: Vec<StatementLine<K>>,
-    /// The balance at the end of the span: the opening balance and every
+    /// The balance at the end of the span: the opening balance plus every
     /// line.
     pub closing: Money,
 }
 
 impl<A, K> Statement<A, K> {
-    /// How much the balance changed over the span: closing less opening;
+    /// How much the balance changed over the span: closing less opening.
     /// `None` if that is past what `i64` holds.
     ///
     /// ```

@@ -5,20 +5,20 @@ use std::fmt;
 use rand::RngExt;
 use subtle::ConstantTimeEq;
 
-/// The one-time code that claiming a fresh installation needs.
+/// The one-time code that a claim of a fresh installation needs.
 ///
-/// A fresh installation has no accounts, so no one can be asked to sign
-/// in before making the first administrator. Whoever finishes setup first
-/// would get it, which is safe on a laptop but not on a server reachable
-/// from the internet. So the server makes a code at start-up (or takes one
-/// from its settings), prints it where only its operator can read it, such
-/// as its log, and claiming needs it.
+/// A fresh installation has no accounts, so no person can sign in to make
+/// the first administrator. The first person to finish setup would get
+/// that account. This is safe on a laptop, but not on a server that the
+/// internet can reach. Thus the server makes a code at start-up, or takes
+/// one from its settings. It prints the code where only its operator can
+/// read it, such as its log. A claim needs the code.
 ///
 /// Typed codes are compared without case, spaces or dashes
 /// (`k7qm 2xpa 9trd` is `K7QM-2XPA-9TRD`), and in constant time. Its
-/// `Debug` does not show it; [`as_str`](SetupCode::as_str) is for printing
-/// it on purpose. Pair it with a [`Lockout`](crate::Lockout) on one key, so
-/// it cannot be guessed.
+/// `Debug` does not show the code. Use [`as_str`](SetupCode::as_str) to
+/// print it on purpose. Use it with a [`Lockout`](crate::Lockout) on one
+/// key, so that nobody can guess it.
 ///
 /// ```
 /// use sokkel_accounts::SetupCode;
@@ -37,7 +37,7 @@ impl SetupCode {
     /// `I`, which are mistaken for each other.
     const ALPHABET: &'static [u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-    /// A code as given, such as from the settings, trimmed.
+    /// A code as given, trimmed. It can come from the settings.
     ///
     /// ```
     /// use sokkel_accounts::SetupCode;
@@ -48,8 +48,8 @@ impl SetupCode {
         SetupCode(code.trim().to_owned())
     }
 
-    /// A random code of three groups of four, such as `K7QM-2XPA-9TRD`:
-    /// 60 bits from the operating system's randomness, through a
+    /// A random code of three groups of four, such as `K7QM-2XPA-9TRD`. It
+    /// has 60 bits from the operating system's randomness, through a
     /// cryptographic generator.
     ///
     /// ```
@@ -86,9 +86,9 @@ impl SetupCode {
         &self.0
     }
 
-    /// Whether `typed` is this code, ignoring case and everything but
-    /// letters and digits. Compared in constant time, so how long the
-    /// answer takes says nothing about how much of a guess was right.
+    /// Whether `typed` is this code. It ignores case and everything but
+    /// letters and digits. The comparison is in constant time. Thus the
+    /// time of the answer does not tell how much of a guess was right.
     ///
     /// ```
     /// use sokkel_accounts::SetupCode;
@@ -107,8 +107,8 @@ impl SetupCode {
 
     /// The code as it is compared: upper case, letters and digits only.
     /// Keep the hash of this (a [`TokenHash`](crate::TokenHash)) to find a
-    /// code someone types among many, such as one-time codes that pair a
-    /// device, without keeping the codes themselves.
+    /// typed code among many, such as one-time codes that pair a device.
+    /// You then do not keep the codes themselves.
     ///
     /// ```
     /// use sokkel_accounts::{SetupCode, TokenHash};

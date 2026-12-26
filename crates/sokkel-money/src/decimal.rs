@@ -16,8 +16,8 @@ use crate::{Currency, Money};
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParseAmountError {
-    /// Not digits with at most one `.` and a leading `-`: empty, a comma,
-    /// a space, a currency symbol.
+    /// The text is not digits with at most one `.` and a leading `-`. It
+    /// is empty, or has a comma, a space or a currency symbol.
     NotANumber,
     /// More decimals than the currency has minor units for.
     TooManyDecimals {
@@ -49,8 +49,9 @@ impl std::error::Error for ParseAmountError {}
 
 impl Money {
     /// The amount in major units with exactly the currency's decimals and
-    /// no code: "129.00" for 12 900 NOK, "85000" for 85 000 VND, "-0.005"
-    /// for -5 KWD. A form field's value, or the number part of a message.
+    /// no code. It is "129.00" for 12 900 NOK, "85000" for 85 000 VND, and
+    /// "-0.005" for -5 KWD. Use it for the value of a form field, or the
+    /// number part of a message.
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};
@@ -76,10 +77,11 @@ impl Money {
         )
     }
 
-    /// The amount `text` writes in major units of `currency`, such as
-    /// "129.5" or "-3": digits, a leading `-` if negative, and a `.` before
-    /// at most as many decimals as the currency has. Nothing is rounded: an
-    /// amount the currency cannot hold is refused.
+    /// The amount that `text` writes in major units of `currency`, such as
+    /// "129.5" or "-3". The text is digits, with a leading `-` if
+    /// negative. After a `.` it has at most as many decimals as the
+    /// currency. Nothing is rounded: an amount that the currency cannot
+    /// hold is refused.
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};

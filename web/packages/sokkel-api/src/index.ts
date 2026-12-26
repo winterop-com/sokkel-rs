@@ -1,7 +1,12 @@
 /**
- * The client half of a sokkel server's API, for apps on sokkel-ui: a typed fetch client, problem+json
- * errors, the signed-in session, the live feed, the reader's language and sokkel-ui's word catalogs,
- * money in minor units, and telemetry from the browser. React hooks are in `@winterop-com/sokkel-api/react`.
+ * The client half of a sokkel server's API, for apps on sokkel-ui. React hooks are in
+ * `@winterop-com/sokkel-api/react`. This entry has:
+ *
+ * - a typed fetch client, and problem+json errors
+ * - the signed-in session, and the live feed
+ * - the reader's language, and sokkel-ui's word catalogs
+ * - money in minor units
+ * - telemetry from the browser
  *
  * @module
  */

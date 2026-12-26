@@ -13,13 +13,13 @@
  */
 import type { Middleware } from 'openapi-fetch'
 
-/** An attribute's value, as OpenTelemetry allows one. */
+/** An attribute's value, of a type that OpenTelemetry allows. */
 export type AttributeValue = string | number | boolean
 
 /** Attributes by name, such as `{ 'http.request.method': 'GET' }`. */
 export type Attributes = Record<string, AttributeValue>
 
-/** Where a span sits in its trace: the trace's id and its own, as lowercase hex. */
+/** The place of a span in its trace: the trace's id and its own, as lowercase hex. */
 export interface SpanContext {
     /** 32 hex digits, the same for every span of the trace. */
     traceId: string
@@ -32,21 +32,27 @@ export interface SpanContext {
 /** What a span is, as OpenTelemetry numbers it. */
 export const SpanKind = { internal: 1, server: 2, client: 3 } as const
 
-/** A span begun and not yet ended. */
+/** A span that started and did not end yet. */
 export interface ActiveSpan {
     /** Its place in the trace, for a `traceparent` or a child span. */
     readonly context: SpanContext
-    /** Set an attribute, replacing one of the same name. */
+    /** Set an attribute. It replaces one of the same name. */
     setAttribute(name: string, value: AttributeValue): void
-    /** Record `error` on it as an `exception` event, and mark it failed. */
+    /** Record `error` on the span as an `exception` event, and mark the span as failed. */
     recordError(error: unknown): void
-    /** End it now: failed if an error was recorded or `failed` says so, else ok. Only the first call counts. */
+    /**
+     * End the span now. It is failed if an error was recorded or `failed` says so. If not, it is
+     * ok. Only the first call counts.
+     */
     end(failed?: boolean): void
 }
 
 /** How {@link createTracer} sends and describes what it records. */
 export interface TracerOptions {
-    /** Where to send the spans, an OTLP/HTTP traces endpoint taking JSON; none (the default) records nothing. */
+    /**
+     * Where to send the spans: an OTLP/HTTP traces endpoint that takes JSON. With none (the
+     * default), nothing is recorded.
+     */
     url?: string | null
     /** The app's name, sent as `service.name`. */
     service: string
@@ -54,31 +60,41 @@ export interface TracerOptions {
     version?: string
     /** More attributes of the app, sent with every span, such as `{ 'deployment.environment.name': 'staging' }`. */
     attributes?: Attributes
-    /** The share of traces recorded, from 0 to 1; all of them by default. */
+    /** The share of traces that are recorded, from 0 to 1. The default is all of them. */
     sample?: number
-    /** Milliseconds between sends while spans wait; 5000 by default. */
+    /** Milliseconds between sends while spans wait. The default is 5000. */
     every?: number
-    /** Sends one batch's JSON; a `fetch` with `keepalive`, so a batch sent as the page closes still goes, by default. */
+    /**
+     * Sends one batch's JSON. The default is a `fetch` with `keepalive`, so that a batch sent as
+     * the page closes still goes.
+     */
     send?: (url: string, body: string) => void
 }
 
 /** Records spans and sends them in batches. */
 export interface Tracer {
-    /** Whether it records anything: false when given nowhere to send. */
+    /** Whether it records anything. False when it has nowhere to send. */
     readonly enabled: boolean
-    /** Begin a span, a child of `parent`, else of the interaction under way ({@link Tracer.run}), else a new trace. */
+    /**
+     * Start a span. It is a child of `parent`, or else of the interaction in progress
+     * ({@link Tracer.run}). If there is none, it starts a new trace.
+     */
     start(name: string, options?: { kind?: number; attributes?: Attributes; parent?: SpanContext }): ActiveSpan
     /**
-     * Run `work` as an interaction named `name` (a tap, a submit): its span is the parent of the API
-     * calls made until `work` settles, so they and the server's work for them are one trace. Browsers
-     * have no async context, so two interactions at once share the later one's span.
+     * Run `work` as an interaction named `name` (a tap, a submit). Its span is the parent of the
+     * API calls made until `work` settles. Thus they and the server's work for them are one trace.
+     * Browsers have no async context, so two interactions at the same time share the span of the
+     * later one.
      */
     run<T>(name: string, work: () => Promise<T> | T, attributes?: Attributes): Promise<T>
     /** Record the page's load, from the browser's navigation timing, once it has loaded. */
     pageLoad(): void
-    /** Record each uncaught error and unhandled rejection on `target` (the window by default); returns what stops it. */
+    /**
+     * Record each uncaught error and unhandled rejection on `target` (the window by default).
+     * Returns a function that stops it.
+     */
     watchErrors(target?: EventTarget): () => void
-    /** Send what waits now. */
+    /** Send now what waits. */
     flush(): void
 }
 
@@ -161,7 +177,7 @@ const noSpan: ActiveSpan = {
 }
 
 /**
- * A tracer sending to `options.url`, or one that records nothing when it is unset.
+ * A tracer that sends to `options.url`, or one that records nothing when it is unset.
  *
  * @example
  * ```ts
@@ -324,9 +340,9 @@ export function createTracer(options: TracerOptions): Tracer {
 }
 
 /**
- * The middleware that records each API call as a client span and sends its `traceparent`, for an
- * app that builds its own openapi-fetch client. {@link createApiClient} adds it when given a tracer.
- * A tracer that records nothing adds no header.
+ * The middleware that records each API call as a client span and sends its `traceparent`. It is for
+ * an app that builds its own openapi-fetch client. {@link createApiClient} adds it when a tracer is
+ * given. A tracer that records nothing adds no header.
  */
 export function traceMiddleware(tracer: Tracer): Middleware {
     const spans = new Map<string, ActiveSpan>()

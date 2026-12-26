@@ -1,17 +1,21 @@
 //! The signed-in account as an axum extractor (the `axum` feature), the
-//! session cookie, and the guard against requests another site causes.
+//! session cookie, and the guard against requests that another site
+//! causes.
 //!
 //! A handler that takes [`SignedIn`] runs only for a request with a live
-//! session: its token read from `Authorization: Bearer <token>`, or from a
-//! cookie, and looked up by the server state's [`Authenticator`]; or, with
-//! the `access-tokens` feature, a signed access token as the bearer token,
-//! checked by the state's verifier without storage. Any
-//! other request is answered `401 unauthorized` as a
-//! [`Problem`]. [`SessionCookie`] says which cookie a request's session is
-//! in and makes the headers that set and end it; [`CrossSiteGuard`] is the
-//! layer a server whose session rides on a cookie puts in front. See the
-//! [crate guide](crate#axum) and
-//! [cookies and cross-site requests](crate#cookies-and-cross-site-requests).
+//! session. The token comes from `Authorization: Bearer <token>` or from a
+//! cookie, and the server state's [`Authenticator`] looks it up. With the
+//! `access-tokens` feature, the bearer token can also be a signed access
+//! token. The state's verifier checks it without storage. Any other
+//! request is answered `401 unauthorized` as a [`Problem`].
+//!
+//! - [`SessionCookie`] says which cookie has the session of a request, and
+//!   makes the headers that set and end it.
+//! - [`CrossSiteGuard`] is a layer. A server that keeps its session in a
+//!   cookie must put it in front.
+//!
+//! See the [crate guide](crate#axum) and [cookies and cross-site
+//! requests](crate#cookies-and-cross-site-requests).
 
 mod cookie;
 #[cfg(feature = "access-tokens")]
@@ -35,20 +39,23 @@ use sokkel_problems::Problem;
 
 use crate::SessionToken;
 
-/// What turns a session token into the account behind it: implemented by
-/// the server's state, so [`SignedIn`] can extract it.
+/// What turns a session token into its account. The server's state
+/// implements it, so that [`SignedIn`] can extract the account.
 ///
 /// A state takes sessions, access tokens (the `access-tokens` feature), or
-/// both: [`authenticate`](Authenticator::authenticate) looks a session up,
-/// and `access_token`, which takes none by default, checks a signed
-/// access token without storage. A service that
-/// keeps no sessions answers `Ok(None)` from `authenticate`; see the
-/// [crate guide](crate#access-tokens).
+/// both:
+///
+/// - [`authenticate`](Authenticator::authenticate) looks up a session. A
+///   service that keeps no sessions answers `Ok(None)`.
+/// - `access_token` checks a signed access token without storage. By
+///   default it takes none.
+///
+/// See the [crate guide](crate#access-tokens).
 ///
 /// With the `postgres` feature,
-/// [`postgres::Accounts`](crate::postgres::Accounts) implements it, so a
-/// router whose state is the accounts needs nothing more. A state with more
-/// in it implements it by handing the token on:
+/// [`postgres::Accounts`](crate::postgres::Accounts) implements it. Thus a
+/// router whose state is the accounts needs nothing more. A state with
+/// more in it implements it, and passes the token on:
 ///
 /// ```
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -83,22 +90,23 @@ pub trait Authenticator: Send + Sync {
     /// What a handler gets for a live session: who is asking.
     type Account: Send;
 
-    /// The account holding the session `token`, or none for a token that
-    /// is unknown or has ended (and always none for a state that keeps no
-    /// sessions). An error is the server's failure, answered as is.
+    /// The account that has the session `token`. It is none for a token
+    /// that is unknown or has ended, and always none for a state that
+    /// keeps no sessions. An error is the server's failure, and is
+    /// answered as it is.
     fn authenticate(
         &self,
         token: &str,
     ) -> impl Future<Output = Result<Option<Self::Account>, Problem>> + Send;
 
-    /// The session cookie a browser's token is read from when a request
-    /// has no bearer token, if any. None by default.
+    /// The session cookie, if any, from which a browser's token is read
+    /// when a request has no bearer token. None by default.
     ///
-    /// Its [`SessionCookie::token`] picks the cookie for each request: by
-    /// default only a request that names its client in a header carries
-    /// one, and the client's name picks which. A cookie is sent by the
-    /// browser whatever page caused the request, so a server with one puts
-    /// [`CrossSiteGuard`] in front of its routes.
+    /// Its [`SessionCookie::token`] picks the cookie for each request. By
+    /// default, only a request that names its client in a header carries
+    /// one, and the name of the client picks which. The browser sends a
+    /// cookie whatever page caused the request. Thus a server with a
+    /// cookie must put [`CrossSiteGuard`] in front of its routes.
     ///
     /// ```
     /// use sokkel_accounts::axum::{Authenticator, SameSite, SessionCookie};
@@ -127,32 +135,33 @@ pub trait Authenticator: Send + Sync {
         None
     }
 
-    /// The name of one cookie a browser's token is read from, on any
-    /// request without a bearer token (and without a
-    /// [`session_cookie`](Authenticator::session_cookie) token), if any.
-    /// None by default.
+    /// The name of one cookie, if any, from which a browser's token is
+    /// read. None by default. It applies to any request without a bearer
+    /// token and without a
+    /// [`session_cookie`](Authenticator::session_cookie) token.
     ///
     /// [`session_cookie`](Authenticator::session_cookie) is the fuller
-    /// form, with the headers that set and end the cookie. A cookie is sent
-    /// by the browser whatever page caused the request, so with one, put
-    /// [`CrossSiteGuard`] in front of the routes, and keep requests that
-    /// change things off `GET`.
+    /// form, with the headers that set and end the cookie. The browser
+    /// sends a cookie whatever page caused the request. Thus, if you use
+    /// one, put [`CrossSiteGuard`] in front of the routes. Do not use
+    /// `GET` for requests that change things.
     fn cookie_name(&self) -> Option<&str> {
         None
     }
 
-    /// The account a signed access token is about (the `access-tokens`
-    /// feature), or none when the state takes no access tokens, as by
-    /// default.
+    /// The account that a signed access token is about (the
+    /// `access-tokens` feature). It is none when the state takes no access
+    /// tokens, which is the default.
     ///
     /// [`SignedIn`] asks it for a bearer token shaped as a JWS (three
-    /// parts, two dots; a session token never is), and asks
-    /// [`authenticate`](Authenticator::authenticate) for any other. No
-    /// storage is involved: a [`Verifier`](crate::access::Verifier) checks
-    /// the token with the issuer's public keys. A refused token is `401`
-    /// (`token_expired` when it has expired, so the client gets a new one).
-    /// Access tokens are read from the `Authorization` header only, never
-    /// from a cookie.
+    /// parts, two dots). A session token never has that shape. For any
+    /// other token, it asks [`authenticate`](Authenticator::authenticate).
+    ///
+    /// No storage is involved: a [`Verifier`](crate::access::Verifier)
+    /// checks the token with the issuer's public keys. A refused token is
+    /// `401`. An expired token is `token_expired`, so the client gets a
+    /// new one. Access tokens are read from the `Authorization` header
+    /// only, never from a cookie.
     ///
     /// ```
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -194,20 +203,23 @@ pub trait Authenticator: Send + Sync {
     }
 }
 
-/// The signed-in account behind a request, and its session's token (to
+/// The signed-in account of a request, and the token of its session (to
 /// sign this session out).
 ///
-/// Extracting it reads the token from `Authorization: Bearer <token>`,
-/// or, without one, from the state's
-/// [session cookie](Authenticator::session_cookie) or
-/// [cookie](Authenticator::cookie_name), and asks the state's
-/// [`Authenticator`]. No token, or a token that is
-/// unknown or has ended, is refused with
-/// [`Problem::unauthorized`](sokkel_problems::Problem::unauthorized)
-/// (401, `unauthorized`). A bearer access token goes to
-/// `Authenticator::access_token` instead, when the state takes them (the
-/// `access-tokens` feature), and the handler gets the account the same
-/// way.
+/// The extractor reads the token from `Authorization: Bearer <token>`. If
+/// there is none, it reads the state's [session
+/// cookie](Authenticator::session_cookie) or
+/// [cookie](Authenticator::cookie_name). It then asks the state's
+/// [`Authenticator`].
+///
+/// If there is no token, or the token is unknown or has ended, the request
+/// is refused with
+/// [`Problem::unauthorized`](sokkel_problems::Problem::unauthorized) (401,
+/// `unauthorized`).
+///
+/// If the state takes access tokens (the `access-tokens` feature), a
+/// bearer access token goes to `Authenticator::access_token` instead. The
+/// handler gets the account the same way.
 ///
 /// ```
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -239,16 +251,16 @@ pub trait Authenticator: Send + Sync {
 /// ```
 #[derive(Debug)]
 pub struct SignedIn<A> {
-    /// Who is asking, as the [`Authenticator`] gave it.
+    /// The caller, as the [`Authenticator`] gave it.
     pub account: A,
     token: SessionToken,
     access: bool,
 }
 
 impl<A> SignedIn<A> {
-    /// The session's token, as the request sent it: to sign this session
-    /// out. For a request signed in by an access token, it is that token's
-    /// text, which names no session (see
+    /// The token of the session, as the request sent it: to sign this
+    /// session out. For a request signed in by an access token, it is the
+    /// text of that token, which names no session (see
     /// [`is_access_token`](SignedIn::is_access_token)).
     ///
     /// ```
@@ -276,7 +288,7 @@ impl<A> SignedIn<A> {
         &self.token
     }
 
-    /// The account and the token, apart.
+    /// The account and the token, as two values.
     ///
     /// ```
     /// use sokkel_accounts::axum::SignedIn;
@@ -290,10 +302,10 @@ impl<A> SignedIn<A> {
         (self.account, self.token)
     }
 
-    /// Whether the request was signed in by an access token (the
-    /// `access-tokens` feature) rather than a session: there is then no
-    /// session to sign out, and the `exchange` handler refuses it, so a
-    /// token cannot buy a newer one.
+    /// Whether an access token (the `access-tokens` feature) signed the
+    /// request in, and not a session. There is then no session to sign
+    /// out. The `exchange` handler refuses such a request, so that a token
+    /// cannot buy a newer one.
     ///
     /// ```
     /// use sokkel_accounts::axum::SignedIn;
@@ -346,8 +358,8 @@ where
     }
 }
 
-/// The token in a request's `Authorization: Bearer <token>` header,
-/// trimmed; none without one.
+/// The token in the `Authorization: Bearer <token>` header of a request,
+/// trimmed. None if there is no such header.
 ///
 /// ```
 /// use axum::http::{HeaderMap, HeaderValue, header::AUTHORIZATION};
@@ -367,8 +379,8 @@ pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
-/// The value of the cookie `name` in a request's `Cookie` headers; none
-/// without one.
+/// The value of the cookie `name` in the `Cookie` headers of a request.
+/// None if there is no such cookie.
 ///
 /// ```
 /// use axum::http::{HeaderMap, HeaderValue, header::COOKIE};
@@ -435,10 +447,11 @@ mod postgres {
         }
     }
 
-    /// The refusals as problems with stable codes; failures as `500
-    /// internal`, their cause logged and not sent. A lockout's problem
-    /// says in its message how long to wait; a server that wants a
-    /// `Retry-After` header reads it from the error before converting.
+    /// The refusals are problems with stable codes. Failures are
+    /// `500 internal`: their cause is logged and not sent. The problem of
+    /// a lockout says in its message how long to wait. If a server wants a
+    /// `Retry-After` header, it must read the time from the error before
+    /// the conversion.
     ///
     /// ```
     /// use sokkel_accounts::postgres::Error;
@@ -525,9 +538,9 @@ mod access {
         }
     }
 
-    /// `401`: `token_expired` for an expired token, so the client knows to
-    /// get a new one, and `unauthorized` for every other refusal, which
-    /// says no more about why.
+    /// The answer is `401`. An expired token is `token_expired`, so the
+    /// client knows to get a new one. Every other refusal is
+    /// `unauthorized`, and says no more about the reason.
     ///
     /// ```
     /// use sokkel_accounts::access::VerifyError;
@@ -548,9 +561,9 @@ mod access {
         }
     }
 
-    /// The refusals as `400` with stable codes (`unknown_audience`,
-    /// `bad_lifetime`); the failures as `500 internal`, their cause logged
-    /// and not sent.
+    /// The refusals are `400` with stable codes (`unknown_audience`,
+    /// `bad_lifetime`). The failures are `500 internal`: their cause is
+    /// logged and not sent.
     ///
     /// ```
     /// use sokkel_accounts::access::IssueError;

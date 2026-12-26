@@ -1,9 +1,10 @@
 //! Checks run on the loaded settings.
 
-/// The problems a validator found, each tied to a key.
+/// The problems that a validator found, each with a key.
 ///
-/// A validator named with `#[settings(validate = path)]` returns these; the
-/// loader adds where each key's value came from and reports them all.
+/// A validator named with `#[settings(validate = path)]` returns these.
+/// The loader adds where the value of each key came from, and reports all
+/// the problems.
 ///
 /// ```
 /// use sokkel_settings::Violations;
@@ -23,8 +24,8 @@
 /// ```
 ///
 /// On a settings struct, the loader reports each violation with where the
-/// value came from. A nested struct's validator runs too, its keys put
-/// under the field's:
+/// value came from. The validator of a nested struct runs too, and its
+/// keys are put under the key of the field:
 ///
 /// ```
 /// use sokkel_settings::{Settings, Violations};
@@ -75,7 +76,7 @@
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Violations(Vec<Violation>);
 
-/// One problem a validator found.
+/// One problem that a validator found.
 ///
 /// ```
 /// use sokkel_settings::Violations;
@@ -108,8 +109,8 @@ impl Violations {
 
     /// Records a problem with `key`.
     ///
-    /// The message is shown as written, also for a secret setting: it
-    /// should say what is wrong without repeating the value.
+    /// The message is shown as written, also for a secret setting. It must
+    /// say what is wrong, and must not repeat the value.
     ///
     /// ```
     /// use sokkel_settings::Violations;
@@ -125,7 +126,7 @@ impl Violations {
         });
     }
 
-    /// Records a problem with `key` unless `ok` holds.
+    /// Records a problem with `key`, unless `ok` is true.
     ///
     /// ```
     /// use sokkel_settings::Violations;
@@ -142,7 +143,7 @@ impl Violations {
         }
     }
 
-    /// Whether there are none.
+    /// Whether there are no problems.
     ///
     /// ```
     /// use sokkel_settings::Violations;
@@ -156,7 +157,7 @@ impl Violations {
         self.0.is_empty()
     }
 
-    /// How many there are.
+    /// How many problems there are.
     ///
     /// ```
     /// use sokkel_settings::Violations;
@@ -185,9 +186,10 @@ impl Violations {
         self.0.iter()
     }
 
-    /// Adds another set's problems, their keys put under `prefix`. The
-    /// derive does this for nested structs; a hand-written validator can do
-    /// it for a helper that checks a part of the settings.
+    /// Adds the problems of another set, with their keys put under
+    /// `prefix`. The derive does this for nested structs. A validator that
+    /// you write can do it for a helper that checks a part of the
+    /// settings.
     ///
     /// ```
     /// use sokkel_settings::Violations;
@@ -216,8 +218,8 @@ impl Violations {
         }
     }
 
-    /// `Ok` when there are none, the problems otherwise: the end of a
-    /// validator.
+    /// `Ok` when there are no problems, or else the problems. Use it at
+    /// the end of a validator.
     ///
     /// ```
     /// use sokkel_settings::Violations;

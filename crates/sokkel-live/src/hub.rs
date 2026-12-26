@@ -12,20 +12,20 @@ use tokio::sync::Notify;
 
 use crate::relay::{FrameIn, FrameOut, Inbox, Receive, Relay, new_origin};
 
-/// How many messages a subscriber's buffer holds when the hub is made with
-/// [`Hub::default`].
+/// How many messages the buffer of a subscriber holds when
+/// [`Hub::default`] makes the hub.
 pub const DEFAULT_CAPACITY: usize = 64;
 
-/// What a topic needs to be: a key the hub can keep in a map and hand to
-/// each subscriber. Implemented for every type that is `Eq + Hash + Clone`
-/// and can cross threads, such as `String`, `u64`, a UUID or an enum of
-/// the application's own.
+/// What a topic must be: a key that the hub can keep in a map and give to
+/// each subscriber. Every type that is `Eq + Hash + Clone` and can cross
+/// threads implements it. Examples are `String`, `u64`, a UUID or an enum
+/// of the application's own.
 pub trait Topic: Eq + Hash + Clone + Send + Sync + 'static {}
 
 impl<T: Eq + Hash + Clone + Send + Sync + 'static> Topic for T {}
 
-/// A message as a subscriber receives it: the topic it was published on,
-/// its number on that topic, and the message.
+/// A message as a subscriber receives it: the topic that it was published
+/// on, its number on that topic, and the message.
 ///
 /// ```
 /// use sokkel_live::Hub;
@@ -40,12 +40,14 @@ impl<T: Eq + Hash + Clone + Send + Sync + 'static> Topic for T {}
 pub struct Delivery<T, M> {
     /// The topic the message was published on.
     pub topic: T,
-    /// The message's number on its topic: one more than the message
-    /// published on the topic before it, starting at 1 when the topic gets
-    /// its first subscriber. Every subscriber of the topic on this hub sees
-    /// the same number for the same message, so a gap means messages were
-    /// missed. Each hub numbers what it delivers: a [relayed](Hub::relayed)
-    /// message may have another number on another process's hub.
+    /// The message's number on its topic. It is one more than the number
+    /// of the message published on the topic before it. It starts at 1
+    /// when the topic gets its first subscriber.
+    ///
+    /// Every subscriber of the topic on this hub sees the same number for
+    /// the same message, so a gap means that messages were missed. Each
+    /// hub numbers what it delivers. Thus a [relayed](Hub::relayed)
+    /// message can have another number on the hub of another process.
     pub seq: u64,
     /// The message.
     pub message: M,
@@ -54,11 +56,13 @@ pub struct Delivery<T, M> {
 /// Why [`Subscription::recv`] gave no message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecvError {
-    /// The subscriber fell behind: its buffer was full and this many of the
-    /// oldest messages were dropped to make room. The next call receives
-    /// the oldest message still held. A relay that lost messages
-    /// ([`Inbox::lost`](crate::Inbox::lost)) counts as one more on every
-    /// subscriber, since it cannot say how many there were or for whom.
+    /// The subscriber fell behind. Its buffer was full, and this many of
+    /// the oldest messages were dropped to make room. The next call
+    /// receives the oldest message still held.
+    ///
+    /// If a relay lost messages ([`Inbox::lost`](crate::Inbox::lost)),
+    /// every subscriber counts one more. The relay cannot say how many
+    /// there were or for whom.
     Missed(u64),
     /// The hub was closed (by [`Hub::close`] or by dropping every handle to
     /// it) and every message held for this subscriber has been received.
@@ -99,15 +103,17 @@ impl fmt::Display for TryRecvError {
 
 impl std::error::Error for TryRecvError {}
 
-/// Fans messages out from publishers to the subscribers of each topic.
+/// Sends messages from publishers to the subscribers of each topic.
 ///
-/// A hub is a handle: cloning it is cheap and every clone is the same hub.
-/// Publishing never waits: each subscriber has a buffer of a fixed size
-/// (its [capacity](Hub::capacity)), and a subscriber whose buffer is full
-/// loses its oldest message to make room for the new one, and hears how
-/// many it lost on its next [`recv`](Subscription::recv). A slow client
-/// so never holds up the request that published, nor the other clients,
-/// and never makes the server hold more than `capacity` messages for it.
+/// A hub is a handle. It is cheap to clone, and every clone is the same
+/// hub.
+///
+/// A publisher never waits. Each subscriber has a buffer of a fixed size
+/// (its [capacity](Hub::capacity)). A subscriber whose buffer is full
+/// loses its oldest message to make room for the new one. Its next
+/// [`recv`](Subscription::recv) says how many it lost. Thus a slow client
+/// does not delay the request that published, or the other clients. The
+/// server never holds more than `capacity` messages for it.
 ///
 /// ```
 /// use sokkel_live::{Hub, RecvError};
@@ -198,10 +204,10 @@ impl<T: Topic, M: Clone + Send + 'static> Hub<T, M> {
         self.shared.capacity
     }
 
-    /// A subscriber to `topics`, receiving what is published on any of them
-    /// from now on, in the order it is published. More topics can be
-    /// [joined](Subscription::join) later. Dropping the subscription
-    /// unsubscribes.
+    /// A subscriber to `topics`. It receives what is published on any of
+    /// them from now on, in the order of publication. It can
+    /// [join](Subscription::join) more topics later. When the subscription
+    /// is dropped, it unsubscribes.
     ///
     /// ```
     /// let hub = sokkel_live::Hub::<&str, u32>::new(8);
@@ -237,14 +243,14 @@ impl<T: Topic, M: Clone + Send + 'static> Hub<T, M> {
         sub
     }
 
-    /// Send `message` to every subscriber of `topic`, and say how many
-    /// there were. With none, the message goes nowhere and the topic's
-    /// numbering does not move. Never waits: a full buffer drops its oldest
-    /// message instead.
+    /// Sends `message` to every subscriber of `topic`, and says how many
+    /// there were. If there are none, the message goes nowhere and the
+    /// numbers of the topic do not change. It never waits: a full buffer
+    /// drops its oldest message instead.
     ///
-    /// A [relayed](Hub::relayed) hub also hands the message to its relay,
-    /// whatever its own subscribers, for the hubs of the other processes to
-    /// deliver to theirs; the count is of this hub's subscribers alone.
+    /// A [relayed](Hub::relayed) hub also gives the message to its relay,
+    /// whatever its own subscribers. The hubs of the other processes
+    /// deliver it to theirs. The count is of this hub's subscribers alone.
     ///
     /// ```
     /// let hub = sokkel_live::Hub::<&str, u32>::new(8);
@@ -301,10 +307,10 @@ impl<T: Topic, M: Clone + Send + 'static> Hub<T, M> {
         lock(&self.shared.state).queues.len()
     }
 
-    /// Close the hub, for a server shutting down: publishing does nothing
-    /// from now on, and each subscriber receives what it holds, then
-    /// [`RecvError::Closed`]. Dropping the last handle to a hub closes it
-    /// too.
+    /// Closes the hub, for a server that shuts down. From now on, a
+    /// publication does nothing. Each subscriber receives what it holds,
+    /// then [`RecvError::Closed`]. The drop of the last handle to a hub
+    /// also closes it.
     ///
     /// ```
     /// use sokkel_live::{Hub, RecvError};
@@ -341,19 +347,21 @@ where
     T: Serialize + DeserializeOwned,
     M: Serialize + DeserializeOwned,
 {
-    /// A hub whose subscribers each hold up to `capacity` messages, joined
-    /// through `relay` to the hubs of the other processes: what is
+    /// A hub whose subscribers each hold up to `capacity` messages.
+    /// `relay` joins it to the hubs of the other processes. What is
     /// published on any of them reaches the subscribers of every one, each
     /// subscriber once. The topic and the message go between processes as
-    /// JSON, hence the `Serialize` and `Deserialize` this needs and
+    /// JSON. Thus this needs `Serialize` and `Deserialize`, and
     /// [`Hub::new`] does not.
     ///
     /// Each hub numbers what it delivers ([`Delivery::seq`]), so the same
-    /// message may carry different numbers on two processes; a client that
-    /// reconnects to another process starts again from what is current,
-    /// as after any reconnect. A message that cannot be written as JSON (a
-    /// map whose keys are not strings, say) is delivered here only. See
-    /// [`Relay`] and [More than one server](crate#more-than-one-server).
+    /// message can have different numbers on two processes. A client that
+    /// reconnects to another process starts again from what is current, as
+    /// after any reconnect.
+    ///
+    /// A message that cannot be written as JSON (such as a map whose keys
+    /// are not strings) is delivered here only. See [`Relay`] and [More
+    /// than one server](crate#more-than-one-server).
     ///
     /// ```
     /// # use std::sync::{Arc, Mutex};
@@ -626,10 +634,12 @@ impl<T, M> Queue<T, M> {
     }
 }
 
-/// One subscriber: the messages published on its topics, in order, held
-/// in a buffer of the hub's [capacity](Hub::capacity) until received.
+/// One subscriber: the messages published on its topics, in order. A
+/// buffer of the hub's [capacity](Hub::capacity) holds them until they are
+/// received.
 ///
-/// Made by [`Hub::subscribe`]; dropping it unsubscribes from every topic.
+/// [`Hub::subscribe`] makes it. When it is dropped, it unsubscribes from
+/// every topic.
 ///
 /// ```
 /// # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
@@ -650,12 +660,14 @@ pub struct Subscription<T: Topic, M> {
 }
 
 impl<T: Topic, M> Subscription<T, M> {
-    /// The next message, waiting for one if none is held. Messages come in
-    /// the order they were published, across all the subscription's
-    /// topics. After falling behind, the first call says how many were
-    /// missed ([`RecvError::Missed`]) and the next continues with the
-    /// oldest message still held. Safe to cancel, as in a `select!`:
-    /// nothing is lost.
+    /// The next message. It waits for one if none is held. Messages come
+    /// in the order of publication, across all the topics of the
+    /// subscription.
+    ///
+    /// After the subscriber falls behind, the first call says how many
+    /// were missed ([`RecvError::Missed`]). The next call continues with
+    /// the oldest message still held. It is safe to cancel, as in a
+    /// `select!`: nothing is lost.
     ///
     /// ```
     /// # tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
@@ -677,7 +689,7 @@ impl<T: Topic, M> Subscription<T, M> {
         }
     }
 
-    /// The next message if one is held, without waiting.
+    /// The next message if one is held. It does not wait.
     ///
     /// ```
     /// use sokkel_live::TryRecvError;
@@ -708,8 +720,8 @@ impl<T: Topic, M> Subscription<T, M> {
         }
     }
 
-    /// Receive what is published on `topic` from now on, too. False if
-    /// already subscribed to it.
+    /// Also receives what is published on `topic` from now on. False if it
+    /// is already subscribed to it.
     ///
     /// ```
     /// let hub = sokkel_live::Hub::<&str, u32>::new(8);
@@ -734,8 +746,9 @@ impl<T: Topic, M> Subscription<T, M> {
         true
     }
 
-    /// Stop receiving what is published on `topic`. Messages of it already
-    /// held are still received. False if not subscribed to it.
+    /// Stops receiving what is published on `topic`. Messages of it that
+    /// are already held are still received. False if it is not subscribed
+    /// to it.
     ///
     /// ```
     /// let hub = sokkel_live::Hub::<&str, u32>::new(8);
@@ -754,7 +767,7 @@ impl<T: Topic, M> Subscription<T, M> {
         true
     }
 
-    /// The topics subscribed to, in no particular order.
+    /// The topics that it is subscribed to, in no particular order.
     ///
     /// ```
     /// let hub = sokkel_live::Hub::<&str, u32>::new(8);

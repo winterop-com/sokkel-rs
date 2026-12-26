@@ -27,7 +27,7 @@ export function money(minor: number, currency: string): Money {
 
 /**
  * The sum of amounts in one currency, or zero in `currency` for none. An amount in another currency
- * is an error rather than a wrong sum.
+ * gives an error, not a wrong sum.
  *
  * @example
  * ```ts
@@ -44,9 +44,9 @@ export function sumMoney(amounts: readonly Money[], currency: string): Money {
 }
 
 /**
- * How many decimals the browser writes `currency` with, in `locale`; 2 for a code it does not know.
- * A server's list is the better source where there is one: browsers differ from ISO 4217 for a few
- * currencies (the Iraqi dinar, for one).
+ * How many decimals the browser writes `currency` with, in `locale`. It is 2 for a code that the
+ * browser does not know. If the server has a list, use that. Browsers differ from ISO 4217 for a
+ * few currencies, such as the Iraqi dinar.
  *
  * @example
  * ```ts
@@ -63,17 +63,17 @@ export function browserDecimals(currency: string, locale?: string): number {
 
 /** How {@link formatMoney} writes an amount. */
 export interface MoneyFormat {
-    /** The BCP 47 locale to write in; the browser's by default. */
+    /** The BCP 47 locale to write in. The default is the browser's. */
     locale?: string
-    /** The currency's decimals; the browser's ({@link browserDecimals}) by default. */
+    /** The currency's decimals. The default is the browser's ({@link browserDecimals}). */
     decimals?: number
-    /** Writes the decimals even when the amount is whole; by default a whole amount drops them. */
+    /** Writes the decimals even when the amount is whole. By default, a whole amount has none. */
     keepDecimals?: boolean
 }
 
 /**
- * An amount as `locale` writes it in its currency, the decimals dropped when the amount is whole. A
- * currency the browser does not know is written as the number and its code.
+ * An amount as `locale` writes it in its currency, without decimals when the amount is whole. If
+ * the browser does not know a currency, it writes the number and the code.
  *
  * @example
  * ```ts
@@ -99,7 +99,8 @@ export function formatMoney(amount: Money, format: MoneyFormat = {}): string {
 }
 
 /**
- * An amount in major units, as typed in a field, to whole minor units of a currency with `decimals`.
+ * Converts an amount in major units, as typed in a field, to whole minor units of a currency with
+ * `decimals`.
  *
  * @example
  * ```ts
@@ -111,7 +112,7 @@ export function toMinor(major: number, decimals: number): number {
 }
 
 /**
- * Minor units to major units, for a field that takes them.
+ * Converts minor units to major units, for a field that takes them.
  *
  * @example
  * ```ts

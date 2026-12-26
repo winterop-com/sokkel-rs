@@ -23,14 +23,14 @@ use crate::manifest::{Manifest, Mode};
 use crate::message::{Call, LINE_LIMIT};
 use session::{Errand, Session, end_all};
 
-/// The one method of a plugin that runs once: its params are `{"words": "..."}`.
+/// The one method of a plugin that runs once. Its params are `{"words": "..."}`.
 pub const ASK: &str = "ask";
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Says that an answer is no longer waited for. Its clones are the same one.
+/// Says that nobody waits for an answer any more. Its clones are the same one.
 ///
 /// ```
 /// let cancel = sokkel_plugins::Cancel::new();
@@ -42,26 +42,27 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Cancel(Arc<AtomicBool>);
 
 impl Cancel {
-    /// One that has not been used.
+    /// A new one, which is not cancelled.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The answer is no longer waited for.
+    /// Says that nobody waits for the answer any more.
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
 
-    /// Whether that was said.
+    /// Whether it was cancelled.
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
 }
 
-/// What a plugin may take.
+/// The limits of a plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// How long an answer may take, with all the plugin asks of others for it.
+    /// How long an answer can take. This includes the time of all that the plugin asks of others
+    /// for it.
     pub time: Duration,
     /// The most bytes of one answer, and of one line in a session.
     pub bytes: usize,
@@ -83,22 +84,22 @@ impl Default for Limits {
 /// How an app runs its plugins.
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
-    /// What each may take.
+    /// The limits of each plugin.
     pub limits: Limits,
-    /// Variables each is given.
+    /// Variables that each plugin gets.
     pub env: Vec<(OsString, OsString)>,
-    /// Variables of the app's own that none is given, such as its tokens.
+    /// Variables of the app's own that no plugin gets, such as its tokens.
     pub withheld: Vec<OsString>,
-    /// Folders added to the `PATH`: an app that was not started from a shell has a short one.
+    /// Folders added to the `PATH`. An app that was not started from a shell has a short one.
     pub path: Vec<PathBuf>,
 }
 
-/// An app's plugins: which there are, which are enabled, and the way to ask them. Its clones are the
-/// same plugins; when the last goes, the sessions end.
+/// The plugins of an app: which there are, which are enabled, and how to ask them. Its clones are
+/// the same plugins. When the last clone is dropped, the sessions end.
 ///
 /// Nothing of a plugin runs before [`Plugins::enable`]. Every call blocks, so an app with a window
-/// asks on another thread. Dropping the last clone blocks too, for up to half a second, while the
-/// sessions end.
+/// must ask on another thread. The drop of the last clone also blocks, for up to half a second,
+/// while the sessions end.
 ///
 /// ```
 /// use sokkel_plugins::{Cancel, Plugins, Settings, in_folders};
@@ -140,7 +141,7 @@ impl Drop for Inner {
 }
 
 impl Plugins {
-    /// The plugins found, none enabled. Of two with one id the first counts.
+    /// The plugins that were found, none enabled. If two have the same id, the first counts.
     pub fn new(found: impl IntoIterator<Item = Found>, settings: Settings) -> Self {
         let mut ids = HashSet::new();
         let found = found
@@ -160,8 +161,8 @@ impl Plugins {
         &self.0.found
     }
 
-    /// Enables a plugin and gives its manifest. One found on the `PATH` is now asked for it, by
-    /// running it with `manifest`.
+    /// Enables a plugin and gives its manifest. A plugin found on the `PATH` is now run with
+    /// `manifest`, to ask for its manifest.
     pub fn enable(&self, id: &str) -> Result<Manifest, Error> {
         let found = self.0.found(id)?;
         let manifest = match &found.manifest {
@@ -173,7 +174,7 @@ impl Plugins {
     }
 
     /// Disables a plugin, and ends its session, which can take half a second. A program that runs
-    /// once and is still at it goes on: its [`Cancel`] ends that.
+    /// once and has not finished continues. Its [`Cancel`] ends it.
     pub fn disable(&self, id: &str) {
         lock(&self.0.enabled).remove(id);
         let session = lock(&self.0.sessions).remove(id);
@@ -190,9 +191,9 @@ impl Plugins {
         self.0.ask(id, words, &self.0.errand(cancel))
     }
 
-    /// Asks a plugin for something: a request in its session, which is started where there is none.
-    /// One that has died is started again here and nowhere else. A plugin that runs once has the one
-    /// method [`ASK`].
+    /// Asks a plugin for something: a request in its session. If there is no session, this starts
+    /// one. If a session has died, only this call starts it again. A plugin that runs once has only
+    /// the method [`ASK`].
     pub fn call(
         &self,
         id: &str,
@@ -203,8 +204,8 @@ impl Plugins {
         Inner::call(&self.0, id, method, params, self.0.errand(cancel))
     }
 
-    /// Ends the sessions nothing has been asked of for this long. An app calls it now and then, or
-    /// with zero when its window closes. It can take half a second.
+    /// Ends the sessions that got no request for this long. An app must call it from time to time,
+    /// and with zero when its window closes. It can take half a second.
     pub fn end_idle(&self, time: Duration) {
         let mut idle = Vec::new();
         lock(&self.0.sessions).retain(|_, session| {
@@ -217,7 +218,7 @@ impl Plugins {
         end_all(&idle);
     }
 
-    /// How many sessions are up.
+    /// How many sessions are open.
     pub fn sessions(&self) -> usize {
         let sessions = lock(&self.0.sessions);
         sessions
