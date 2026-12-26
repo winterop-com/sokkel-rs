@@ -36,7 +36,7 @@ For this you need an `.npmrc` with `@winterop-com:registry=https://npm.pkg.githu
 that may read packages in `NODE_AUTH_TOKEN`. Then add the dependency:
 
 ```json
-{ "dependencies": { "@winterop-com/sokkel-api": "0.9.0" } }
+{ "dependencies": { "@winterop-com/sokkel-api": "0.10.0" } }
 ```
 
 It is TypeScript. The bundler (Vite) and the type checker of the app read it as it is.
