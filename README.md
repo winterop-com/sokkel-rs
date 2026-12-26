@@ -1,33 +1,42 @@
 # sokkel-rs
 
-The Rust half of sokkel, a foundation for building products: libraries for HTTP services that
-every product needs and none should write again, the TypeScript client of their API, and a
-template that starts a new product on them. The front half is
-[sokkel-ui](https://github.com/winterop-com/sokkel-ui).
+The Rust half of sokkel, a foundation for building products. It has three parts:
+
+- libraries for HTTP services, with the functions that every product needs and none should write
+  again
+- the TypeScript client of their API
+- a template that starts a new product on them
+
+The front half is [sokkel-ui](https://github.com/winterop-com/sokkel-ui).
 
 ## The crates
 
 | Crate | What it does |
 |---|---|
-| [`sokkel-settings`](crates/sokkel-settings) | Typed settings from defaults, TOML or YAML files, `.env` files, a secrets directory and the environment, each value with where it came from |
-| [`sokkel-problems`](crates/sokkel-problems) | HTTP API errors as RFC 9457 problem details: a status, a stable code to branch on, a message, field errors; axum responses and an OpenAPI schema |
+| [`sokkel-settings`](crates/sokkel-settings) | Typed settings from defaults, TOML or YAML files, `.env` files, a secrets directory and the environment. Each value keeps its source |
+| [`sokkel-problems`](crates/sokkel-problems) | HTTP API errors as RFC 9457 problem details: a status, a stable code to branch on, a message, field errors. It has axum responses and an OpenAPI schema |
 | [`sokkel-money`](crates/sokkel-money) | Money as integer minor units of an ISO 4217 currency: arithmetic that refuses mixed currencies, splits that add up, basis points, decimals |
-| [`sokkel-ledger`](crates/sokkel-ledger) | Double-entry books on sokkel-money: accounts the program names, entries that cannot be built unbalanced, balances, statements and reversals, with Postgres storage |
-| [`sokkel-accounts`](crates/sokkel-accounts) | Accounts: normalized emails, password rules and argon2id hashing, opaque sessions stored hashed, sign-in lockout, app-defined roles, a first-run claim and short-lived signed access tokens for other services, with Postgres storage and an axum extractor |
-| [`sokkel-telemetry`](crates/sokkel-telemetry) | Logs, traces and metrics set up once: a log on stderr, and OpenTelemetry over OTLP when an endpoint is set, with an axum layer |
-| [`sokkel-live`](crates/sokkel-live) | Live updates for web clients: topics, a hub that fans messages out through bounded buffers, a relay between servers (Postgres `LISTEN`/`NOTIFY`), a JSON envelope, and an axum WebSocket handler with heartbeats and close codes |
+| [`sokkel-ledger`](crates/sokkel-ledger) | Double-entry books on sokkel-money, with accounts that the program names. It refuses to build an unbalanced entry. It has balances, statements and reversals, with Postgres storage |
+| [`sokkel-accounts`](crates/sokkel-accounts) | Accounts: normalized emails, password rules and argon2id hashing, opaque sessions stored hashed, sign-in lockout, app-defined roles and a first-run claim. It also has short-lived signed access tokens for other services, Postgres storage and an axum extractor |
+| [`sokkel-telemetry`](crates/sokkel-telemetry) | Logs, traces and metrics, set up once: a log on stderr, and OpenTelemetry over OTLP when an endpoint is set. It has an axum layer |
+| [`sokkel-live`](crates/sokkel-live) | Live updates for web clients: topics, a hub that sends messages to all subscribers through bounded buffers, and a JSON envelope. It has a relay between servers (Postgres `LISTEN`/`NOTIFY`), and an axum WebSocket handler with heartbeats and close codes |
 | [`sokkel-roads`](crates/sokkel-roads) | Street graphs from OpenStreetMap: shortest and fastest routes by A*, snapping to streets, street names, a compact file format, and an Overpass fetcher |
-| [`sokkel-jobs`](crates/sokkel-jobs) | A durable background job queue on Postgres: typed jobs, workers, retries and schedules, enqueued in the caller's own transaction |
-| [`sokkel-webapps`](crates/sokkel-webapps) | Web apps built into the binary, served beside the API: client routes to `index.html`, missing files `404`, hashed assets cached for good, apps under paths or on hosts of their own, and a Content-Security-Policy on every page that lets in its inline scripts by hash |
-| [`sokkel-plugins`](crates/sokkel-plugins) | Plugins for an app, as programs in any language: a static `plugin.json`, one answer per run or a session of JSON lines over standard input and output, limits on time and size, and calls between plugins that pass through the app |
+| [`sokkel-jobs`](crates/sokkel-jobs) | A durable background job queue on Postgres: typed jobs, workers, retries and schedules. The caller can enqueue a job in its own transaction |
+| [`sokkel-webapps`](crates/sokkel-webapps) | Web apps built into the binary and served beside the API. Client routes get `index.html`, missing files get `404`, and browsers cache hashed assets permanently. Apps are under paths or on hosts of their own. Every page has a Content-Security-Policy that permits its inline scripts by hash |
+| [`sokkel-plugins`](crates/sokkel-plugins) | Plugins for an app, as programs in any language. A plugin has a static `plugin.json`. It gives one answer per run, or holds a session of JSON lines over standard input and output. There are limits on time and size, and calls between plugins go through the app |
 
-Each crate's README and crate documentation is its guide, with runnable examples
+The README and the crate documentation of each crate are its guide. They have runnable examples
 (`cargo run -p sokkel-settings --example basic`). Integrations (axum, utoipa, Postgres) are
-features; a crate's core needs none of them.
+features. The core of a crate needs none of them.
 
-`web/packages/sokkel-api` is `@winterop-com/sokkel-api`, the client half for apps on sokkel-ui:
-an openapi-fetch client over the app's generated paths, problem+json errors, the session, the
-live feed, the language choice and word catalogs, money in minor units; React hooks in `/react`.
+`web/packages/sokkel-api` is `@winterop-com/sokkel-api`, the client half for apps on sokkel-ui. It
+has:
+
+- an openapi-fetch client over the generated paths of the app
+- problem+json errors, the session and the live feed
+- the language choice and word catalogs
+- money in minor units
+- React hooks in `/react`
 
 ## Using them
 
@@ -39,231 +48,253 @@ sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0
 sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.9.0" }
 ```
 
-To try a change to the crates in a product before it is tagged, point Cargo at a checkout:
+To try a change to the crates in a product before the change has a tag, point Cargo at a checkout:
 
 ```toml
 [patch."https://github.com/winterop-com/sokkel-rs"]
 sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
-`@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is:
-`"@winterop-com/sokkel-api": "0.9.0"`, with the `@winterop-com` scope pointed at
+`@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is. Depend on
+`"@winterop-com/sokkel-api": "0.9.0"`, and point the `@winterop-com` scope at
 `https://npm.pkg.github.com`.
 
 ## Upgrading to 0.9.0
 
-A new crate, [`sokkel-plugins`](crates/sokkel-plugins): plugins for an app, as programs in any
-language. Nothing to change in an app, and no migrations; the other crates, the template and
-`@winterop-com/sokkel-api` are as they were.
+There is a new crate, [`sokkel-plugins`](crates/sokkel-plugins): plugins for an app, as programs in
+any language. An app has nothing to change, and there are no migrations. The other crates, the
+template and `@winterop-com/sokkel-api` did not change.
 
 ## Upgrading to 0.8.1
 
-A server can look a session up without renewing it, and the template's live feed closes after a
-sign-out. Nothing to change in an app, and no migrations; `@winterop-com/sokkel-api` is as it was.
+A server can look up a session and not renew it, and the live feed of the template closes after a
+sign-out. An app has nothing to change, and there are no migrations. `@winterop-com/sokkel-api` did
+not change.
 
-- **The template's live feed closes after a sign-out.** It turns on `sokkel-live`'s recheck: an open
-  feed's session is looked up again every 30 seconds, and a feed whose session has ended gets
-  `unauthorized` and closes (1008). Only new projects get it; one made earlier copies `recheck`
-  and `recheck_every` from the template's `http/live.rs`.
-- **`sokkel-accounts`' `Accounts::check_session`** says who holds a session token as `authenticate`
-  does, without counting as a use of the session. The template's recheck asks it, so an open feed
-  does not keep an idle session alive. A `recheck` that calls `authenticate` renews the session at
-  every look: call `check_session` instead.
+- **The template's live feed closes after a sign-out.** The template now uses the recheck of
+  `sokkel-live`: the server looks up the session of an open feed again every 30 seconds. If the
+  session has ended, the feed gets `unauthorized` and closes (1008). Only new projects get this. For
+  an older project, copy `recheck` and `recheck_every` from the template's `http/live.rs`.
+- **`sokkel-accounts`' `Accounts::check_session`** tells who holds a session token, as
+  `authenticate` does, but it does not count as a use of the session. The recheck of the template
+  uses it, so an open feed does not keep an idle session alive. A `recheck` that calls
+  `authenticate` renews the session each time: call `check_session` instead.
 
 ## Upgrading to 0.8.0
 
 Open WebSocket connections can ask again who is connected, and access tokens can carry a phone
-number. Both are off until an app asks for them. One thing to change: code that builds
-`sokkel-accounts`' `Subject` or `Claims` field by field adds `phone`. There are no migrations, and
-the template and `@winterop-com/sokkel-api` are as they were.
+number. Both are off until an app asks for them. There is one thing to change: code that builds
+`sokkel-accounts`' `Subject` or `Claims` field by field must add `phone`. There are no migrations.
+The template and `@winterop-com/sokkel-api` did not change.
 
-`sokkel-live`'s WebSocket connections can ask again who is connected, and nothing changes for an
-app that does not ask for it: rechecks are off by default.
+`sokkel-live`'s WebSocket connections can ask again who is connected. Rechecks are off by default,
+so nothing changes for an app that does not ask for them.
 
-- **`Feed::recheck(&caller)`**, with a default that keeps the caller, is asked every
-  `Socket::recheck_every(Some(interval))` while a connection is open, so a feed no longer outlives
-  a sign-out or a removed role. `Ok(None)` keeps the caller, `Ok(Some(caller))` replaces it for
-  later calls (the topics are not asked again: refuse a caller whose topics should change, and it
-  reconnects), and `Err(refusal)` sends the refusal's message and closes with its close, 1008 by
-  default as for a refused hello. `serve` then answers the new `Ended::Revoked`.
-- **It runs on its timer** whether the client sends anything or not, and **beside the
-  connection**: published messages, the client's messages and pings go on while it runs. A
-  recheck still running when the next is due is dropped, the caller kept, and the next started;
-  a feed that would rather close on a slow check puts its own timeout around it and refuses.
-- **`Ended` gained `Revoked`**; it is `#[non_exhaustive]`, so a `match` on it already has a
+- **`Feed::recheck(&caller)`** has a default that keeps the caller. While a connection is open, the
+  server calls it at every `Socket::recheck_every(Some(interval))`. Thus a feed no longer continues
+  after a sign-out or after the removal of a role. The answers are:
+  - `Ok(None)` keeps the caller.
+  - `Ok(Some(caller))` replaces the caller for later calls. The server does not ask for the topics
+    again. If the topics of a caller must change, refuse the caller, and it reconnects.
+  - `Err(refusal)` sends the message of the refusal and closes with its close code. The default is
+    1008, as for a refused hello. `serve` then answers the new `Ended::Revoked`.
+- **It runs on its timer**, whether the client sends anything or not. It runs **beside the
+  connection**: published messages, the messages of the client and pings continue during the
+  recheck. If a recheck still runs when the next is due, the server drops it, keeps the caller and
+  starts the next. If a feed must close on a slow check, put a timeout around the check in the feed,
+  and refuse.
+- **`Ended` gained `Revoked`.** It is `#[non_exhaustive]`, so a `match` on it already has a
   catch-all.
 
-`sokkel-accounts`' access tokens can carry a phone number, and nothing changes for an app that
-does not give one: a token without it is as before.
+`sokkel-accounts`' access tokens can carry a phone number. Nothing changes for an app that does not
+give one: a token without it is the same as before.
 
-- **`Subject::with_phone("+4722000000")`** puts the account's phone number in the token, as the
-  OpenID Connect standard claim `phone_number`, and a verifier reads it back as
-  `Claims::phone` (`Option<String>`). It is carried as the application gives it, neither checked
-  nor rewritten; E.164 is what OpenID Connect recommends. Without it the claim is left out.
-- **Tokens issued without it verify as before**, with `Claims::phone` `None`: a service can be
-  upgraded before or after the issuer.
-- **`Subject` and `Claims` gained a public field.** Code that builds either with a struct
-  literal, or takes one apart naming every field, adds `phone`; code that uses `Subject::new` and
-  the `with_*` methods changes nothing.
+- **`Subject::with_phone("+4722000000")`** puts the phone number of the account in the token, as the
+  OpenID Connect standard claim `phone_number`. A verifier reads it back as `Claims::phone`
+  (`Option<String>`). The token carries the number as the application gives it: the crate does not
+  check it or change it. OpenID Connect recommends E.164. Without a phone number, the token does not
+  have the claim.
+- **Tokens issued without it verify as before**, with `Claims::phone` `None`. You can upgrade a
+  service before or after the issuer.
+- **`Subject` and `Claims` gained a public field.** Add `phone` to code that builds one of them with
+  a struct literal, or that names every field to take one apart. Code that uses `Subject::new` and
+  the `with_*` methods has nothing to change.
 
 ## Upgrading to 0.7.1
 
-A patch to `sokkel-accounts`' cross-site guard, and nothing for an app to change:
-`CrossSiteGuard` can count origins on other sites as the server's own, with a list that is empty
-by default, so a guard built as before behaves as before. The template and
-`@winterop-com/sokkel-api` are as they were.
+This is a patch to the cross-site guard of `sokkel-accounts`, and an app has nothing to change.
+`CrossSiteGuard` can count origins on other sites as the server's own. The list is empty by default,
+so a guard that is built as before operates as before. The template and `@winterop-com/sokkel-api`
+did not change.
 
-- **`allowed_origins([...])`** is for a server whose API is called from its own apps' pages on
-  other origins, which CORS lets in, with bearer tokens rather than cookies. A signed-out page
-  there has no token to send, so its `POST` was refused as from another site (`403 cross_site`).
-  A request whose `Origin` is on the list now passes every check as one from the server's own
-  site would: writes, CORS preflights, WebSocket handshakes and `strict`. Only `Origin` is read,
-  not `Referer`, and `allowed_hosts` still applies.
-- **The match is exact** on scheme, host and port, case ignored, with a default port (80 for
-  `http`, 443 for `https`) the same as none: `https://app.example.com` lets in neither
-  `http://app.example.com`, `https://app.example.com:8443` nor `https://www.app.example.com`.
-- **It returns a `Result`**: an entry that is not an origin (a path, a wildcard, another scheme,
-  `null`) is refused when the guard is built, as a `BadOrigin` that names it.
-- **List only origins you trust like your own pages.** A browser may send the server's cookies
-  with their requests too, as `SameSite` allows (a sibling under the same domain gets a `Lax` or
-  `Strict` cookie), and a script injected into a listed page could act with them.
+- **`allowed_origins([...])`** is for a server whose own apps have pages on other origins. CORS lets
+  these pages call the API, and they use bearer tokens, not cookies. A signed-out page there has no
+  token to send, so the guard refused its `POST` as a request from another site (`403 cross_site`).
+  A request whose `Origin` is on the list now passes every check, as a request from the server's own
+  site does. This includes writes, CORS preflights, WebSocket handshakes and `strict`. The guard
+  reads only `Origin`, not `Referer`, and `allowed_hosts` still applies.
+- **The match is exact** on scheme, host and port, and ignores case. A default port (80 for `http`,
+  443 for `https`) is the same as no port. `https://app.example.com` does not permit
+  `http://app.example.com`, `https://app.example.com:8443` or `https://www.app.example.com`.
+- **It returns a `Result`.** An entry that is not an origin is refused when the guard is built, as a
+  `BadOrigin` that names it. Examples are a path, a wildcard, another scheme and `null`.
+- **List only origins that you trust like your own pages.** A browser may also send the server's
+  cookies with their requests, as `SameSite` permits. For example, a sibling under the same domain
+  gets a `Lax` or `Strict` cookie. A script that is injected into a listed page could use these
+  cookies.
 
 ## Upgrading to 0.7.0
 
-A new feature, and nothing for an app to change: `sokkel-accounts` can issue and check short-lived
-signed access tokens, behind `access-tokens` (off by default), and three examples are renamed. A
-state that implements `Authenticator` itself compiles as before. The template and
-`@winterop-com/sokkel-api` are as they were.
+There is a new feature, and an app has nothing to change. `sokkel-accounts` can issue and check
+short-lived signed access tokens, behind `access-tokens` (off by default). Three examples have new
+names. A state that implements `Authenticator` itself compiles as before. The template and
+`@winterop-com/sokkel-api` did not change.
 
-The access tokens are for an application split into one central service that keeps the accounts
-and several services, each with its own database, that need to know who is signed in without
-asking it.
+The access tokens are for an application that has one central service and several other services.
+The central service keeps the accounts. Each other service has its own database, and must know who
+is signed in without a request to the central service.
 
-- **The token** is a compact JWS signed with EdDSA (Ed25519, `ed25519-dalek`): a `kid` header
-  (the key's RFC 7638 thumbprint), and the account (`sub`), its email, display name and roles, the
-  issuer, the audience, and when it was issued and expires.
-- **`access::Issuer`**, on the central service, signs one from a signed-in session for an
-  audience on its list, for 1 to 60 minutes (5 by default in the exchange). Its key comes from
-  the environment (`ACCESS_TOKEN_SIGNING_KEY` by convention) or a secret store;
+- **The token** is a compact JWS signed with EdDSA (Ed25519, `ed25519-dalek`). It has a `kid` header
+  (the RFC 7638 thumbprint of the key). It has the account (`sub`), its email, display name and
+  roles, the issuer, the audience, and the times of issue and expiry.
+- **`access::Issuer`**, on the central service, signs a token from a signed-in session for an
+  audience on its list. The token lasts 1 to 60 minutes (5 by default in the exchange). The key
+  comes from the environment (`ACCESS_TOKEN_SIGNING_KEY` by convention) or a secret store.
   `cargo run -p sokkel-accounts --example access_keys --features access-tokens` makes one.
 - **`access::Verifier`**, on every other service, holds the public keys by key id
-  (`ACCESS_TOKEN_PUBLIC_KEYS`, several for rotation) and checks the algorithm (EdDSA only), the
-  signature, the issuer, the audience, expiry and not-before, answering the claims or a
-  `VerifyError` naming the check that failed. No storage, no call to the central service.
-- **Axum:** `SignedIn` takes an access token as `Authorization: Bearer` when the state's
-  `Authenticator::access_token` (new, none by default) checks it, so a handler takes the account
-  the same way as with a session; a state takes sessions, tokens or both. `SignedIn` has
-  `is_access_token`. The `exchange` handler, on the central service, trades a session for a token
-  (`400 unknown_audience` for an audience the issuer does not know, `401` without a session).
-- `AccountId` is now also `sokkel_accounts::AccountId` (still `postgres::AccountId`), as a token
-  names the account without the `postgres` feature.
+  (`ACCESS_TOKEN_PUBLIC_KEYS`, several for rotation). It checks the algorithm (EdDSA only), the
+  signature, the issuer, the audience, expiry and not-before. It answers the claims, or a
+  `VerifyError` that names the check that failed. It uses no storage and does not call the central
+  service.
+- **Axum:** `SignedIn` takes an access token as `Authorization: Bearer`, if the state checks it with
+  `Authenticator::access_token` (new, none by default). Thus a handler takes the account the same
+  way as with a session. A state takes sessions, tokens or both. `SignedIn` has `is_access_token`.
+- **Exchange:** the `exchange` handler, on the central service, trades a session for a token. It
+  answers `400 unknown_audience` for an audience that the issuer does not know, and `401` without a
+  session.
+- `AccountId` is now also `sokkel_accounts::AccountId` (still `postgres::AccountId`), because a
+  token names the account without the `postgres` feature.
 
-Signing out ends a session at once, but a token lives until it expires: keep lifetimes to a few
-minutes. To rotate the key, add the new public key to every verifier, switch the issuer, then
-remove the old key. The template is one service and does not use them.
+A sign-out ends a session at once, but a token is good until it expires: keep lifetimes to a few
+minutes. To rotate the key:
 
-Three examples are renamed, so no two crates build an example of the same name: `sokkel-accounts`'
-`server` is now `sign_in`, `sokkel-telemetry`'s is `http_spans` and `sokkel-webapps`' is
-`embedded`. Nothing for an app to change.
+1. Add the new public key to every verifier.
+2. Switch the issuer.
+3. Remove the old key.
+
+The template is one service and does not use access tokens.
+
+Three examples have new names, so that no two crates build an example of the same name.
+`sokkel-accounts`' `server` is now `sign_in`, `sokkel-telemetry`'s is `http_spans` and
+`sokkel-webapps`' is `embedded`. An app has nothing to change.
 
 ## Upgrading to 0.6.0
 
-A new crate, and nothing for an app to change: `sokkel-webapps` is new, and the template now
-serves its web app from the binary with it. The other crates and
-`@winterop-com/sokkel-api` are as they were.
+There is a new crate, `sokkel-webapps`, and an app has nothing to change. The template now uses it
+to serve its web app from the binary. The other crates and `@winterop-com/sokkel-api` did not
+change.
 
-[`sokkel-webapps`](crates/sokkel-webapps) serves web apps built into the binary
-beside the API, so one artifact holds the server and the apps that match it:
+[`sokkel-webapps`](crates/sokkel-webapps) serves web apps that are built into the binary beside the
+API. Thus one artifact holds the server and the apps that match it:
 
-- **One app or several**, each under a path (`/`, `/admin/`) or walled off on a host of its own,
-  which then serves only its apps. A build is compiled in with rust-embed's derive (re-exported,
-  so a program needs no dependency of its own) or given in memory.
-- **Client routes get `index.html`; a missing file is `404`**: anything under `assets/` and any
-  name with an extension (but under the routes an app names), and anything under `/api`, so an old
-  chunk or a mistyped API path is never answered with a page.
-- **Caching**: hashed files under `assets/` are kept a year (`immutable`), everything else is
+- **One app or several.** Each app is under a path (`/`, `/admin/`) or isolated on a host of its
+  own, which then serves only its apps. Compile a build in with rust-embed's derive (re-exported, so
+  a program needs no dependency of its own), or give the build in memory.
+- **Client routes get `index.html`; a missing file is `404`.** The `404` is for anything under
+  `assets/` and any name with an extension (but not under the routes that an app names). It is also
+  for anything under `/api`. Thus an old chunk or an incorrect API path never gets a page as its
+  answer.
+- **Caching**: hashed files under `assets/` are kept for a year (`immutable`). Everything else is
   `no-cache`, with an `ETag` and `304`.
-- **A Content-Security-Policy on every page**, from a `Policy` builder: the build's scripts and
-  each inline script of the page by its SHA-256 (read at start-up, and again for a rebuilt page),
-  `connect-src 'self'` plus what the app adds (a map's tiles), `frame-ancestors 'none'`. Pages
-  also carry `Referrer-Policy`, `Cross-Origin-Opener-Policy` and `X-Frame-Options`; every file
-  `nosniff` and `Cross-Origin-Resource-Policy: same-origin`, as `CrossSiteGuard`'s
-  `same_origin_resources` sends. The crate's guide says how it sits with `CrossSiteGuard` and
-  `SessionCookie`.
+- **A Content-Security-Policy on every page**, from a `Policy` builder. It permits the scripts of
+  the build, and each inline script of the page by its SHA-256. The server reads the inline scripts
+  at start-up, and again for a rebuilt page. The policy also has `connect-src 'self'` plus what the
+  app adds (a map's tiles), and `frame-ancestors 'none'`.
+- **Other headers.** Pages also carry `Referrer-Policy`, `Cross-Origin-Opener-Policy` and
+  `X-Frame-Options`. Every file carries `nosniff` and `Cross-Origin-Resource-Policy: same-origin`,
+  as `CrossSiteGuard`'s `same_origin_resources` sends. The guide of the crate tells how to use it
+  with `CrossSiteGuard` and `SessionCookie`.
 
-**The template** serves its web app's build at `/` (`src/web.rs`), inside the guard, so
-`server.allowed_hosts` covers the page too; `make build` builds the app and a release binary with
-it compiled in. Until the app is built the server serves the API alone. A project made from an
-older template can take `src/web.rs`, the `app_serving` split in `lib.rs` and `tests/web.rs` from
-`templates/sokkel-app`.
+**The template** serves the build of its web app at `/` (`src/web.rs`), inside the guard, so
+`server.allowed_hosts` covers the page too. `make build` builds the app, and a release binary with
+the app compiled in. Until the app is built, the server serves the API alone. For a project made
+from an older template, you can take `src/web.rs`, the `app_serving` split in `lib.rs` and
+`tests/web.rs` from `templates/sokkel-app`.
 
 ## Upgrading to 0.5.1
 
-A patch to `sokkel-accounts`' cross-site guard, and nothing for an app to change: a strict guard
-now lets a link from another site open a page, and `only_hosts` is new. An app that worked
-around either can drop the workaround. `@winterop-com/sokkel-api` is as it was.
+This is a patch to the cross-site guard of `sokkel-accounts`, and an app has nothing to change. A
+strict guard now lets a link from another site open a page, and `only_hosts` is new. If an app has a
+workaround for one of these, you can remove the workaround. `@winterop-com/sokkel-api` did not
+change.
 
 `sokkel-accounts`' `CrossSiteGuard`:
 
 - **`strict(true)` lets a link from another site open a page.** A top-level navigation by `GET` or
-  `HEAD` (`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`) passes, as the site that
-  started it cannot read the answer. A frame, a form posted, and a request from a script or an
-  `<img>` from another site are still refused, so a strict API answers as before. To be strict
-  about the API alone, layer a strict guard on the API's router and a plain one around the rest.
-- **`only_hosts` serves no host for an empty list**, where `allowed_hosts` (unchanged) serves any:
-  for a host list read from settings that must fail closed, without a made-up host standing in
-  for "none".
+  `HEAD` (`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`) passes, because the site that
+  started it cannot read the answer. The guard still refuses these from another site: a frame, a
+  posted form, and a request from a script or an `<img>`. Thus a strict API answers as before. To be
+  strict about the API alone, layer a strict guard on the router of the API and a plain guard around
+  the rest.
+- **`only_hosts` serves no host for an empty list**, but `allowed_hosts` (unchanged) serves any
+  host. Use `only_hosts` for a host list that is read from settings and must fail closed. You do not
+  need a false host name to mean "none".
 
 ## Upgrading to 0.5.0
 
 `sokkel-accounts` guards a session kept in a cookie and hashes passwords more strongly. Two things
-change for an app: one that uses `cookieSession` must add `CrossSiteGuard`, and stored password
-hashes are upgraded at the next sign-in, at a higher cost for each. `@winterop-com/sokkel-api`'s
-code is as it was; its README now names the `X-Client` header `SessionCookie` looks for.
+change for an app:
+
+- An app that uses `cookieSession` must add `CrossSiteGuard`.
+- Stored password hashes are upgraded at the next sign-in, and each hash costs more.
+
+The code of `@winterop-com/sokkel-api` did not change. Its README now names the `X-Client` header
+that `SessionCookie` looks for.
 
 `sokkel-accounts` (the `axum` feature) has what a server needs to keep a session in a cookie:
 
-- **An app that uses `cookieSession` must add the guard.** A browser sends the session cookie
-  with every request to the server, whatever page caused it, so a form or script on another site
-  can spend it. Put `CrossSiteGuard` in front of the routes that read it: it refuses a request
-  another site caused (`Sec-Fetch-Site`, or an `Origin` that is not the host) that may change
-  something and carries no bearer token, signing in included, and a WebSocket handshake whose
-  `Origin` is not its `Host`. Never answer another site with CORS consent.
-- **`SessionCookie`** sets and clears the cookie (`HttpOnly`, `SameSite`, `Path`, `Secure`), and
-  by default counts it only on a request that names its client in `X-Client`, one cookie per
-  client. `Authenticator::session_cookie` gives it to the `SignedIn` extractor; `cookie_name`
-  still works as it did.
-- **The template** keeps the web app's session in a cookie (`X-Client: app`, `SameSite=Strict`,
-  `Path=/api`) behind the guard, with `server.secure_cookies` and `server.allowed_hosts`
-  settings. Its dev server's proxy keeps `Host` (`changeOrigin` off), which the live feed's
-  check needs. A project made from an older template can take the same changes from
+- **An app that uses `cookieSession` must add the guard.** A browser sends the session cookie with
+  every request to the server, whatever page caused it. Thus a form or script on another site can
+  use the cookie. Put `CrossSiteGuard` in front of the routes that read it. Never answer another
+  site with CORS consent. The guard refuses:
+  - a request that another site caused (`Sec-Fetch-Site`, or an `Origin` that is not the host), if
+    it may change something and carries no bearer token. This includes sign-in.
+  - a WebSocket handshake whose `Origin` is not its `Host`.
+- **`SessionCookie`** sets and clears the cookie (`HttpOnly`, `SameSite`, `Path`, `Secure`). By
+  default, the cookie counts only on a request that names its client in `X-Client`, with one cookie
+  per client. `Authenticator::session_cookie` gives it to the `SignedIn` extractor. `cookie_name`
+  still operates as before.
+- **The template** keeps the session of the web app in a cookie (`X-Client: app`, `SameSite=Strict`,
+  `Path=/api`) behind the guard, with `server.secure_cookies` and `server.allowed_hosts` settings.
+  The proxy of its dev server keeps `Host` (`changeOrigin` off), which the check of the live feed
+  needs. For a project made from an older template, you can take the same changes from
   `templates/sokkel-app`.
 
-The crate's guide, "Cookies and cross-site requests", has the details.
+For the details, refer to "Cookies and cross-site requests" in the guide of the crate.
 
 `sokkel-accounts` hashes passwords under a `HashingPolicy`, and the default is stronger:
 
-- **Argon2id with 64 MiB, 3 passes and 1 lane**, where it was the argon2 crate's default of 19
+- **Argon2id with 64 MiB, 3 passes and 1 lane.** Before, it was the default of the argon2 crate: 19
   MiB and 2 passes (OWASP's minimum). `HashingPolicy::new(memory_kib, passes, lanes)` and
-  `Accounts::with_hashing_policy` set another; `hash_password`, `needs_rehash` and
-  `verify_password_or_dummy` keep working, under the default.
-- **Existing hashes are upgraded at the next sign-in.** They keep verifying; a sign-in whose
-  stored hash is weaker than the policy (less memory or fewer passes) stores a new one. A
-  stronger hash is kept, so lowering the policy takes nothing from stored hashes. Until an
-  account signs in, a wrong password for it is refused in the old hash's time, which timing can
-  tell from an email with no account.
-- **Each hash and each verification costs about 64 MiB and 100 ms** (under 20 ms before), signing
-  in included. The Postgres flows run at most `max_concurrent` at once (the machine's threads,
-  at most 4: 256 MiB) and queue the rest; `with_max_concurrent` sets it.
+  `Accounts::with_hashing_policy` set another. `hash_password`, `needs_rehash` and
+  `verify_password_or_dummy` continue to operate, under the default.
+- **Existing hashes are upgraded at the next sign-in.** They continue to verify. If the stored hash
+  is weaker than the policy (less memory or fewer passes), the sign-in stores a new one. A stronger
+  hash is kept, so a lower policy does not weaken stored hashes. Until an account signs in, a wrong
+  password for it is refused in the time of the old hash. Timing can tell this from an email with no
+  account.
+- **Each hash and each verification costs about 64 MiB and 100 ms** (under 20 ms before). This
+  includes sign-in. The Postgres flows run at most `max_concurrent` at the same time (the machine's
+  threads, at most 4: 256 MiB) and queue the rest. `with_max_concurrent` sets it.
 
 ## Upgrading to 0.4.0
 
-`@winterop-com/sokkel-api` can hold a session a server keeps in an `HttpOnly` cookie, with no
-token in the page (its README, "A session in a cookie"). One thing changes:
+`@winterop-com/sokkel-api` can hold a session that a server keeps in an `HttpOnly` cookie, with no
+token in the page. Refer to "A session in a cookie" in its README. One thing changes:
 
 - **`Session.token` is optional.** Code that reads `session.token` as a `string` now sees
-  `string | undefined`: pass it on as `session?.token ?? null`, or give the client
-  `cookieSession` and keep no token. The crates are as they were.
+  `string | undefined`. Pass it on as `session?.token ?? null`, or give the client `cookieSession`
+  and keep no token. The crates did not change.
 - **A server that sets the session cookie must guard against requests from other sites**: see
   [Upgrading to 0.5.0](#upgrading-to-050) for `sokkel-accounts`' `CrossSiteGuard` and
   `SessionCookie`.
@@ -272,26 +303,30 @@ token in the page (its README, "A session in a cookie"). One thing changes:
 
 The live relay sends a server only what it watches. Two things change:
 
-- **Upgrade every server at once.** A server on an older release never says what it watches,
-  so the servers on 0.3.0 send its clients nothing from theirs. Stop them all, upgrade, start
-  them; `sokkel_live::postgres::MIGRATOR` adds the two tables the relay now keeps.
-- **A relay of your own adds `watch` and `unwatch`.** `Relay` has them without defaults; one
-  that wraps `PgRelay` passes them on, and `send_on` too, or the others send it nothing.
+- **Upgrade every server at once.** A server on an older release never says what it watches. Thus
+  the servers on 0.3.0 send its clients nothing from their own. Stop all the servers, upgrade them,
+  and start them. `sokkel_live::postgres::MIGRATOR` adds the two tables that the relay now keeps.
+- **A relay of your own adds `watch` and `unwatch`.** `Relay` has them without defaults. If your
+  relay wraps `PgRelay`, pass them on, and `send_on` too. If you do not, the other servers send it
+  nothing.
 
 ## A new product: the template
 
-`templates/sokkel-app` is where a new product starts: a Rust workspace on the crates with a
-domain crate and one example resource, a web app on sokkel-ui and `@winterop-com/sokkel-api`, and
-the tooling, CI, rules for agents and documents a project needs. Its
-[README](templates/sokkel-app/README.md) says what is in it and what to change first.
+A new product starts from `templates/sokkel-app`. It has:
+
+- a Rust workspace on the crates, with a domain crate and one example resource
+- a web app on sokkel-ui and `@winterop-com/sokkel-api`
+- the tooling, CI, rules for agents and documents that a project needs
+
+Its [README](templates/sokkel-app/README.md) tells what is in it and what to change first.
 
 ```sh
 scripts/new-project.sh my-app ../my-app      # beside this checkout
 ```
 
-`make template-check` makes a project in a temporary directory and runs its `make check` against
-this repository's Postgres, in a fresh database; `make template-refresh` writes the template's
-generated files again.
+`make template-check` makes a project in a temporary directory. It then runs the project's
+`make check` against the Postgres of this repository, in a fresh database. `make template-refresh`
+writes the generated files of the template again.
 
 ## Development
 
@@ -300,7 +335,7 @@ make db       # Postgres on 127.0.0.1:54331, for the crates that keep data
 make check    # format, clippy with warnings denied, the docs, every test, the web package's check
 ```
 
-`make help` lists the rest. [CLAUDE.md](CLAUDE.md) holds the rules the crates keep.
+`make help` lists the rest. [CLAUDE.md](CLAUDE.md) has the rules that the crates keep.
 
 ## License
 
