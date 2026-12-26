@@ -1,38 +1,44 @@
-The App Name API. Everything is JSON under `/api`; this reference is served at `/api/docs`, and
-the document it is drawn from at `/api/openapi.json`.
+The App Name API. Everything is JSON under `/api`. This reference is served at `/api/docs`, and
+its source document at `/api/openapi.json`.
 
 ## Signing in
 
-Sign up or in (`POST /api/auth/sign-up`, `POST /api/auth/sign-in`) to get a session's token, and
-send it with each request as `Authorization: Bearer <token>`. A session ends when signed out
-(`POST /api/auth/sign-out`) or after 30 days unused.
+Sign up or sign in (`POST /api/auth/sign-up`, `POST /api/auth/sign-in`) to get the token of a
+session. Send it with each request as `Authorization: Bearer <token>`. A session ends when you sign
+out (`POST /api/auth/sign-out`) or after 30 days without use.
 
-A web app names itself in an `X-Client` header on every request (`X-Client: app`). Signing up or
-in with it puts the session in that app's cookie (`app_name_session_app`: `HttpOnly`,
-`SameSite=Strict`, sent to `/api` only) and leaves the token out of the answer, so no script on
-the page can read it; the cookie counts only on a request that sends `X-Client` too, and signing
-out clears it. A bearer token, when one is sent, comes before the cookie.
+A web app names itself in an `X-Client` header on every request (`X-Client: app`). A sign-up or
+sign-in with this header puts the session in the cookie of that app (`app_name_session_app`:
+`HttpOnly`, `SameSite=Strict`, sent to `/api` only). The answer then does not have the token, so no
+script on the page can read it. The cookie counts only on a request that sends `X-Client` too, and a
+sign-out clears it. If a bearer token is sent, it comes before the cookie.
 
-A request another site's page caused (`Sec-Fetch-Site`, or an `Origin` that is not this host)
-that may change something and has no bearer token is refused with `cross_site`, signing in
-included; so is a WebSocket handshake whose `Origin` is not its `Host`. The API answers no
-cross-origin (CORS) request, and must not start to: the cookie's guard relies on it.
+The API refuses these requests with `cross_site`:
+
+- a request that another site's page caused, if it may change something and has no bearer token.
+  This includes sign-in. `Sec-Fetch-Site` shows such a request, or an `Origin` that is not this
+  host.
+- a WebSocket handshake whose `Origin` is not its `Host`.
+
+The API answers no cross-origin (CORS) request, and must not start to: the guard of the cookie
+relies on it.
 
 ## The live feed
 
-`GET /api/live` is a WebSocket that tells an app of changes as they happen. Browsers cannot set
-headers on one, so the token comes in the first message, `{"type":"auth","token":"..."}`, or, for
-a web app whose session is in its cookie, the app is named in the query (`/api/live?client=app`)
-and the first message is `{"type":"auth"}`; the
-server answers `{"type":"ready",...}`, then a `note` message for each note of yours written from
-then on. A refused token gets an `error` message with the code `unauthorized`, and the socket
-closes; so does a feed whose session ends while it is open, within half a minute. Nothing is
-replayed: after a reconnect, fetch what is current. The messages are the `ServerMessage` and
-`ClientMessage` schemas.
+`GET /api/live` is a WebSocket that tells an app about changes as they occur. Browsers cannot set
+headers on a WebSocket, so the first message carries the token: `{"type":"auth","token":"..."}`. If
+the session of a web app is in its cookie, the query names the app (`/api/live?client=app`), and the
+first message is `{"type":"auth"}`.
+
+The server answers `{"type":"ready",...}`. It then sends a `note` message for each note of yours
+that is written after that. A refused token gets an `error` message with the code `unauthorized`,
+and the socket closes. The same occurs, within half a minute, if the session of a feed ends while
+the feed is open. Nothing is replayed: after a reconnect, fetch what is current. The messages are
+the `ServerMessage` and `ClientMessage` schemas.
 
 ## Errors
 
-Every error is an RFC 9457 problem, sent as `application/problem+json`: `type`, `title`,
+Every error is an RFC 9457 problem, sent as `application/problem+json`. It has `type`, `title`,
 `status`, `detail` (words for people, which may change) and `code` (stable: what an app branches
 on). Each code has one status.
 

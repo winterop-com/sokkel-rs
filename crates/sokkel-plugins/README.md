@@ -1,8 +1,8 @@
 # sokkel-plugins
 
 Plugins for an app, as programs in any language. A plugin is a folder with a `plugin.json` and a
-program; the app finds it, shows what it says of itself, and runs it once a person has enabled it.
-No plugin runs inside the app, and the crate opens no port.
+program. The app finds the plugin and shows what it says about itself. The app runs it only after a
+person has enabled it. No plugin runs inside the app, and the crate opens no port.
 
 - [The smallest plugin](#the-smallest-plugin)
 - [In the app](#in-the-app)
@@ -29,10 +29,10 @@ No plugin runs inside the app, and the crate opens no port.
 printf '{"items": [{"title": "Hello"}]}'
 ```
 
-It is started for each question, prints one JSON object and ends. What the object holds is between
-the app and its plugins, but for `"cache": false`: the answer is of the moment, and not to be used
-again. A program that ends with another status than 0 has failed, and the last line it wrote to
-standard error says why.
+The app starts the program for each question. The program prints one JSON object and ends. The app
+and its plugins decide what the object holds, with one exception. `"cache": false` means that the
+answer is only for that moment, and must not be used again. If a program ends with a status other
+than 0, it has failed. The last line that it wrote to standard error says why.
 
 ## In the app
 
@@ -49,34 +49,34 @@ let answer = plugins.ask("hello", "Ada", &Cancel::new()).unwrap();
 println!("{}", answer.value);
 ```
 
-Every call blocks: an app with a window asks on another thread, and uses the `Cancel` when the
-answer is no longer waited for. The program is then ended with what it started, all that is still in
-its process group. `Settings` holds the limits (10 seconds and 1 MB unless told otherwise), the
-variables a plugin is given, and those it is not, such as the app's tokens.
+Every call blocks. An app with a window must ask on another thread, and use the `Cancel` when it no
+longer waits for the answer. The program is then ended together with what it started: all that is
+still in its process group. `Settings` holds the limits (10 seconds and 1 MB by default). It also
+holds the variables that a plugin gets, and those that it does not get, such as the app's tokens.
 
-Ending a session can take half a second, so `disable`, `end_idle` and dropping the last `Plugins` are
-not for the window's thread either.
+The end of a session can take half a second. Thus, do not call `disable` or `end_idle`, or drop the
+last `Plugins`, on the thread of the window.
 
 ## plugin.json
 
 | Key | Is |
 |---|---|
-| `name` | What it is called. The folder's name is its id |
+| `name` | The name of the plugin. The folder's name is its id |
 | `run` | The program and its arguments. `./` in front finds the program in the folder |
 | `description`, `version` | Shown as they are |
 | `mode` | `once`, the default, or `session` |
-| `protocol` | 1, and may be left out. A later one than the app speaks is refused |
+| `protocol` | 1, and may be left out. If it is later than the app speaks, it is refused |
 | `permissions` | What it reaches and why: `{"network": "Asks GitHub"}` |
 | `offers` | What other plugins may ask of it: `[{"name": "search", "description": "..."}]` |
 | `calls` | What it asks of others: `["github.search"]` |
 
-Any other key is a section for one app, by the app's name, read with `Manifest::section`. The other
-apps never see it, so one plugin can serve several.
+Any other key is a section for one app. The key is the app's name, and the app reads the section
+with `Manifest::section`. The other apps never see it, so one plugin can serve several apps.
 
 ## A session
 
-With `"mode": "session"` the program stays, and each line on its standard input and output is one
-JSON object:
+With `"mode": "session"` the program continues to run. Each line on its standard input and output is
+one JSON object:
 
 ```text
 app     {"id":1,"method":"greet","params":{"name":"Ada"}}
@@ -87,10 +87,11 @@ app     {"id":3,"method":"greet","params":{}}
 app     {"cancel":3}
 ```
 
-Requests may be answered in any order. The session starts with the first `Plugins::call`, and ends
-when its standard input closes: when the app goes, disables the plugin, or calls
-`Plugins::end_idle`. A line that is no message or is too long ends it at once, with an error to
-show. One that has died is started again by the next request and never by itself.
+A plugin may answer requests in any order. The session starts with the first `Plugins::call`. It
+ends when its standard input closes: when the app ends, disables the plugin, or calls
+`Plugins::end_idle`. A line that is not a message, or that is too long, ends the session at once,
+with an error to show. If a session has died, the next request starts it again. It never starts by
+itself.
 
 In Rust the plugin's side is `serve`:
 
@@ -106,30 +107,41 @@ sokkel_plugins::serve(|request, _asked| match request.method.as_str() {
 
 ## Plugins that ask one another
 
-While it answers the app, a plugin in a session may ask another for something, always through the
-app: `asked.call("github", "search", params)`. The app passes it on when the one has `github.search`
-in its `calls`, the other has `search` in its `offers`, and both are enabled. For a plugin that is
-off the failure has the code `not_enabled`, and the app does not turn it on.
+While a plugin in a session answers the app, it may ask another plugin for something. It always asks
+through the app: `asked.call("github", "search", params)`. The app passes the request on only if:
 
-The other plugin hears who asks in the request's `from`, which the app fills in from the program it
-started. A call shares the time and the cancelling of the request it is made for, never leads back
-to a plugin that is asking already, and goes at most four plugins deep. A plugin that runs once can
-be asked, by the method `ask` with `{"words": "..."}`, but cannot ask.
+- the plugin that asks has `github.search` in its `calls`
+- the other plugin has `search` in its `offers`
+- both plugins are enabled
+
+If a plugin is off, the failure has the code `not_enabled`, and the app does not turn the plugin on.
+
+The `from` of the request tells the other plugin who asks. The app fills in `from`, from the program
+that it started. A call has these limits:
+
+- It shares the time and the cancellation of the request that it is made for.
+- It never leads back to a plugin that already asks.
+- It goes at most four plugins deep.
+
+A plugin that runs once can be asked, by the method `ask` with `{"words": "..."}`, but it cannot
+ask.
 
 ## Where plugins are
 
-`in_folders` looks in the folders the app names. `common_folder` is the one apps on a machine can
-share, `~/.local/share/sokkel/plugins`; each app still enables a plugin for itself. `on_path` finds
-programs by a prefix on the `PATH`. Those print their manifest when run with `manifest`, and are
-asked for it once they are enabled.
+`in_folders` looks in the folders that the app names. `common_folder` is the folder that apps on a
+machine can share, `~/.local/share/sokkel/plugins`. Each app still enables a plugin for itself.
+`on_path` finds programs by a prefix on the `PATH`. Those programs print their manifest when they
+are run with `manifest`. They are asked for it only after they are enabled.
 
 ## Safety
 
-A plugin runs as the person who enabled it, with all they have access to. `permissions` is a promise
-by its author, to be shown and not relied on: this is no sandbox. A plugin that calls another gets
-through it what it was not given itself, so an app shows `calls` beside the permissions.
+A plugin runs as the person who enabled it, with all the access that the person has. `permissions`
+is a promise by its author. Show it, but do not rely on it: this is no sandbox. A plugin that calls
+another plugin gets through it what it was not given itself. Thus an app shows `calls` beside the
+permissions.
 
-A program is ended with its process group. One that leaves the group on purpose is not ended with it.
+A program is ended with its process group. If a program leaves the group on purpose, it is not ended
+with the group.
 
 ## Examples
 
@@ -153,5 +165,5 @@ macOS and Linux.
 
 - A sandbox.
 - What plugins add to an app, and how it is drawn.
-- Keeping answers: `Answer::cache` says whether the app may.
-- Installing and updating plugins.
+- A store of answers: `Answer::cache` says if the app may keep an answer.
+- Installation and updates of plugins.

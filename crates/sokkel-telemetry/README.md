@@ -1,10 +1,10 @@
 # sokkel-telemetry
 
-Logs, traces and metrics for a Rust service, set up in one call: a log on
-standard error always, and OpenTelemetry's traces, metrics and logs sent
-over OTLP (HTTP with protobuf) when an endpoint is set. Where telemetry goes
-is configured by OpenTelemetry's standard `OTEL_*` variables, which the SDK
-reads itself; the program says only who it is and what to filter.
+Logs, traces and metrics for a Rust service, set up in one call. There is always
+a log on standard error. When an endpoint is set, the crate also sends
+OpenTelemetry's traces, metrics and logs over OTLP (HTTP with protobuf).
+OpenTelemetry's standard `OTEL_*` variables configure where telemetry goes, and
+the SDK reads them itself. The program says only who it is and what to filter.
 
 - [Quick start](#quick-start)
 - [Turning export on](#turning-export-on)
@@ -50,36 +50,45 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 ./billing
 
 | Variable | What it does |
 |---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Where to send. Setting it turns export on. |
-| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and its kin | One signal's endpoint; only that signal is exported. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Where to send. If it is set, export is on. |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and similar | The endpoint of one signal; only that signal is exported. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Headers for each export, such as a backend's key. |
-| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | Win over the program's name and attributes. |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | Override the program's name and attributes. |
 | `OTEL_TRACES_SAMPLER`, `OTEL_METRIC_EXPORT_INTERVAL`, `OTEL_BSP_*`, `OTEL_BLRP_*` | Sampling, and how often and how much is sent. |
 | `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` | `none` turns that signal off. |
 | `OTEL_SDK_DISABLED` | `true` turns everything off. |
 
-When it exports, `init` installs the global tracer and meter providers, the
-W3C trace-context propagator, and a bridge that sends `tracing` events as
-OpenTelemetry logs carrying their trace and span. The exporter's own HTTP
-client and the SDK are never exported, so sending telemetry does not make
-more of it.
+When it exports, `init` installs:
+
+- the global tracer and meter providers
+- the W3C trace-context propagator
+- a bridge that sends `tracing` events as OpenTelemetry logs, with their trace
+  and span
+
+The exporter's own HTTP client and the SDK are never exported. Thus the export
+of telemetry does not make more telemetry.
 
 ## What the program says
 
-`Config` holds the service's name (its `service.name` unless
-`OTEL_SERVICE_NAME` says otherwise, and its tracer's name), its version,
-resource attributes of its own, and two filters in `RUST_LOG`'s syntax:
-what the log on standard error shows, and what goes out over OTLP. Each
-filter has a default the program picks and a value its settings may give;
-an empty value means the default, and a value that does not parse is warned
-of and the default used. The crate's own spans (the HTTP layer's, target
-`sokkel_telemetry`) pass both filters at `info` unless a filter names that
-target itself. A problem never stops the program from starting.
+`Config` holds:
+
+- the name of the service. This is its `service.name`, unless
+  `OTEL_SERVICE_NAME` gives another, and the name of its tracer
+- the version of the service
+- resource attributes of its own
+- two filters in `RUST_LOG`'s syntax: one for what the log on standard error
+  shows, and one for what goes out over OTLP
+
+Each filter has a default that the program picks, and a value that its settings
+may give. An empty value means the default. If a value does not parse, the crate
+gives a warning and uses the default. The crate's own spans (from the HTTP
+layer, target `sokkel_telemetry`) pass both filters at `info`, unless a filter
+names that target itself. A problem never stops the program from starting.
 
 ## HTTP servers
 
-With the `axum` feature, `http::HttpLayer` gives each request a server span
-after OpenTelemetry's HTTP semantic conventions:
+With the `axum` feature, `http::HttpLayer` gives each request a server span that
+follows OpenTelemetry's HTTP semantic conventions:
 
 ```rust
 use axum::Router;
@@ -92,20 +101,21 @@ let app: Router = Router::new()
     .layer(HttpLayer::new(metrics));
 ```
 
-- The span is named for the method and the route's template
+- The name of the span is the method and the template of the route
   (`GET /invoices/{id}`), never the path sent.
 - It carries `http.request.method`, `http.route`, `url.path` and
   `http.response.status_code`.
 - A request with a W3C `traceparent` continues the caller's trace.
 - A 5xx answer marks the span failed, with `error.type`; a 4xx does not.
-- `http.server.request.duration` and `http.server.active_requests` are
-  recorded with the method, the status, the route and `url.scheme`. A
-  non-standard method is `_OTHER`, so clients cannot create series.
+- `http.server.request.duration` and `http.server.active_requests` are recorded
+  with the method, the status, the route and `url.scheme`. A non-standard method
+  is `_OTHER`, so clients cannot create series.
 
 ## Background work
 
-Work a request starts but does not wait for gets a trace of its own, linked
-to the request's, so the request's trace ends when the request does:
+Some work is started by a request, but the request does not wait for it. This
+work gets a trace of its own, linked to the trace of the request. Thus the trace
+of the request ends when the request does:
 
 ```rust,ignore
 sokkel_telemetry::spawn_linked(
@@ -114,21 +124,21 @@ sokkel_telemetry::spawn_linked(
 );
 ```
 
-`link_to_current` does the linking alone, for work spawned another way.
+`link_to_current` makes only the link, for work that is spawned another way.
 
 ## Testing
 
-Pass a meter from a provider with the SDK's `InMemoryMetricExporter` where
-the program would use the global one (`HttpMetrics::new(&meter)`), and read
-what was recorded; tests running side by side then never count each other's
-requests. `tests/http.rs` does this for the HTTP layer, and reads spans from
-an `InMemorySpanExporter`.
+Where the program would use the global meter, pass a meter from a provider with
+the SDK's `InMemoryMetricExporter` (`HttpMetrics::new(&meter)`). Then read what
+was recorded. Tests that run at the same time then never count each other's
+requests. `tests/http.rs` does this for the HTTP layer, and reads spans from an
+`InMemorySpanExporter`.
 
 ## Examples
 
 | Example | Shows |
 |---|---|
-| `export` | A short job that logs, traces and counts; it prints, or exports when `OTEL_EXPORTER_OTLP_ENDPOINT` is set: `cargo run -p sokkel-telemetry --example export` |
+| `export` | A short job that logs, traces and counts. It prints, or exports when `OTEL_EXPORTER_OTLP_ENDPOINT` is set: `cargo run -p sokkel-telemetry --example export` |
 | `http_spans` | An axum server with the HTTP layer and linked background work: `cargo run -p sokkel-telemetry --example http_spans` |
 
 Grafana's `grafana/otel-lgtm` image is a local collector with dashboards:

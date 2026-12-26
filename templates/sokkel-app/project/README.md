@@ -1,13 +1,16 @@
 # App Name
 
-A Rust server and a web app on the sokkel foundation: accounts, notes (the example resource), an
-API described with OpenAPI, typed settings, telemetry, and a web app on sokkel-ui.
+A Rust server and a web app on the sokkel foundation. It has accounts, notes (the example resource),
+an API described with OpenAPI, typed settings, telemetry, and a web app on sokkel-ui.
 
 ## Quick start
 
-You need Rust (stable), [Bun](https://bun.sh), Docker and the GitHub CLI (`gh`) signed in, and a
-checkout of the sokkel crates where `Cargo.toml` looks for them (see
-[docs/development.md](docs/development.md)).
+You need:
+
+- Rust (stable), [Bun](https://bun.sh) and Docker
+- the GitHub CLI (`gh`), signed in
+- a checkout of the sokkel crates where `Cargo.toml` looks for them (see
+  [docs/development.md](docs/development.md))
 
 ```sh
 make db        # Postgres in Docker, on 127.0.0.1:54330
@@ -25,15 +28,15 @@ make server              # the API on http://127.0.0.1:8080
 cd web && bun run dev    # the app on http://localhost:5173, handing /api to the server
 ```
 
-The server also serves the built app at `/`: `make build` builds it into a release binary,
+The server also serves the built app at `/`. `make build` builds the app into a release binary,
 `target/release/app-name`, that needs nothing beside it.
 
-`make check` runs everything CI runs; `make help` lists the rest.
+`make check` runs everything that CI runs. `make help` lists the rest.
 
 ## The documents
 
 - [docs/index.md](docs/index.md): what is where.
-- [docs/development.md](docs/development.md): setting up, running, testing, settings, telemetry.
+- [docs/development.md](docs/development.md): setup, how to run and test, settings, telemetry.
 - [docs/architecture.md](docs/architecture.md): the crates and the web app, and where things go.
 - [docs/decisions.md](docs/decisions.md): what was decided, and why.
 - [docs/library-gaps.md](docs/library-gaps.md): what the sokkel libraries lack.

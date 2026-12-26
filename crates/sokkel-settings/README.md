@@ -1,12 +1,13 @@
 # sokkel-settings
 
-Typed settings for Rust programs, in the spirit of Python's
-[pydantic-settings](https://docs.pydantic.dev/latest/concepts/pydantic_settings/):
-derive `Settings` on a serde struct, and load it from defaults, a `.env`
-file, a TOML or YAML file, a secrets directory and environment variables.
-Every value remembers where it came from, so an error names the variable or
-the file and line that holds a bad value, and a `settings` command can list
-each setting with its source.
+Typed settings for Rust programs, similar to Python's
+[pydantic-settings](https://docs.pydantic.dev/latest/concepts/pydantic_settings/).
+Derive `Settings` on a serde struct, and load it from defaults, a `.env` file, a
+TOML or YAML file, a secrets directory and environment variables.
+
+Every value keeps its source. Thus an error names the variable, or the file and
+line, that holds a bad value. A `settings` command can list each setting with
+its source.
 
 - [Quick start](#quick-start)
 - [Sources and their order](#sources-and-their-order)
@@ -73,7 +74,7 @@ assert_eq!(config.port, 9090);
 assert_eq!(config.database.pool, 5);
 ```
 
-When something is wrong, every problem is reported at once, each with its
+If something is wrong, the crate reports every problem at once, each with its
 key and source:
 
 ```text
@@ -85,43 +86,45 @@ cannot load settings, 3 problems:
 
 ## Sources and their order
 
-Lowest precedence first; each source overrides the ones above it:
+The lowest precedence is first. Each source overrides the ones above it:
 
 | | Source | Set with | Why it ranks here |
 |---|---|---|---|
 | 1 | Defaults | `#[setting(default = ...)]`, `#[setting(default)]` | In the code, documented, always there |
-| 2 | `.env` file | `#[settings(dotenv = ".env")]`, `Builder::dotenv` | A developer's convenience: it only fills gaps, and never overrides what a deployment sets |
+| 2 | `.env` file | `#[settings(dotenv = ".env")]`, `Builder::dotenv` | For the convenience of a developer: it only fills gaps, and never overrides what a deployment sets |
 | 3 | Config file | `#[settings(config_file = "app.toml")]`, `Builder::file`, `Builder::optional_file` | Shared settings, often committed; one per environment through `config_env` |
 | 4 | Secrets directory | `Builder::secrets_dir("/run/secrets")` | Mounted by the deployment; a committed file must not override it |
-| 5 | Environment | the process environment, or `Builder::env_vars` | Set per process: an operator can override anything without editing a file |
+| 5 | Environment | the process environment, or `Builder::env_vars` | Set per process: an operator can override anything and not edit a file |
 
-The secrets directory sits above the config file, unlike in
-pydantic-settings, for the reason in the table.
+The secrets directory is above the config file, unlike in pydantic-settings, for
+the reason in the table.
 
-A higher source replaces a setting's value whole, lists and maps
-included; only the tables of nested structs merge key by key, so a file
-can set `database.url` while the environment sets `database.password`.
+A higher source replaces the whole value of a setting, lists and maps included.
+Only the tables of nested structs merge key by key. Thus a file can set
+`database.url` while the environment sets `database.password`.
 
-- **Defaults**: `default = expr` takes a value of the field's type, and may
-  call functions or name `Self`; `default` alone uses the type's `Default`.
-  An `Option` is `None` when nothing sets it.
-- **`.env`**: comments, `export`, single quotes (literal), double quotes
-  (with `\n`, `\t`, `\"`, `\\`), and quoted values over several lines.
-  `$VARIABLES` are not expanded, and the process environment is never
-  changed: child processes do not see `.env` values.
+- **Defaults**: `default = expr` takes a value of the field's type, and may call
+  functions or name `Self`. `default` alone uses the type's `Default`. An
+  `Option` is `None` when nothing sets it.
+- **`.env`**: comments, `export`, single quotes (literal), double quotes (with
+  `\n`, `\t`, `\"`, `\\`), and quoted values over several lines. `$VARIABLES`
+  are not expanded. The process environment is never changed, so child processes
+  do not see `.env` values.
 - **Config file**: TOML (`.toml`) or YAML (`.yaml`, `.yml`), chosen by
-  extension. `Builder::file` names a file that must exist,
-  `optional_file` one that may not; a malformed file is always an error,
-  with its line. The variable named by `config_env` (such as `APP_CONFIG`)
-  points at the file to read instead, and that file must exist.
-- **Secrets directory**: one file per setting, named like its variable in
-  any case, holding the value less one final newline. A missing directory
-  is fine.
-- **Environment**: names match ignoring case; see below.
-- **Custom providers**: anything implementing `Provider`, such as a vault
-  client or parsed command-line flags. `Builder::provider` puts one on top;
-  `Builder::sources` reorders the sources, leaves some out, or places a
-  provider anywhere.
+  extension.
+  - `Builder::file` names a file that must exist, and `optional_file` names one
+    that may not exist.
+  - A malformed file is always an error, with its line.
+  - The variable named by `config_env` (such as `APP_CONFIG`) points at the file
+    to read instead, and that file must exist.
+- **Secrets directory**: one file per setting. The name of the file is the name
+  of the variable, in any case. The file holds the value, and one final newline
+  is removed. A missing directory is not an error.
+- **Environment**: names match and ignore case. Refer to the section below.
+- **Custom providers**: anything that implements `Provider`, such as a vault
+  client or parsed command-line flags. `Builder::provider` puts one on top.
+  `Builder::sources` changes the order of the sources, leaves some out, or puts
+  a provider anywhere.
 
 ```rust
 use sokkel_settings::{Origin, Settings, Source, Value};
@@ -157,16 +160,22 @@ assert_eq!(config.log_level, "warn");
 
 ## Variable names
 
-A setting's variable is the prefix, then its key path in upper case,
-joined by the nested delimiter (`__` unless set): `database.pool` under
-`env_prefix = "APP_"` is `APP_DATABASE__POOL`. `#[setting(env = "NAME")]`
-replaces the derived name (with no prefix), and `#[setting(alias = "OLD")]`
-adds names that keep working; the first one set wins. Serde's `rename` and
-`rename_all` change the key and the variable alike.
+The variable of a setting is the prefix, then its key path in upper case. The
+nested delimiter (`__` unless set) joins the keys. Thus `database.pool` under
+`env_prefix = "APP_"` is `APP_DATABASE__POOL`.
 
-Variables are text, converted to the field's type: numbers; booleans from
-`true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`; lists from `a, b` or
-`[a, b]`; maps from `{ key = value }`; enums from a variant's name.
+- `#[setting(env = "NAME")]` replaces the derived name (with no prefix).
+- `#[setting(alias = "OLD")]` adds names that continue to operate. The first one
+  that is set wins.
+- Serde's `rename` and `rename_all` change the key and the variable alike.
+
+Variables are text, converted to the type of the field:
+
+- numbers
+- booleans from `true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`
+- lists from `a, b` or `[a, b]`
+- maps from `{ key = value }`
+- enums from the name of a variant
 
 ```rust
 use sokkel_settings::Settings;
@@ -192,9 +201,9 @@ assert!(config.verbose);
 
 ## Nested settings
 
-`#[setting(nested)]` marks a field whose struct derives `Settings` itself:
-a table in a file, a key prefix in variable names. Nested structs nest as
-deep as needed and keep their own defaults and validators.
+`#[setting(nested)]` marks a field whose struct derives `Settings` itself. It is
+a table in a file, and a key prefix in variable names. You can nest structs as
+deep as you need. They keep their own defaults and validators.
 
 ```rust
 use sokkel_settings::Settings;
@@ -222,15 +231,21 @@ assert_eq!((config.database.url.as_str(), config.database.pool), ("postgres://db
 
 ## Secrets
 
-`Secret<T>` prints `[redacted]` in `Debug` and `Display`; `.expose()`
-gives the value. It does not implement `Serialize`. Fields of type
-`Secret<T>` or `Option<Secret<T>>`, through an alias too, and fields marked
-`#[setting(secret)]`, are also masked in the listing and in error messages;
-on a nested field, `secret` masks every setting inside.
-A type that holds a `Secret` deeper inside, such as a list of them, is
-recognized when it is spelled out but not through an alias; mark it
-`#[setting(secret)]` to be sure. Messages from validation are shown as
-written, so they should say what is wrong without repeating the value.
+`Secret<T>` prints `[redacted]` in `Debug` and `Display`. `.expose()` gives the
+value. It does not implement `Serialize`.
+
+These fields are also masked in the listing and in error messages:
+
+- fields of type `Secret<T>` or `Option<Secret<T>>`, through an alias too
+- fields marked `#[setting(secret)]`. On a nested field, `secret` masks every
+  setting inside
+
+A type can hold a `Secret` deeper inside, such as a list of them. The crate
+recognizes such a type when it is spelled out, but not through an alias. To be
+sure, mark it `#[setting(secret)]`.
+
+Messages from validation are shown as written. Thus, say what is wrong in them,
+and do not repeat the value.
 
 ```rust
 use sokkel_settings::{Secret, Settings};
@@ -248,9 +263,9 @@ assert_eq!(format!("{config:?}"), "Config { api_key: Secret([redacted]) }");
 
 ## Validation
 
-`#[settings(validate = path)]` names a function `fn(&Self) -> Result<(),
-Violations>`, run once every value has its type. The loader adds where
-each named key's value came from:
+`#[settings(validate = path)]` names a function
+`fn(&Self) -> Result<(), Violations>`. The loader runs it after every value has
+its type. The loader adds where the value of each named key came from:
 
 ```rust
 use sokkel_settings::{Settings, Violations};
@@ -279,18 +294,20 @@ assert_eq!(
 
 ## Errors
 
-`Error` holds every problem found, not only the first. Its `Display` is
-meant to be printed as it is; `Error::problems` gives each `Problem` with
-its key and `Origin`, for programs that report them their own way. A source
-that cannot be read (a missing required file, a syntax error with its
-line, a failing provider) stops the load before values are looked at.
+`Error` holds every problem found, not only the first. You can print its
+`Display` as it is. `Error::problems` gives each `Problem` with its key and
+`Origin`, for programs that report them in their own way.
+
+If a source cannot be read, the load stops before it looks at values. Examples
+are a missing required file, a syntax error with its line, and a provider that
+fails.
 
 ## Listing and example files
 
-`Builder::explain` returns every setting with its value (secrets masked),
-its source, its variables and its doc, plus keys a file set that no
-setting reads (often typos). It does not deserialize, so it works when
-loading fails. Print it from a `settings` subcommand:
+`Builder::explain` returns every setting with its value (secrets masked), its
+source, its variables and its doc. It also returns the keys that a file set but
+no setting reads (often typos). It does not deserialize, so it operates when the
+load fails. Print it from a `settings` subcommand:
 
 ```text
 port = 9090
@@ -305,13 +322,17 @@ database.pool = 9
 ```
 
 The struct writes its own example files from its docs and defaults:
-`Settings::template()` (TOML), `Settings::template_for(Format::Yaml)` and
-`Settings::env_template()` (a `.env` file). Every setting is there with its
-doc and its variables (aliases included), showing its default or a
-placeholder marked `Required.`, `Optional.` or secret; a secret's value is
-never written. Settings are commented out with a bare `#`, explanations
-with `# `, so a file loads as the defaults do and removing a `#` gives the
-value shown:
+
+- `Settings::template()` (TOML)
+- `Settings::template_for(Format::Yaml)`
+- `Settings::env_template()` (a `.env` file)
+
+Every setting is there with its doc and its variables (aliases included). It
+shows its default, or a placeholder marked `Required.`, `Optional.` or secret.
+The value of a secret is never written.
+
+A bare `#` comments out a setting, and `# ` starts an explanation. Thus a file
+loads as the defaults do. If you remove a `#`, you get the value shown:
 
 ```toml
 # The port to listen on.
@@ -353,18 +374,20 @@ database:
 #DATABASE_URL=
 ```
 
-A nested struct whose field has a serde default is commented out whole,
-header included, since even an empty table would stop that default from
-applying.
+If the field of a nested struct has a serde default, the whole struct is
+commented out, header included. The reason is that an empty table would also
+stop that default.
 
 ## Testing
 
-Tests should neither depend on the machine's environment nor change it.
-The builder takes what a test needs instead: `env_vars` replaces the
-process environment with a map, `no_env` with an empty one;
-`dotenv_contents` gives `.env` entries as a string; `provider` with a
-`Value` stands in for a file; `no_file` and `no_dotenv` ignore the files
-the struct names.
+Tests must not depend on the environment of the machine, and must not change it.
+The builder takes what a test needs instead:
+
+- `env_vars` replaces the process environment with a map, and `no_env` with an
+  empty one.
+- `dotenv_contents` gives `.env` entries as a string.
+- `provider` with a `Value` replaces a file.
+- `no_file` and `no_dotenv` ignore the files that the struct names.
 
 ```rust
 use sokkel_settings::{Builder, Problem, Settings};
@@ -391,9 +414,9 @@ assert_eq!(config.database_url, "postgres://test");
 
 ### Twelve-factor services
 
-Keep all configuration in the environment: a prefix for the service's own
-settings, `env = "..."` for names shared with other tools, and nothing
-read from files.
+Keep all configuration in the environment. Use a prefix for the service's own
+settings and `env = "..."` for names shared with other tools. Read nothing from
+files.
 
 ```rust,no_run
 use sokkel_settings::{Settings, Source};
@@ -419,10 +442,10 @@ fn main() -> Result<(), sokkel_settings::Error> {
 
 ### Docker and Kubernetes secrets
 
-Docker mounts secrets as files in `/run/secrets`; Kubernetes mounts a
-Secret's keys as files in a volume. Name each file (or key) like the
-setting's variable, and point `secrets_dir` at the directory. A missing
-directory is fine, so the same binary runs outside a container.
+Docker mounts secrets as files in `/run/secrets`. Kubernetes mounts the keys of
+a Secret as files in a volume. Give each file (or key) the name of the setting's
+variable, and point `secrets_dir` at the directory. A missing directory is not
+an error, so the same binary runs outside a container.
 
 ```rust,no_run
 use sokkel_settings::{Secret, Settings};
@@ -467,9 +490,9 @@ stringData:
 
 ### A config file per environment
 
-Commit a file per environment and choose one with a variable at start-up.
-`config_file` is the default for local runs; `config_env` overrides it,
-and the file it names must exist.
+Commit a file per environment, and choose one with a variable at start-up.
+`config_file` is the default for local runs. `config_env` overrides it, and the
+file that it names must exist.
 
 ```rust,no_run
 use sokkel_settings::Settings;
@@ -489,14 +512,14 @@ fn main() -> Result<(), sokkel_settings::Error> {
 }
 ```
 
-Variables still override the file, so an operator can change one setting
-for one process without editing it.
+Variables still override the file. Thus an operator can change one setting for
+one process and not edit the file.
 
 ### Example files
 
-Generate the example files from the struct and check them in, so the
-settings a service reads and the files that document them cannot drift
-apart. One test writes them when asked and fails when they are stale:
+Generate the example files from the struct and commit them. Then the settings
+that a service reads and the files that document them always agree. One test
+writes the files when asked, and fails when they are out of date:
 
 ```rust,ignore
 use sokkel_settings::{Format, Settings};
@@ -521,16 +544,18 @@ fn example_files_are_current() {
 }
 ```
 
-CI runs the tests, so a change to a setting's doc, default or name that
-leaves the files behind fails the build. `UPDATE_EXAMPLES=1 cargo test`
-rewrites them; the diff shows what a reader of the files will see change.
-Writing YAML needs no cargo feature.
+CI runs the tests. If a change to the doc, default or name of a setting does not
+update the files, the build fails. `UPDATE_EXAMPLES=1 cargo test` writes them
+again. The diff shows what changes for a reader of the files. To write YAML, you
+need no cargo feature.
 
 ### Command-line tools
 
-A tool reads a config file from the user's config directory if there is
-one, takes flags above everything else through a `Provider`, and offers
-`settings` and `init` subcommands built on `explain` and `template`.
+This tool:
+
+- reads a config file from the user's config directory, if there is one
+- takes flags above everything else, through a `Provider`
+- has `settings` and `init` subcommands, built on `explain` and `template`
 
 ```rust,no_run
 use sokkel_settings::{Origin, Settings, Value};
@@ -579,7 +604,7 @@ On the struct, `#[settings(...)]`:
 |---|---|
 | `env_prefix = "APP_"` | Prefix of derived variable names; none by default |
 | `nested_delimiter = "__"` | Joins nested keys in variable names |
-| `config_env = "APP_CONFIG"` | Variable naming the config file |
+| `config_env = "APP_CONFIG"` | Variable that names the config file |
 | `config_file = "app.toml"` | Config file read if present |
 | `dotenv = ".env"` | `.env` file read if present |
 | `validate = path` | `fn(&Self) -> Result<(), Violations>`, run after loading |
@@ -595,8 +620,8 @@ On a field, `#[setting(...)]`:
 | `nested` | A struct that derives `Settings` itself |
 | `secret` | Mask the value, when its type is not `Secret`; on a `nested` field, every setting in it |
 
-Serde's `rename`, `rename_all`, `default`, `skip`, `deserialize_with` and
-`with` are honored; `flatten` is refused at compile time.
+The crate obeys serde's `rename`, `rename_all`, `default`, `skip`,
+`deserialize_with` and `with`. It refuses `flatten` at compile time.
 
 ## Examples
 
@@ -605,10 +630,10 @@ Runnable programs in [`examples/`](examples):
 | Example | Shows |
 |---|---|
 | `basic` | Defaults and the environment; `APP_PORT=9000 cargo run --example basic` |
-| `nested` | Nested structs, their variable names, walking the schema |
+| `nested` | Nested structs, their variable names, a walk through the schema |
 | `secrets` | `Secret<T>`, `#[setting(secret)]`, a secrets directory |
 | `validation` | Validators on a struct and a nested one, all problems reported |
-| `yaml` | A YAML file, and an error pointing at its line |
+| `yaml` | A YAML file, and an error that points at its line |
 | `layered` | Every source at once, and the listing of where each value came from |
 | `explain` | A `settings` command: `explain`, `toml`, `yaml`, `env` and `check` |
 | `provider` | Command-line flags as a provider, and a layer placed mid-order |
@@ -616,50 +641,55 @@ Runnable programs in [`examples/`](examples):
 
 ## Features and dependencies
 
-`toml` (the `toml` crate's parser) and `yaml` (`saphyr`) are on by
-default. Without them the library depends on serde alone, and a file in a
-format that is off is refused with a message naming the feature. The
-value tree, the merging, the deserializer, the `.env` parser and the error
-type are this crate's own.
+`toml` (the `toml` crate's parser) and `yaml` (`saphyr`) are on by default.
+Without them the library depends on serde alone. If the format of a file is off,
+the crate refuses the file with a message that names the feature.
+
+These parts are this crate's own: the value tree, the merge, the deserializer,
+the `.env` parser and the error type.
 
 ## Compared with figment and confique
 
 What this crate does that they do not:
 
-- Provenance down to the line: errors and the listing name the file and
-  line, the variable, the `.env` entry or the secret file of each value.
-  [figment](https://docs.rs/figment) tracks the provider and file but not
-  the line; [confique](https://docs.rs/confique) names the source of a
-  failing layer.
-- Every problem at once: each field is checked on its own when the whole
-  struct fails, so missing and malformed values are listed together.
-- A `.env` fallback that does not touch the process environment, and a
-  secrets directory, as pydantic-settings has.
-- A listing of every setting with its value, source and doc, and of keys
-  no setting reads.
-- Variable names derived from a prefix and the key path, with per-field
-  names and aliases. confique needs a variable named on each field; figment
-  derives names from a prefix and can remap them with a closure, but has no
-  per-field names or aliases.
+- The source of each value, down to the line. Errors and the listing name the
+  file and line, the variable, the `.env` entry or the secret file.
+  [figment](https://docs.rs/figment) tracks the provider and file but not the
+  line. [confique](https://docs.rs/confique) names the source of a layer that
+  fails.
+- Every problem at once. When the whole struct fails, each field is checked on
+  its own, so missing and malformed values are listed together.
+- A `.env` fallback that does not change the process environment, and a secrets
+  directory, as pydantic-settings has.
+- A listing of every setting with its value, source and doc, and of keys that no
+  setting reads.
+- Variable names derived from a prefix and the key path, with per-field names
+  and aliases. confique needs a variable named on each field. figment derives
+  names from a prefix and can remap them with a closure, but has no per-field
+  names or aliases.
 - `Secret<T>` masked in `Debug`, in listings and in error messages.
 
 What they do that this crate does not:
 
-- figment has profiles (`dev`, `release`) and a large ecosystem of
-  providers; it is mature and widely used, notably by Rocket.
-- figment and confique read JSON (confique also JSON5) and layer any
-  number of files; this crate reads one config file, plus custom
-  providers.
-- confique writes templates in JSON5 as well as TOML and YAML, and checks
-  each layer's types on its own as a partial struct; this crate also
-  writes a `.env` template.
-- figment maps environment variables onto any key, including the keys of
-  a map field; this crate maps only declared settings, and takes maps as
+- figment has profiles (`dev`, `release`) and many providers. It is mature and
+  widely used, notably by Rocket.
+- figment and confique read JSON (confique also JSON5) and layer any number of
+  files. This crate reads one config file, plus custom providers.
+- confique writes templates in JSON5 as well as TOML and YAML. It checks the
+  types of each layer on its own as a partial struct. This crate also writes a
+  `.env` template.
+- figment maps environment variables onto any key, including the keys of a map
+  field. This crate maps only declared settings, and takes maps as
   `{ key = value }` in one variable.
-- Both have years of use behind them; this crate is new.
+- Both have years of use. This crate is new.
 
 ## Not included
 
-Possible later work: command-line arguments as a source (use a `Provider`
-meanwhile), reloading when a file changes, remote sources, JSON, more than
-one config file, and profiles.
+Possible later work:
+
+- command-line arguments as a source (use a `Provider` meanwhile)
+- a reload when a file changes
+- remote sources
+- JSON
+- more than one config file
+- profiles

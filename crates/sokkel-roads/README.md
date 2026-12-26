@@ -1,10 +1,15 @@
 # sokkel-roads
 
 Street graphs from OpenStreetMap, and routes over them, in memory and
-offline: no routing server. Build a graph from an Overpass answer (or
-fetch one, with the `fetch` feature), keep it as a compact file, and find
-the shortest or fastest route between two points by A*, snap a position to
-the nearest street, and name the street at a point.
+offline: no routing server. You can:
+
+- build a graph from an Overpass answer (or fetch one, with the `fetch` feature)
+- keep the graph as a compact file
+- find the shortest or fastest route between two points by A*
+- snap a position to the nearest street
+- get the name of the street at a point
+
+Contents:
 
 - [Quick start](#quick-start)
 - [What a graph knows](#what-a-graph-knows)
@@ -46,41 +51,46 @@ assert_eq!(kept.segment_count(), graph.segment_count());
 
 ## What a graph knows
 
-- **Positions**: `LatLng` (WGS84 degrees; haversine distance, bearing,
-  offsets in meters), `Path` (a line walked by distance: where a vehicle is
-  after so many meters), `BoundingBox` (around a point, contains, cut into
-  tiles).
-- **Which roads**: `osm::Speeds` lists the `highway` classes a vehicle uses
-  and its speed on each, in km/h; `Speeds::car()` has OSRM's car speeds.
-  Ways closed to motor vehicles, parking aisles, drive-throughs and areas
-  are left out, by the same rules as the query `osm::query` makes.
-- **One-way streets**: `oneway=yes|true|1`, `-1|reverse`, `no`; untagged
-  motorways and roundabouts are one-way. Routes never drive them backwards.
-- **Speeds**: the class's speed, or the way's `maxspeed` (km/h or mph) when
-  lower.
-- **Names**: each segment keeps its way's `name`.
+- **Positions** have three types:
+  - `LatLng`: WGS84 degrees, with haversine distance, bearing, and offsets in
+    meters.
+  - `Path`: a line measured by distance. It tells where a vehicle is after a
+    number of meters.
+  - `BoundingBox`: a box around a point. It can tell if it contains a point, and
+    you can cut it into tiles.
+- **Which roads**: `osm::Speeds` lists the `highway` classes that a vehicle uses
+  and its speed on each, in km/h. `Speeds::car()` has OSRM's car speeds. Ways
+  closed to motor vehicles, parking aisles, drive-throughs and areas are left
+  out, by the same rules as the query that `osm::query` makes.
+- **One-way streets**: `oneway=yes|true|1`, `-1|reverse`, `no`. Untagged
+  motorways and roundabouts are one-way. Routes never go backwards on them.
+- **Speeds**: the speed of the class, or the way's `maxspeed` (km/h or mph) when
+  it is lower.
+- **Names**: each segment keeps the `name` of its way.
 - **One connected network**: `GraphBuilder::build` keeps the largest part in
-  which every point can be driven to from every other (the largest strongly
-  connected component), so a route always exists. Tiles of an area are
-  joined where they share nodes.
+  which a vehicle can drive from every point to every other point. This is the
+  largest strongly connected component, so a route always exists. Tiles of an
+  area are joined where they share nodes.
 
 ## Routes
 
-`RoadGraph::route(from, to, metric)` snaps both ends to the nearest point of
-any street (part way along a segment, not only at junctions), then searches
-by A* for the shortest (`Metric::Distance`) or the fastest (`Metric::Time`)
-route. A `Route` has its `path` (from `from` to `to` through the streets),
-its `distance_m` along the streets and its `duration_s` at each segment's
-speed. `RoadGraph::path(a, b)` is the shortest route's line, or the straight
-line when there is none.
+`RoadGraph::route(from, to, metric)` snaps both ends to the nearest point of any
+street. This can be part way along a segment, not only at a junction. It then
+searches by A* for the shortest (`Metric::Distance`) or the fastest
+(`Metric::Time`) route.
+
+A `Route` has its `path`, from `from` to `to` through the streets. It also has
+its `distance_m` along the streets and its `duration_s` at the speed of each
+segment. `RoadGraph::path(a, b)` is the line of the shortest route, or the
+straight line when there is no route.
 
 ## Snapping and street names
 
-`snap(p)` gives the nearest point of any street, its distance and the
-street's name. `street_at(p)` names the named street passing closest within
-120 m (`STREET_NEAR_M`); `street_near(p, meters)` takes the distance. A grid
-of 150 m cells lists every segment in each cell it crosses, so a long
-segment is found however far its ends are.
+`snap(p)` gives the nearest point of any street, its distance and the name of
+the street. `street_at(p)` gives the name of the nearest named street within 120
+m (`STREET_NEAR_M`). `street_near(p, meters)` takes the distance. A grid of 150
+m cells lists every segment in each cell that it crosses. Thus the crate finds a
+long segment, however far its ends are.
 
 ## The file
 
@@ -93,22 +103,26 @@ segment is found however far its ends are.
 | Segments | Ends (`u32` each), name index (`u32`), speed in km/h (`u8`), flags (`u8`, 1 for one-way) |
 | Names | Length (`u16`) and UTF-8 |
 
-Reading checks everything: any bytes give a graph or a `ReadError`, never a
-panic, and a corrupt count allocates nothing. Version 1 (`ROAD`, without
-one-way rules or speeds) is still read, two-way at 30 km/h;
-`format_version()` says which version a graph came from, so an application
-can fetch again a graph that lacks what the current version keeps.
+The reader checks everything: any bytes give a graph or a `ReadError`, never a
+panic. A corrupt count allocates nothing. The reader still accepts version 1
+(`ROAD`, without one-way rules or speeds), as two-way at 30 km/h.
+`format_version()` says which version a graph came from. Thus, if a graph does
+not have what the current version keeps, an application can fetch it again.
 
 ## Fetching from Overpass
 
-With the `fetch` feature, `fetch::Overpass` fetches an area: cut into tiles
-of 0.04 degrees, one at a time, each tried on every server in turn, in four
-rounds with waits of 10, 20 and 40 seconds between them. An answer the
-server cut short (a timeout or running out of memory, said in its remark) is
-a failure, so a partial graph is never built. The caller gives the
-`user_agent` (the HTTP header): the application's name and how to reach
-its makers, as the public servers' rules ask. Fetch rarely, keep the file, and run your own Overpass
-server for heavy use.
+With the `fetch` feature, `fetch::Overpass` fetches an area:
+
+- It cuts the area into tiles of 0.04 degrees and fetches one at a time.
+- It tries each tile on every server in turn, in four rounds. It waits 10, 20
+  and 40 seconds between the rounds.
+- An answer that the server cut short is a failure, so a partial graph is never
+  built. The cause can be a timeout or a lack of memory, which the server says
+  in its remark.
+
+The caller gives the `user_agent` (the HTTP header): the name of the application
+and how to contact its makers. The rules of the public servers ask for this.
+Fetch rarely, and keep the file. For heavy use, run your own Overpass server.
 
 ```rust
 use sokkel_roads::fetch::Overpass;
@@ -119,9 +133,8 @@ let area = BoundingBox::around(ll(48.8584, 2.2945), 2_000.0);
 let graph = overpass.fetch_area(area, |done, total| eprintln!("{done}/{total}")).await?;
 ```
 
-An application that records progress or traces each tile loops over
-`Overpass::tiles` with `Overpass::fetch_tile` and a `GraphBuilder` of its
-own.
+If an application records progress or traces each tile, it can loop over
+`Overpass::tiles` with `Overpass::fetch_tile` and a `GraphBuilder` of its own.
 
 ## Size and speed
 
@@ -132,24 +145,27 @@ Measured on two real graphs (release build):
 | A European capital's center, all two-way | 94,000 | 97,000 | 97 km² | 7.4 MB | 77 KB | 2.1 MB |
 | An Asian business district and around, with names | 50,000 | 55,000 | 92 km² | 4.2 MB | 46 KB | 1.2 MB |
 
-About 80 bytes a point, or 50 to 80 KB per km² of a dense city's box: a
-city of 1,000 km² fits in under 100 MB. Reading the first file takes about
-30 ms, a route across it about half a millisecond, snapping a point near
-the streets a few microseconds. The graph is read-only once built: share
-one behind an `Arc`.
+This is about 80 bytes for each point, or 50 to 80 KB per km² of the box of a
+dense city. A city of 1,000 km² fits in under 100 MB. For the first graph:
+
+- It takes about 30 ms to read the file.
+- A route across it takes about half a millisecond.
+- It takes a few microseconds to snap a point near the streets.
+
+The graph is read-only after it is built: share one behind an `Arc`.
 
 ## Examples
 
 | Example | Shows |
 |---|---|
 | `route` | The fixture's graph, the shortest and the fastest route, the streets they take, the file (`cargo run -p sokkel-roads --example route`) |
-| `fetch_area` | Fetching a real area from Overpass, saving it, reading it back and routing across it (`--features fetch`; run by hand, it asks a public server) |
+| `fetch_area` | It fetches a real area from Overpass, saves it, reads it back and finds a route across it (`--features fetch`). Run it by hand, because it asks a public server |
 
-The fixture, `fixtures/town.json`, is a hand-written Overpass answer of a
-made-up town (4 KB): a grid of streets, two of them one-way, a ring road
-that is longer but faster, a service road, and things the builder leaves
-out (a footway, a private drive, an island, a one-way spur with no way
-back).
+The fixture, `fixtures/town.json`, is a hand-written Overpass answer of an
+invented town (4 KB). It has a grid of streets, two of them one-way, a ring road
+that is longer but faster, and a service road. It also has things that the
+builder leaves out: a footway, a private drive, an island, and a one-way spur
+with no way back.
 
 ## Features and dependencies
 
@@ -163,13 +179,16 @@ and nothing else.
 
 ## Map data
 
-OpenStreetMap data is (c) OpenStreetMap contributors, under the Open
-Database License. Credit OpenStreetMap where routes or streets from it are
-shown; a graph file handed out is a database under the same license.
+OpenStreetMap data is (c) OpenStreetMap contributors, under the Open Database
+License. Credit OpenStreetMap where you show routes or streets from it. If you
+give a graph file to others, it is a database under the same license.
 
 ## Not included
 
-Turn restrictions and turn costs, traffic by time of day, ferries, walking
-and cycling profiles (their access rules differ), routes through several
-stops, isochrones, and precomputation (contraction hierarchies) for
-country-sized graphs.
+- turn restrictions and turn costs
+- traffic by time of day
+- ferries
+- walking and cycling profiles (their access rules differ)
+- routes through several stops
+- isochrones
+- precomputation (contraction hierarchies) for country-sized graphs
