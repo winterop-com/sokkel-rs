@@ -1,9 +1,9 @@
 # sokkel-jobs
 
-A durable background job queue on Postgres, with no broker beside it.
-Jobs are rows; a program enqueues typed jobs, in its own transaction if it
-likes, and workers in any number of processes claim them with
-`FOR UPDATE SKIP LOCKED`, run their handlers, retry failures with
+A durable background job queue on Postgres, with no separate broker. Jobs are
+rows. A program enqueues typed jobs, and can do this in its own transaction.
+Workers in any number of processes claim the jobs with
+`FOR UPDATE SKIP LOCKED` and run their handlers. They retry failures with
 backoff, and enqueue recurring jobs.
 
 - [Quick start](#quick-start)
@@ -65,36 +65,40 @@ async fn main_like(pool: sqlx::PgPool) -> Result<(), sokkel_jobs::Error> {
 
 ## How it works
 
-- **A job is a row** in `sokkel_jobs`: id (UUID v7), queue, kind, JSON
-  payload, priority, `run_at`, attempts and maximum, state (`queued`,
-  `running`, `done`, `failed`, `cancelled`), last error, timestamps, an
-  optional unique key, and a lease (`locked_by`, `locked_until`).
-- **Claiming** is one short `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE
-  SKIP LOCKED)`: workers skip rows another is claiming instead of waiting,
-  so they never block each other or claim the same job.
-- **Handlers run outside any transaction** the worker holds, so a long job
-  holds no lock. The worker renews the job's lease while it runs, and
+- **A job is a row** in `sokkel_jobs`. It has:
+  - an id (UUID v7), a queue, a kind, a JSON payload and a priority
+  - `run_at`, the number of attempts and the maximum
+  - a state (`queued`, `running`, `done`, `failed`, `cancelled`), the last
+    error and timestamps
+  - an optional unique key, and a lease (`locked_by`, `locked_until`)
+- **Claiming** is one short
+  `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED)`. A worker does
+  not wait for a row that another worker claims: it skips the row. Thus workers
+  never block each other and never claim the same job.
+- **Handlers run outside any transaction** of the worker, so a long job holds
+  no lock. The worker renews the lease of the job while the job runs. It
   records the outcome in one more short statement.
-- **A dead worker's jobs come back** when their lease runs out.
-- **`LISTEN/NOTIFY` wakes idle workers** when a job is queued (at commit).
-  A worker with nothing due sleeps until the next job for later is due, and
+- **The jobs of a dead worker come back** when their lease runs out.
+- **`LISTEN/NOTIFY` wakes idle workers** when a job is queued (at commit). A
+  worker with nothing due sleeps until the next job for later is due. It also
   polls every few seconds in case a notification was lost.
 
 ## The tables
 
-`sokkel_jobs::MIGRATOR` is a sqlx `Migrator` with the job tables, the
-trigger and the indexes. It records what it ran in its own table,
+`sokkel_jobs::MIGRATOR` is a sqlx `Migrator` with the job tables, the trigger
+and the indexes. It records what it ran in its own table,
 `_sokkel_jobs_migrations`, so its versions never collide with the
-application's migrations; run both at start-up. A later version that
-changes the tables adds a migration the same call applies. The SQL is in
-[`migrations/`](migrations); a program that wants one history can copy it
-into its own and apply later changes by hand.
+application's migrations. Run both at start-up. If a later version changes the
+tables, it adds a migration, and the same call applies it.
+
+The SQL is in [`migrations/`](migrations). If a program needs one history, it
+can copy the SQL into its own history and apply later changes by hand.
 
 ## Enqueueing, and the outbox
 
-`enqueue` and `Enqueue::execute` take the pool, a connection, or the
-caller's open transaction. Given a transaction, the job exists exactly when
-the business change commits, and not at all if it rolls back: the
+`enqueue` and `Enqueue::execute` take the pool, a connection, or the caller's
+open transaction. With a transaction, the job exists exactly when the business
+change commits. If the transaction rolls back, there is no job. This is the
 **transactional outbox** pattern, with the job table as the outbox.
 
 ```rust
@@ -111,10 +115,9 @@ tx.commit().await?;
 ```
 
 `enqueue` and `execute` are generic over sqlx's `Acquire`, and the compiler
-cannot prove their futures `Send` on a borrowed connection. Where the
-future must be `Send` (a web handler, a spawned task), use `enqueue_on`
-and `Enqueue::execute_on`, which take the connection itself
-(`&mut *tx`):
+cannot prove that their futures are `Send` on a borrowed connection. Where the
+future must be `Send` (a web handler, a spawned task), use `enqueue_on` and
+`Enqueue::execute_on`. They take the connection itself (`&mut *tx`):
 
 ```rust
 let mut tx = pool.begin().await?;
@@ -128,7 +131,7 @@ tx.commit().await?;
 | `priority` | `Job::PRIORITY` (0) | Higher runs first among due jobs |
 | `max_attempts` | `Job::MAX_ATTEMPTS` (20) | Attempts before it fails |
 | `run_at`, `delay` | now | Not before then, by the database's clock |
-| `unique_key` | none | Nothing enqueued while a queued or running job of the kind holds the key |
+| `unique_key` | none | Nothing is enqueued while a queued or running job of the kind holds the key |
 
 ## Workers
 
@@ -147,9 +150,9 @@ Worker::new(pool, app_state)
     .await?;
 ```
 
-A worker claims only the kinds it registered, so workers with different
-kinds can share a queue. Once started, database errors are logged and
-retried, never fatal.
+A worker claims only the kinds that it registered, so workers with different
+kinds can share a queue. After a worker starts, database errors are logged and
+retried. They are never fatal.
 
 ## Failures and retries
 
@@ -163,87 +166,104 @@ A handler returns `Ok(())`, or a `JobError`:
 | a panic | A failed attempt, retried |
 | a payload that no longer decodes | Fail now |
 
-The default backoff starts at two seconds and doubles to an hour, drawn
-between half and all of that (jitter, so jobs that failed together do not
-retry together). After `MAX_ATTEMPTS` the job is `failed` and kept, with
-its last error, until `admin::retry` queues it again or `admin::purge`
-deletes it.
+The default backoff starts at two seconds and doubles, up to an hour. The wait
+is a random value between half and all of that (jitter), so jobs that failed
+together do not retry together. After `MAX_ATTEMPTS`, the job is `failed` and
+kept, with its last error. It stays until `admin::retry` queues it again or
+`admin::purge` deletes it.
 
 ## Recurring jobs
 
 `Worker::schedule(name, schedule, job)` enqueues `job` on a `Schedule`:
-`Schedule::every(interval)` (aligned to the epoch, so hourly is on the
-hour) or `Schedule::cron("m h dom mon dow")` (UTC; `*`, numbers, ranges,
-steps, lists, `@daily` and friends). Schedules are rows with their next
-run. Every worker enqueues due runs in a transaction that locks the
-schedule's row with `SKIP LOCKED`, inserts the run's job with the unique
-key `name@time`, and moves the schedule on: each run is enqueued once
-however many workers run, and runs missed while none was up collapse into
-one. `admin::unschedule` removes a schedule.
+
+- `Schedule::every(interval)` is aligned to the epoch, so hourly is on the
+  hour.
+- `Schedule::cron("m h dom mon dow")` is in UTC. It accepts `*`, numbers,
+  ranges, steps, lists, and `@daily` and similar names.
+
+Schedules are rows with their next run. Every worker enqueues the due runs of a
+schedule in a transaction, which does these steps:
+
+1. It locks the row of the schedule with `SKIP LOCKED`.
+2. It inserts the job of the run with the unique key `name@time`.
+3. It moves the schedule to its next run.
+
+Thus each run is enqueued once, however many workers run. If runs were missed
+while no worker was up, they become one run. `admin::unschedule` removes a
+schedule.
 
 ## Leases and shutdown
 
-A claimed job is leased for 30 seconds by default, renewed every third of
-that while the handler runs. If the worker dies the lease runs out and
-another worker takes the job back, counting the attempt. If a job stops
-being the worker's while it runs (cancelled, or its lease lost),
-`JobContext::is_stopping()` turns true and its outcome is not recorded.
+A claimed job has a lease of 30 seconds by default. The worker renews it every
+third of that time while the handler runs. If the worker dies, the lease runs
+out and another worker takes the job back. The attempt counts.
 
-`RunningWorker::shutdown` stops claiming, tells handlers to stop (the same
-`is_stopping()`, or `stopping().await`), waits up to the shutdown timeout,
-then aborts what still runs and puts it back in its queue with the attempt
-not counted.
+A job can stop being the worker's while it runs, because it is cancelled or
+its lease is lost. Then `JobContext::is_stopping()` becomes true, and the
+outcome is not recorded.
+
+`RunningWorker::shutdown` does these steps:
+
+1. It stops claiming jobs.
+2. It tells handlers to stop (the same `is_stopping()`, or
+   `stopping().await`).
+3. It waits up to the shutdown timeout.
+4. It aborts what still runs and puts it back in its queue. The attempt does
+   not count.
 
 ## Tracing and metrics
 
 Each job runs in a `tracing` span `job` with `id`, `kind`, `queue` and
 `attempt`. `Worker::on_event` receives every `Event` (started, succeeded,
-retrying, failed, lease lost, released) with timings, for the program's
-own counters; `admin::counts` gives each queue's depth by state.
+retrying, failed, lease lost, released) with timings, for the program's own
+counters. `admin::counts` gives the depth of each queue by state.
 
 ## Administration
 
-`sokkel_jobs::admin`: `list` (by state, queue, kind, paged), `get`, `retry`
-(failed or cancelled), `cancel` (queued or running), `purge` (finished jobs
-older than an age), `counts`, `schedules`, `unschedule`. Each takes an
-executor, so an operator's action can share a transaction with its audit
-record.
+`sokkel_jobs::admin` has:
+
+- `list` (by state, queue, kind, paged) and `get`
+- `retry` (failed or cancelled) and `cancel` (queued or running)
+- `purge` (finished jobs older than an age)
+- `counts`, `schedules` and `unschedule`
+
+Each takes an executor, so the action of an operator can share a transaction
+with its audit record.
 
 ## Guarantees, and their limits
 
-- **At least once.** A worker that dies after the work but before
-  recording it leaves the job to run again: handlers must be idempotent.
-  For work in the same database, `JobContext::complete(&mut tx)` marks the
-  job done in the handler's own transaction: the work and its completion
-  commit together.
+- **At least once.** If a worker dies after the work but before it records the
+  work, the job runs again: handlers must be idempotent. For work in the same
+  database, `JobContext::complete(&mut tx)` marks the job done in the
+  handler's own transaction. The work and its completion then commit together.
 - **One claim at a time** per job, until its lease runs out or it is
-  cancelled. The earlier attempt's handler is told to stop, not killed, so
-  two attempts can overlap for a while; only the current claim (each has
-  its own token) can record an outcome. Leases follow the database's clock.
+  cancelled. The handler of the earlier attempt is told to stop, not killed,
+  so two attempts can overlap for a while. Each claim has its own token, and
+  only the current claim can record an outcome. Leases follow the database's
+  clock.
 - **Exactly when the transaction commits**, for jobs enqueued in it.
 - **Unique keys** de-duplicate against queued and running jobs of the same
   kind, not finished ones.
-- **Order:** higher priority, then earlier `run_at`, among due jobs of a
-  queue; jobs running at once finish in any order.
-- **Cost:** a few short statements per job; finished jobs stay until
-  purged.
+- **Order:** higher priority, then earlier `run_at`, among the due jobs of a
+  queue. Jobs that run at the same time finish in any order.
+- **Cost:** a few short statements per job. Finished jobs stay until you purge
+  them.
 
 ## Testing
 
-`Worker::drain()` runs every due job and returns how many ran: enqueue,
-drain, check, with no background tasks or sleeps. With `#[sqlx::test]`,
-pass `migrator = "sokkel_jobs::MIGRATOR"`, or run
-`sokkel_jobs::MIGRATOR.run(&pool)` first in a test that uses the
-application's migrator. Make a job for later due with
-`UPDATE sokkel_jobs SET run_at = now()`.
+`Worker::drain()` runs every due job and returns how many ran. A test can
+enqueue, drain and check, with no background tasks or sleeps. With
+`#[sqlx::test]`, pass `migrator = "sokkel_jobs::MIGRATOR"`. If the test uses the
+application's migrator, run `sokkel_jobs::MIGRATOR.run(&pool)` first. To make a
+job for later due, use `UPDATE sokkel_jobs SET run_at = now()`.
 
-The crate's own tests run against a real Postgres, a fresh database each:
-`DATABASE_URL=postgres://... cargo test -p sokkel-jobs`.
+The crate's own tests run against a real Postgres, with a fresh database for
+each: `DATABASE_URL=postgres://... cargo test -p sokkel-jobs`.
 
 ## Examples
 
-Runnable programs in [`examples/`](examples), each with `DATABASE_URL`
-pointing at a database it may create tables in:
+These are runnable programs in [`examples/`](examples). For each, point
+`DATABASE_URL` at a database in which it may create tables:
 
 | Example | Shows |
 |---|---|
@@ -259,6 +279,11 @@ chrono for timestamps and cron.
 
 ## Not included
 
-Possible later work: jobs that wait for other jobs, rate limits per queue
-across workers, pausing a queue, unique keys over finished jobs, time zones
-for cron, and a history of every attempt (only the last error is kept).
+Possible later work:
+
+- jobs that wait for other jobs
+- rate limits per queue across workers
+- a pause for a queue
+- unique keys over finished jobs
+- time zones for cron
+- a history of every attempt (only the last error is kept)
