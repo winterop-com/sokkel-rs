@@ -61,7 +61,8 @@ assert_eq!((delivery.topic.as_str(), delivery.seq), ("room:lobby", 1));
 - **Numbered per topic.** Each message carries its number on its topic. The
   number is the same for every subscriber of the hub, so a client sees a gap.
 - **Closing** the hub (or dropping its last handle) ends every subscription
-  after it has read what it holds.
+  after it has read what it holds. A server that shuts down then waits
+  for `Hub::drained`, so that each socket can send its close frame first.
 
 ## The wire format
 

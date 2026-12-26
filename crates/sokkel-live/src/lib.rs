@@ -90,8 +90,9 @@
 //!
 //! [`Hub`] is a handle that is cheap to clone, and every clone is the same
 //! hub. [`Hub::close`] ends every subscription after it receives what it
-//! holds. Use it for a server that shuts down. The drop of the last handle
-//! does the same.
+//! holds. Use it for a server that shuts down, and wait for
+//! [`Hub::drained`] before the program exits. The drop of the last handle
+//! also closes the hub.
 //!
 //! # Falling behind
 //!
