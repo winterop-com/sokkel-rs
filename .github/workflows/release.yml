@@ -10,7 +10,12 @@ permissions:
   contents: read
 
 jobs:
+  # Everything CI runs, on the tagged commit. A failure here stops the release.
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   publish:
+    needs: checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -34,6 +39,8 @@ jobs:
         run: |
           version=$(node -p "require('./web/packages/sokkel-api/package.json').version")
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, sokkel-api $version"; exit 1; }
+      # With the step above: the tag, every crate and sokkel-api carry one version.
+      - run: make versions-check
       - working-directory: web
         run: bun install --frozen-lockfile
       - run: make web-check

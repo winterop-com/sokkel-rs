@@ -61,6 +61,14 @@ fn the_api_reference_is_off_unless_a_setting_turns_it_on() {
 }
 
 #[test]
+fn the_stop_gets_25_seconds_unless_a_setting_changes_it() {
+    let d = dir("stop");
+    assert_eq!(load(&d, &[URL]).server.stop_seconds, 25);
+    let short = load(&d, &[URL, ("APP_NAME_SERVER__STOP_SECONDS", "5")]);
+    assert_eq!(short.server.stop_seconds, 5);
+}
+
+#[test]
 fn the_file_beats_dotenv_and_the_environment_beats_the_file() {
     let d = dir("precedence");
     std::fs::write(

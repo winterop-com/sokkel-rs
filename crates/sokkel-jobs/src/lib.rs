@@ -56,7 +56,7 @@
 //! // Anywhere: enqueue.
 //! let id = sokkel_jobs::enqueue(&pool, Resize { image: 7, width: 320 }).await?.id();
 //!
-//! // In the worker process: `Worker::new(...).register::<Resize>().run(ctrl_c)`.
+//! // In the worker process: `Worker::new(...).register::<Resize>().run(shutdown_signal())`.
 //! // Here, run what is due and return.
 //! Worker::new(pool.clone(), ()).register::<Resize>().drain().await?;
 //!
@@ -208,7 +208,8 @@
 //! [`Worker::queue`] says. It claims only kinds it registered, so workers
 //! with different kinds can share a queue. [`Worker::run`] runs until a
 //! signal and then shuts down gracefully; [`Worker::start`] returns a
-//! [`RunningWorker`] to shut down later.
+//! [`RunningWorker`] to shut down later. The example of [`Worker::run`]
+//! has a `shutdown_signal` for Ctrl-C and SIGTERM.
 //!
 //! ```no_run
 //! # use serde::{Deserialize, Serialize};
@@ -230,6 +231,7 @@
 //! use sokkel_jobs::Worker;
 //! use std::time::Duration;
 //!
+//! # async fn shutdown_signal() {}
 //! # async fn serve(pool: sqlx::PgPool, app: App) -> Result<(), sokkel_jobs::Error> {
 //! Worker::new(pool, app)
 //!     .register::<Webhook>()
@@ -237,9 +239,7 @@
 //!     .queue("outbound", 16)
 //!     .queue("default", 2)
 //!     .shutdown_timeout(Duration::from_secs(20))
-//!     .run(async {
-//!         let _ = tokio::signal::ctrl_c().await;
-//!     })
+//!     .run(shutdown_signal())
 //!     .await
 //! # }
 //! ```

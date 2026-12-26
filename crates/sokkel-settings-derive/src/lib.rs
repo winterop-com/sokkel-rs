@@ -1,4 +1,4 @@
-//! The derive macro for [`sokkel-settings`](https://docs.rs/sokkel-settings).
+//! The derive macro for `sokkel-settings`.
 //!
 //! Use it through that crate, which re-exports it as `Settings` and
 //! documents every attribute with an example; depending on this crate

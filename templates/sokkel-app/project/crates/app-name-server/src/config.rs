@@ -88,6 +88,12 @@ pub struct Server {
     /// only, as make server and make demo do.
     #[setting(default)]
     pub api_reference: bool,
+    /// How many seconds the open requests get to end after SIGTERM or
+    /// Ctrl-C. After this time the server stops, and cuts the
+    /// connections that are still open. The default is below the 30
+    /// seconds that a container usually gets.
+    #[setting(default = 25)]
+    pub stop_seconds: u64,
 }
 
 /// The Postgres database.

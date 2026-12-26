@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # The release calls this workflow for the tagged commit before it publishes.
+  workflow_call:
 
 permissions:
   contents: read
@@ -32,6 +34,8 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Every crate and sokkel-api carry the version of the workspace.
+      - run: make versions-check
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
@@ -55,3 +59,34 @@ jobs:
       - working-directory: web
         run: bun install --frozen-lockfile
       - run: make web-check
+
+  template:
+    # A project made from templates/sokkel-app passes its Rust checks: format, lint, docs and tests.
+    # The web half needs the sokkel-ui packages, which this job cannot read.
+    runs-on: ubuntu-latest
+    services:
+      # The script makes a database of its own on this server and drops it.
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: sokkel
+          POSTGRES_PASSWORD: sokkel
+          POSTGRES_DB: sokkel
+        ports: ["54331:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sokkel" --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      DATABASE_URL: postgres://sokkel:sokkel@127.0.0.1:54331/sokkel
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The script builds the project in target/template.
+          workspaces: ". -> target/template"
+      # The script makes and drops its database with Bun.
+      - run: npm install -g "bun@$(cat .bun-version)"
+      - run: scripts/test-template.sh --rust-only

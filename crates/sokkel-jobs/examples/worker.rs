@@ -1,5 +1,5 @@
 //! A worker process: two kinds of job, shared state, two queues, and a
-//! graceful shutdown on Ctrl-C.
+//! graceful shutdown on Ctrl-C or SIGTERM.
 //!
 //! ```sh
 //! DATABASE_URL=postgres://localhost/scratch cargo run --example worker
@@ -104,9 +104,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             _ => {}
         })
         .run(async {
-            let _ = tokio::signal::ctrl_c().await;
+            shutdown_signal().await;
             println!("shutting down: finishing what runs");
         })
         .await?;
     Ok(())
+}
+
+/// Resolves at Ctrl-C, and at SIGTERM, which a container or a service
+/// manager sends to stop a program.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }

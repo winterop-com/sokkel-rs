@@ -60,6 +60,58 @@ describe('createSessionStore', () => {
         expect(store.accountNow()).toBe('a')
     })
 
+    test('follows a change that another tab makes in the storage of the browser', () => {
+        // Two tabs of one browser: two stores on one `localStorage`.
+        const storage = memory()
+        const page = globalThis as { localStorage?: SessionStorage }
+        page.localStorage = storage
+        try {
+            const here = createSessionStore<Me>({ key: 'shop.session' })
+            const other = createSessionStore<Me>({ key: 'shop.session' })
+            const changes: string[] = []
+            here.subscribe(() => changes.push('change'))
+            here.onAccountChange(() => changes.push('account'))
+            // The browser tells each other tab what changed, and in which storage.
+            const told = (key: string | null, storageArea: SessionStorage = storage) => dispatchEvent(Object.assign(new Event('storage'), { key, storageArea }))
+
+            other.set(ana)
+            told('shop.session')
+            expect(here.get()).toEqual(ana)
+            other.set(ben)
+            told('shop.session')
+            expect(here.accountNow()).toBe('b')
+            expect(changes).toEqual(['change', 'account', 'change', 'account'])
+
+            // Another key and another storage do not hold the session of this store.
+            other.set(null)
+            told('shop.language')
+            told('shop.session', memory())
+            expect(here.accountNow()).toBe('b')
+            // A cleared storage has no key.
+            told(null)
+            expect(here.get()).toBeNull()
+            expect(changes).toEqual(['change', 'account', 'change', 'account', 'change', 'account'])
+
+            // The store follows the key that it has now.
+            here.setKey('shop.other')
+            storage.setItem('shop.other', JSON.stringify(ana))
+            told('shop.session')
+            expect(here.get()).toBeNull()
+            told('shop.other')
+            expect(here.get()).toEqual(ana)
+        } finally {
+            delete page.localStorage
+        }
+    })
+
+    test('a store with a storage of its own does not follow the events of the browser', () => {
+        const storage = memory()
+        const here = createSessionStore<Me>({ key: 'shop.session', storage })
+        storage.setItem('shop.session', JSON.stringify(ana))
+        dispatchEvent(Object.assign(new Event('storage'), { key: 'shop.session', storageArea: storage }))
+        expect(here.get()).toBeNull()
+    })
+
     test('moves to another key, reading what is kept there', () => {
         const storage = memory()
         storage.setItem('admin.session', JSON.stringify(ben))

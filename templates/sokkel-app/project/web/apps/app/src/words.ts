@@ -51,6 +51,7 @@ const ENGLISH = {
     },
     admin: 'admin',
     notFound: 'Not found',
+    signOutFailed: 'You are still signed in: the server did not confirm the sign-out. Try again.',
 }
 
 export type Words = Translation<typeof ENGLISH>

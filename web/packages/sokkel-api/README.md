@@ -126,6 +126,9 @@ function Header() {
 
 `setKey` moves the store to another key, for an app that gets its name after the store is made.
 
+A store on the `localStorage` of the browser follows the other tabs. If a person signs out or signs
+in as another account in one tab, each other tab reads the session again and tells its listeners.
+
 ### A session in a cookie
 
 A server can keep the session in an `HttpOnly` cookie. No script on the page can read the cookie, so

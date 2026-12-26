@@ -92,6 +92,7 @@ async fn the_hosts_the_server_answers_cover_the_page(db: PgPool) {
         secure_cookies: false,
         allowed_hosts: vec!["app.example.org".to_owned()],
         api_reference: false,
+        stop_seconds: 25,
     };
     let state = AppState::new(db.clone()).with_server(&server);
     let c = Client {

@@ -9,7 +9,8 @@
 //! ```
 //!
 //! Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` to send the
-//! spans and the `http.server.*` metrics to a collector. Ctrl-C stops it.
+//! spans and the `http.server.*` metrics to a collector. Ctrl-C or
+//! SIGTERM stops it.
 
 use std::time::Duration;
 
@@ -42,12 +43,27 @@ async fn main() -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3080").await?;
     tracing::info!("listening on http://127.0.0.1:3080");
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(shutdown_signal())
         .await?;
     telemetry.shutdown();
     Ok(())
+}
+
+/// Resolves at Ctrl-C, and at SIGTERM, which a container or a service
+/// manager sends to stop a program.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 async fn item(Path(id): Path<u32>) -> String {

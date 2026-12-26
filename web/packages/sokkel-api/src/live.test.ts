@@ -289,7 +289,7 @@ describe('connectLive with the envelope', () => {
             | { kind: 'error'; payload: { code: string; message: string } }
             | { kind: 'news'; payload: { text: string } }
         )
-    type EnvOut = { kind: 'auth'; payload: { token: string } } | { kind: 'ping' }
+    type EnvOut = { kind: 'auth'; payload: { token: string } } | { kind: 'ping' } | { kind: 'join' | 'leave'; payload: { topic: string } }
 
     let got: EnvIn[]
 
@@ -375,6 +375,30 @@ describe('connectLive with the envelope', () => {
         socket.receive({ topic: 'b-2', seq: 90, kind: 'news', payload: { text: 'other' } })
         socket.receive(news(2))
         expect(socket.closed).toBe(false)
+    })
+
+    test('a topic that is left and joined again has a new count', () => {
+        const live = connectEnvelope({
+            topics: { subscribe: (topic) => ({ kind: 'join', payload: { topic } }), unsubscribe: (topic) => ({ kind: 'leave', payload: { topic } }) },
+        })
+        const socket = signInEnvelope()
+        const room = (seq: number): EnvIn => ({ topic: 'room', seq, kind: 'news', payload: { text: `room ${seq}` } })
+        live.subscribe('room')
+        socket.receive(room(1))
+        socket.receive(room(2))
+        socket.receive(room(3))
+        live.unsubscribe('room')
+        live.subscribe('room')
+        // The server counts a topic from 1 again when its last subscriber left it.
+        socket.receive(room(1))
+        socket.receive(room(2))
+        expect(socket.closed).toBe(false)
+        expect(sockets.length).toBe(1)
+        expect(got.at(-1)).toEqual(room(2))
+        // A gap in the new count is still a gap.
+        socket.receive(room(4))
+        expect(socket.closed).toBe(true)
+        expect(got.at(-1)).toEqual(room(2))
     })
 
     test('without the envelope option, topic and seq are left alone', () => {
