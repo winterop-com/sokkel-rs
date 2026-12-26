@@ -1,10 +1,10 @@
-//! Street graphs from OpenStreetMap: the Overpass query for an area's
-//! streets, its answer, and the graph built from one or more answers, with
-//! each street's name, its one-way rule and its speed.
+//! Street graphs from OpenStreetMap: the Overpass query for the streets of
+//! an area, its answer, and the graph. One or more answers make the graph,
+//! with the name, one-way rule and speed of each street.
 //!
 //! Map data (c) OpenStreetMap contributors, under the Open Database
-//! License: an application that shows routes or streets from it credits
-//! them.
+//! License. An application that shows routes or streets from it must
+//! credit them.
 
 use std::collections::HashMap;
 
@@ -15,10 +15,11 @@ use crate::position::{BoundingBox, LatLng, ll};
 
 /// How fast a vehicle goes on each class of road (OpenStreetMap's
 /// `highway` tag), in km/h. A class that is not listed is not a road for
-/// it: its ways are left out of the query and of the graph.
+/// it. The query and the graph leave its ways out.
 ///
-/// The speeds are what traffic does, not the limits: [`Speeds::car`]'s are
-/// those of OSRM's car profile. A way's own `maxspeed`, when lower, wins.
+/// The speeds are those of real traffic, not the limits. The speeds of
+/// [`Speeds::car`] are those of OSRM's car profile. If a way's own
+/// `maxspeed` is lower, it is used instead.
 ///
 /// ```
 /// use sokkel_roads::osm::Speeds;
@@ -38,8 +39,8 @@ pub struct Speeds {
 }
 
 impl Speeds {
-    /// The roads a car may use, from motorways down to service roads, at
-    /// the speeds of OSRM's car profile.
+    /// The roads that a car may use, from motorways down to service roads,
+    /// at the speeds of OSRM's car profile.
     ///
     /// | Class | km/h | Class | km/h |
     /// |---|---|---|---|
@@ -81,7 +82,7 @@ impl Speeds {
         }
     }
 
-    /// No classes at all, to list one's own with [`Speeds::with`].
+    /// No classes at all. List your own with [`Speeds::with`].
     ///
     /// ```
     /// use sokkel_roads::osm::Speeds;
@@ -158,14 +159,14 @@ impl Default for Speeds {
     }
 }
 
-/// The Overpass query for the roads in `area` of the classes `speeds`
-/// lists: the ways with their tags (names, one-way rules, limits), then
-/// their nodes. It leaves out what [`GraphBuilder`] leaves out: private
-/// roads and those closed to motor vehicles, parking aisles,
+/// The Overpass query for the roads in `area` of the classes that `speeds`
+/// lists. It asks for the ways with their tags (names, one-way rules,
+/// limits), then their nodes. It leaves out what [`GraphBuilder`] leaves
+/// out: private roads and roads closed to motor vehicles, parking aisles,
 /// drive-throughs, and areas.
 ///
 /// Post it to an Overpass server's `/api/interpreter` as the form field
-/// `data`, or use [`fetch`](crate::fetch) (the `fetch` feature), which
+/// `data`. Or use [`fetch`](crate::fetch) (the `fetch` feature), which
 /// does that with tiles and retries.
 ///
 /// ```
@@ -228,7 +229,7 @@ pub enum Element {
         #[serde(default)]
         tags: HashMap<String, String>,
     },
-    /// Anything else (a relation), which a street graph has no use for.
+    /// Any other element (a relation). A street graph does not use it.
     #[serde(other)]
     Other,
 }
@@ -248,8 +249,8 @@ pub struct Response {
     /// Its nodes and ways.
     #[serde(default)]
     pub elements: Vec<Element>,
-    /// What the server remarked, if anything: a query that ran out of time
-    /// or memory says so here, beside the part it got through.
+    /// What the server remarked, if anything. If a query ran out of time
+    /// or memory, this says so, beside the part that it got.
     #[serde(default)]
     pub remark: Option<String>,
 }
@@ -259,8 +260,8 @@ impl Response {
     ///
     /// # Errors
     ///
-    /// serde_json's error when the bytes are not an Overpass answer: a busy
-    /// server's HTML page, say.
+    /// serde_json's error when the bytes are not an Overpass answer, such
+    /// as the HTML page of a busy server.
     ///
     /// ```
     /// use sokkel_roads::osm::Response;
@@ -272,8 +273,8 @@ impl Response {
         serde_json::from_slice(json)
     }
 
-    /// The error the server reported in its remark, when the answer is
-    /// incomplete: a timeout or running out of memory part way.
+    /// The error that the server reported in its remark, when the answer
+    /// is incomplete. The query timed out or ran out of memory part way.
     ///
     /// ```
     /// use sokkel_roads::osm::Response;
@@ -367,14 +368,16 @@ struct Link {
 }
 
 /// Builds a street graph from the elements of one or more Overpass
-/// answers: the tiles of an area, joined where they meet.
+/// answers. These are the tiles of an area, joined where they meet.
 ///
-/// Ways are kept by the rules of [`query`] (their `highway` class listed in
-/// its [`Speeds`], not private, not a parking aisle), so an extract from a
-/// file or written by hand builds the same graph as Overpass's answer. A
-/// way's name, one-way rule and speed go to each stretch between two of
-/// its nodes. [`GraphBuilder::build`] keeps the largest part of the
-/// streets in which every point can be driven to from every other.
+/// Ways are kept by the rules of [`query`]. Their `highway` class must be
+/// listed in its [`Speeds`], and they must not be private or a parking
+/// aisle. Thus an extract from a file, or one written by hand, builds the
+/// same graph as Overpass's answer. Each part of a way between two of its
+/// nodes gets the way's name, one-way rule and speed.
+///
+/// [`GraphBuilder::build`] keeps the largest part of the streets in which
+/// you can drive from every point to every other.
 ///
 /// ```
 /// use sokkel_roads::osm::{GraphBuilder, Response};
@@ -404,7 +407,7 @@ pub struct GraphBuilder {
 }
 
 impl GraphBuilder {
-    /// A builder keeping the road classes of `speeds`, at their speeds.
+    /// A builder that keeps the road classes of `speeds`, at their speeds.
     /// [`GraphBuilder::default`] is for cars ([`Speeds::car`]).
     ///
     /// ```
@@ -420,7 +423,7 @@ impl GraphBuilder {
         }
     }
 
-    /// Take in one answer's elements: its nodes, and the roads between
+    /// Add the elements of one answer: its nodes, and the roads between
     /// them. A node or a street that several tiles share is kept once.
     ///
     /// ```
@@ -501,10 +504,10 @@ impl GraphBuilder {
         i
     }
 
-    /// The graph of the largest part of the roads in which every point can
-    /// be driven to from every other (a strongly connected component), so a
-    /// route exists between any two points of it. Islands, and the far end
-    /// of a one-way street with no way back, are left out.
+    /// The graph of the largest part of the roads in which you can drive
+    /// from every point to every other (a strongly connected component).
+    /// Thus a route exists between any two points of it. Islands, and the
+    /// far end of a one-way street with no way back, are left out.
     ///
     /// ```
     /// use sokkel_roads::osm::{GraphBuilder, Response};

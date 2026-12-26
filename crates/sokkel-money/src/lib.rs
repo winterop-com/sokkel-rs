@@ -1,12 +1,15 @@
-//! Money as an integer count of a currency's minor unit (cents, øre; some
-//! currencies have none), with the currency it is in.
+//! Money as an integer count of a currency's minor unit, with the currency
+//! that it is in. A minor unit is a cent or an øre, and some currencies
+//! have none.
 //!
 //! An amount is never a float and never a bare number. [`Money`] is an
-//! `i64` of minor units with its [`Currency`], and two amounts are added,
-//! compared or taken from each other only in the same currency. Dividing
-//! an amount gives parts that add back up to it, to the unit. How many
-//! decimals a currency has is ISO 4217's: 2 for USD and NOK, 0 for VND and
-//! JPY, 3 for KWD.
+//! `i64` of minor units with its [`Currency`]. You can add, subtract or
+//! compare two amounts only in the same currency. If you divide an amount,
+//! the parts add back up to it, to the unit. ISO 4217 gives the number of
+//! decimals of a currency: 2 for USD and NOK, 0 for VND and JPY, 3 for
+//! KWD.
+//!
+//! Contents:
 //!
 //! - [Quick start](#quick-start)
 //! - [Currencies](#currencies)
@@ -17,8 +20,8 @@
 //! - [JSON](#json)
 //! - [Features](#features)
 //!
-//! Runnable programs are in the crate's `examples/` directory:
-//! `cargo run --example split_bill`, and likewise `price_list`.
+//! Runnable programs are in the crate's `examples/` directory. Run
+//! `cargo run --example split_bill`, or the same command for `price_list`.
 //!
 //! # Quick start
 //!
@@ -39,10 +42,11 @@
 //!
 //! # Currencies
 //!
-//! A [`Currency`] is an ISO 4217 currency that has a minor unit: funds,
+//! A [`Currency`] is an ISO 4217 currency that has a minor unit. Funds,
 //! precious metals and testing codes (`XAU`, `XDR`, `XTS`) are refused,
-//! since nobody pays in them. [`Currency::exponent`] is how many decimals
-//! it has, and [`Currency::all`] lists every current one, for a picker.
+//! because nobody pays in them. [`Currency::exponent`] is how many
+//! decimals it has. [`Currency::all`] lists every current one, for a
+//! picker.
 //!
 //! ```
 //! use sokkel_money::Currency;
@@ -55,11 +59,13 @@
 //!
 //! # Arithmetic
 //!
-//! Adding, subtracting and comparing return a `Result`: amounts in two
-//! currencies give a [`CurrencyMismatch`], which is a bug in the caller,
-//! never a rate to convert at. Results saturate at the ends of `i64`
-//! rather than wrap. Multiplying by a count, negating and the sign tests
-//! cannot mix currencies, so they return the amount directly.
+//! Addition, subtraction and comparison return a `Result`. Amounts in two
+//! currencies give a [`CurrencyMismatch`]. This is a bug in the caller,
+//! never a rate to convert at. Results saturate at the ends of `i64`, and
+//! do not wrap.
+//!
+//! The product with a count, the negation and the sign tests cannot mix
+//! currencies. Thus they return the amount directly.
 //!
 //! ```
 //! use sokkel_money::{Currency, CurrencyMismatch, Money};
@@ -76,12 +82,14 @@
 //!
 //! # Dividing an amount
 //!
-//! Dividing money by rounding each part on its own loses or invents units:
-//! a third of 1.00 three times is 0.99. [`Money::allocate`] divides in
-//! proportion to weights and [`Money::split`] into equal parts, and both
-//! always add back up to the amount, by the largest remainder method: each
-//! part is first rounded toward zero, and the few units left over go to
-//! the parts that lost the most, the earlier part first on a tie.
+//! If you round each part of an amount on its own, units are lost or
+//! added: a third of 1.00 three times is 0.99. [`Money::allocate`] divides
+//! in proportion to weights, and [`Money::split`] divides into equal
+//! parts. In both, the parts always add back up to the amount.
+//!
+//! They use the largest remainder method. Each part is first rounded
+//! toward zero. The few units left over go to the parts that lost the
+//! most, the earlier part first on a tie.
 //!
 //! ```
 //! use sokkel_money::{Currency, Money};
@@ -101,12 +109,14 @@
 //!
 //! # Basis points and rounding
 //!
-//! Rates are basis points, integers where 10 000 ([`WHOLE_BP`]) is the
-//! whole: 1 500 is 15 %. [`Money::share_bp`] takes that share of an
-//! amount, and [`Money::rounded_to`] rounds to a step, such as whole
-//! units for a price shown without decimals. Both round half away from
-//! zero, the way people round by hand, and that is the one rounding this
-//! crate does: to divide an amount without losing units, allocate it.
+//! Rates are basis points. These are integers where 10 000 ([`WHOLE_BP`])
+//! is the whole: 1 500 is 15 %. [`Money::share_bp`] takes that share of an
+//! amount. [`Money::rounded_to`] rounds to a step, such as whole units for
+//! a price shown without decimals.
+//!
+//! Both round half away from zero, as people round by hand. This is the
+//! one rounding that this crate does. To divide an amount and lose no
+//! units, allocate it.
 //!
 //! ```
 //! use sokkel_money::{Currency, Money};
@@ -123,11 +133,12 @@
 //! # Writing and reading amounts
 //!
 //! `Display` writes the major units with the currency's decimals and its
-//! code, for logs and messages; [`Money::decimal`] writes the number
-//! alone, and [`Money::from_decimal`] reads it back, refusing more
-//! decimals than the currency has rather than rounding. Writing money for
-//! people (grouping, symbols, their language's decimal mark) is the job
-//! of the app that shows it.
+//! code, for logs and messages. [`Money::decimal`] writes the number
+//! alone. [`Money::from_decimal`] reads it back. It refuses more decimals
+//! than the currency has, and does not round.
+//!
+//! The app that shows money must write it for people (grouping, symbols,
+//! the decimal mark of their language).
 //!
 //! ```
 //! use sokkel_money::{Currency, Money};
@@ -143,7 +154,8 @@
 //! # JSON
 //!
 //! With serde, [`Money`] is `{"minor": 12900, "currency": "NOK"}` and a
-//! [`Currency`] its code. Reading refuses a code that is not a currency.
+//! [`Currency`] is its code. A code that is not a currency is refused when
+//! it is read.
 //!
 //! ```
 //! use sokkel_money::Money;
@@ -157,8 +169,8 @@
 //! # Features
 //!
 //! - `utoipa`: an OpenAPI schema for [`Money`] and [`Currency`] (both
-//!   implement `utoipa::ToSchema`), so an API that sends money documents
-//!   it.
+//!   implement `utoipa::ToSchema`). Thus an API that sends money can
+//!   document it.
 //!
 //! The dependencies are `iso_currency` (the ISO 4217 table) and `serde`.
 //!

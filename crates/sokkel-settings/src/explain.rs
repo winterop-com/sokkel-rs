@@ -7,7 +7,7 @@ use crate::value::{Origin, Value, ValueKind, join_path};
 
 /// Every setting with its value, its origin, its variables and its doc,
 /// from [`Builder::explain`](crate::Builder::explain). Its `Display` is
-/// meant for a `settings` command:
+/// for a `settings` command:
 ///
 /// ```text
 /// port = 9090
@@ -24,10 +24,10 @@ use crate::value::{Origin, Value, ValueKind, join_path};
 ///   Where the database is.
 /// ```
 ///
-/// Keys that a file or a provider set but no setting reads follow, under
-/// `Keys no setting reads:`; they are often typos. Variables are read by
-/// name only, so a misspelled variable is not listed: it is simply never
-/// read.
+/// After them come the keys that a file or a provider set and that no
+/// setting reads, under `Keys no setting reads:`. They are often typing
+/// errors. Variables are read by name only. Thus a misspelled variable is
+/// not listed: it is never read.
 ///
 /// ```
 /// use sokkel_settings::{Origin, Settings, Value};
@@ -72,8 +72,8 @@ pub struct Explanation {
     unknown: Vec<UnknownKey>,
 }
 
-/// One setting in an [`Explanation`], for programs that show settings
-/// their own way, such as a JSON endpoint or a table.
+/// One setting in an [`Explanation`]. It is for programs that show
+/// settings in their own way, such as a JSON endpoint or a table.
 ///
 /// ```
 /// use sokkel_settings::{Origin, Secret, Settings};
@@ -101,13 +101,13 @@ pub struct Explanation {
 pub struct Entry {
     /// The dotted key.
     pub key: String,
-    /// The value: as written for a variable, a `.env` entry or a secret
-    /// file, in TOML's inline syntax otherwise; `[redacted]` for a secret;
-    /// `None` when no source set it.
+    /// The value. It is as written for a variable, a `.env` entry or a
+    /// secret file, and in TOML's inline syntax otherwise. It is
+    /// `[redacted]` for a secret, and `None` when no source set it.
     pub value: Option<String>,
     /// Where the value came from.
     pub origin: Option<Origin>,
-    /// The variables that set it, the first winning.
+    /// The variables that set it. The first one that is set is used.
     pub env: Vec<String>,
     /// The field's doc comment.
     pub doc: &'static str,
@@ -117,7 +117,8 @@ pub struct Entry {
     pub secret: bool,
 }
 
-/// A key some source set that no setting reads: often a typo.
+/// A key that a source set and no setting reads. It is often a typing
+/// error.
 ///
 /// ```
 /// use sokkel_settings::{Origin, Settings, Value};
@@ -171,8 +172,8 @@ impl Explanation {
         Self { entries, unknown }
     }
 
-    /// The settings, in declaration order, the settings of a nested struct
-    /// in its place.
+    /// The settings, in declaration order. The settings of a nested struct
+    /// are in its place.
     ///
     /// ```
     /// use sokkel_settings::Settings;
@@ -217,7 +218,7 @@ impl Explanation {
         self.entries.iter().find(|e| e.key == key)
     }
 
-    /// Keys a source set that no setting reads; see [`UnknownKey`].
+    /// Keys that a source set and no setting reads. See [`UnknownKey`].
     ///
     /// ```
     /// use sokkel_settings::Settings;

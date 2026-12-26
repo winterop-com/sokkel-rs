@@ -18,9 +18,10 @@ export interface LiveMessage {
 }
 
 /**
- * A message in the envelope a sokkel-live server writes: the message's `kind` and `payload`, and
- * beside them the topic it was published on and its number there, both null for a message sent to
- * this client alone (what is current when it connects, an answer to something it sent).
+ * A message in the envelope that a sokkel-live server writes. It has the message's `kind` and
+ * `payload`, the topic that it was published on, and its number there. The topic and the number are
+ * both null for a message sent only to this client. Examples are what is current when the client
+ * connects, and an answer to something that it sent.
  *
  * @example
  * ```ts
@@ -30,13 +31,13 @@ export interface LiveMessage {
  * ```
  */
 export interface LiveEnvelope {
-    /** The topic it was published on; null when it was sent to this client alone. */
+    /** The topic that it was published on. Null when it was sent only to this client. */
     topic: string | null
-    /** Its number on the topic, one more than the last; null with no topic. */
+    /** Its number on the topic, one more than the last. Null with no topic. */
     seq: number | null
     /** What kind of message it is. */
     kind: string
-    /** The message itself, as its kind has it; absent for a kind that carries nothing. */
+    /** The message itself, as its kind has it. Absent for a kind that has none. */
     payload?: unknown
 }
 
@@ -52,10 +53,13 @@ export type LiveIn = LiveMessage | LiveEnvelope
 /** Any message a client sends: tagged by `type`, or in the envelope's form. */
 export type LiveOut = LiveMessage | LiveEnvelopeOut
 
-/** Where the feed stands: opening (or waiting to reopen), open and signed in, or closed for good. */
+/**
+ * The state of the feed: it opens (or waits to open again), it is open and signed in, or it is
+ * closed permanently.
+ */
 export type LiveStatus = 'connecting' | 'open' | 'closed'
 
-/** The part of the browser's `WebSocket` the feed uses, so tests can hand it a fake. */
+/** The part of the browser's `WebSocket` that the feed uses, so that tests can give it a fake. */
 export interface LiveSocket {
     readonly readyState: number
     onopen: ((event: unknown) => void) | null
@@ -66,7 +70,7 @@ export interface LiveSocket {
     close(): void
 }
 
-/** What makes a {@link LiveSocket}: the browser's `WebSocket` by default. */
+/** What makes a {@link LiveSocket}. The default is the browser's `WebSocket`. */
 export type LiveSocketFactory = (url: string) => LiveSocket
 
 /** The `readyState` of an open socket, as `WebSocket.OPEN`. */
@@ -77,81 +81,101 @@ export interface LiveOptions<In extends LiveIn, Out extends LiveOut> {
     /** The feed's address, read at each connect: `ws://` or `wss://`. See {@link liveUrl}. */
     url: string | (() => string)
     /**
-     * The session's token, read at each connect; none closes the feed. For a session in a cookie,
-     * which the socket's handshake carries by itself, any value that names the session signed in now
-     * (the account's id, say), with an `auth` that leaves it out.
+     * The session's token, read at each connect. If there is none, the feed closes. For a session
+     * in a cookie, the socket's handshake sends the cookie by itself. Then give any value that
+     * names the session signed in now (such as the account's id), with an `auth` that leaves it
+     * out.
      */
     token: () => string | null | undefined
-    /** Called with every message the server sends, the ready and error messages included. */
+    /** Called with every message that the server sends, the ready and error messages included. */
     onMessage: (message: In) => void
     /** Called whenever the status changes. */
     onStatus?: (status: LiveStatus) => void
     /**
-     * The server writes sokkel-live's envelope ({@link LiveEnvelope}): messages are told apart by
-     * `kind`, and the defaults below read `kind` and `payload` instead of `type`. A message whose
-     * `seq` is not one more than the last on its topic means some were lost on the way; the feed is
-     * then dropped and opened again, so the server sends what is current rather than the app
-     * carrying on past the gap. Off by default.
+     * Says that the server writes sokkel-live's envelope ({@link LiveEnvelope}). Messages are then
+     * identified by `kind`, and the defaults below read `kind` and `payload` instead of `type`. If
+     * the `seq` of a message is not one more than the last on its topic, some messages were lost on
+     * the way. The feed is then dropped and opened again, so that the server sends what is current.
+     * The app does not continue after the gap. Off by default.
      */
     envelope?: boolean
     /**
-     * The first message, carrying the token: `{ type: 'auth', token }` by default, and
+     * The first message, which has the token. The default is `{ type: 'auth', token }`, and
      * `{ kind: 'auth', payload: { token } }` with `envelope`.
      */
     auth?: (token: string) => Out
-    /** Whether a message says the feed is open for the token; of the kind or type `ready` by default. */
+    /**
+     * Whether a message says that the feed is open for the token. The default is a message of the
+     * kind or type `ready`.
+     */
     isReady?: (message: In) => boolean
     /**
-     * Whether a message says the token is refused, which no retry mends: the feed closes for good.
-     * By default an `error` whose `code` is `unauthorized` (in its `payload` with `envelope`).
+     * Whether a message says that the token is refused. A retry cannot correct that, so the feed
+     * closes permanently. The default is an `error` whose `code` is `unauthorized` (in its
+     * `payload` with `envelope`).
      */
     isRefused?: (message: In) => boolean
     /**
-     * For a server with topics: the messages that subscribe to a topic and leave it. Topics asked for
-     * with {@link LiveConnection.subscribe} are subscribed again after every reconnect.
+     * The messages that subscribe to a topic and leave it, for a server with topics. The feed
+     * subscribes again after every reconnect to the topics asked for with
+     * {@link LiveConnection.subscribe}.
      */
     topics?: { subscribe: (topic: string) => Out; unsubscribe: (topic: string) => Out }
-    /** Sends `message()` every `every` milliseconds while open, so proxies do not close an idle feed. */
+    /**
+     * Sends `message()` every `every` milliseconds while open, so that proxies do not close an idle
+     * feed.
+     */
     heartbeat?: { every: number; message: () => Out }
     /**
-     * Reconnects when nothing has come for this many milliseconds while open. Only for a server that
-     * sends something at least that often; off by default.
+     * Reconnects when nothing was received for this many milliseconds while open. Use it only for a
+     * server that sends something at least that often. Off by default.
      */
     silence?: number
-    /** The first pause before reconnecting, in milliseconds; 500 by default. It doubles up to `maxDelay`. */
+    /**
+     * The first pause before a reconnect, in milliseconds. The default is 500. It doubles up to
+     * `maxDelay`.
+     */
     minDelay?: number
-    /** The longest pause before reconnecting, in milliseconds; 15 000 by default. */
+    /** The longest pause before a reconnect, in milliseconds. The default is 15 000. */
     maxDelay?: number
-    /** How far a pause may stray from its length, as a share of it, so many clients do not return at once; 0.25 by default. */
+    /**
+     * How much a pause can differ from its length, as a share of it. Thus many clients do not
+     * return at the same time. The default is 0.25.
+     */
     jitter?: number
     /**
-     * After a close the server may send every client at once, going away (1001, a server stopping) or
-     * behind (1013, which a server sends all of its clients when it lost messages itself), the first
-     * pause is longer by a random time up to this many milliseconds, so they return spread out rather
-     * than together; 5 000 by default, 0 for none.
+     * The longest random time, in milliseconds, that is added to the first pause after some closes.
+     * These are the closes that a server can send to every client at the same time:
+     *
+     * - going away (1001), from a server that stops
+     * - behind (1013), which a server sends to all of its clients when it lost messages itself
+     *
+     * Thus the clients do not all return together. The default is 5 000. Use 0 for none.
      */
     spread?: number
-    /** Opens a socket; `new WebSocket(url)` by default. */
+    /** Opens a socket. The default is `new WebSocket(url)`. */
     socket?: LiveSocketFactory
 }
 
 /** An open live feed, until {@link LiveConnection.close}. */
 export interface LiveConnection<Out extends LiveOut> {
-    /** Sends a message if the feed is open and signed in; false when it was not sent. */
+    /** Sends a message if the feed is open and signed in. Returns false when it was not sent. */
     send(message: Out): boolean
-    /** Subscribes to a topic now, if open, and after every reconnect. Needs the `topics` option. */
+    /**
+     * Subscribes to a topic now, if open, and after every reconnect. It needs the `topics` option.
+     */
     subscribe(topic: string): void
     /** Leaves a topic. */
     unsubscribe(topic: string): void
-    /** Closes the feed and stops reconnecting. */
+    /** Closes the feed, and does not reconnect. */
     close(): void
-    /** Where the feed stands. */
+    /** The state of the feed. */
     status(): LiveStatus
 }
 
 /**
- * The address of a feed at `path` on the page's own host: `wss://` on a page served over HTTPS,
- * `ws://` otherwise.
+ * The address of a feed at `path` on the page's own host. It is `wss://` on a page served over
+ * HTTPS, and `ws://` on others.
  *
  * @example
  * ```ts
@@ -170,8 +194,9 @@ function closedTogether(event: unknown): boolean {
 }
 
 /**
- * The pause before reconnect number `attempt` (from 0), in milliseconds: `minDelay` doubled each
- * time up to `maxDelay`, moved by up to `jitter` of itself either way. `random` gives a number in [0, 1).
+ * The pause before reconnect number `attempt` (from 0), in milliseconds. It is `minDelay`, doubled
+ * each time up to `maxDelay`, and then made longer or shorter by up to `jitter` of itself. `random`
+ * gives a number in [0, 1).
  *
  * @example
  * ```ts
@@ -196,8 +221,9 @@ function refusedByDefault(message: LiveIn, envelope: boolean): boolean {
 }
 
 /**
- * Opens the live feed and keeps it open until `close`. `In` is the union of messages the server
- * sends, `Out` of those the client sends, both tagged by `type`, or in the envelope with `envelope`.
+ * Opens the live feed and keeps it open until `close`. `In` is the union of messages that the
+ * server sends, and `Out` of those that the client sends. Both are tagged by `type`, or are in the
+ * envelope with `envelope`.
  *
  * @example
  * ```ts

@@ -17,19 +17,19 @@ use tracing_subscriber::{EnvFilter, Layer};
 
 use crate::{Config, Signals};
 
-/// Never exported, whatever the export filter says: the exporter's own
-/// HTTP client and the SDK, whose logs about sending telemetry would be
-/// sent as telemetry in turn.
+/// What is never exported, whatever the export filter says: the exporter's
+/// own HTTP client and the SDK. If they were exported, their logs about
+/// the export would become more telemetry to send.
 pub const NEVER_EXPORTED: &str = "opentelemetry=off,hyper=off,h2=off,reqwest=off";
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
-/// The resource every signal carries: what the SDK finds in
-/// `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`, and, for what they
-/// leave out, the config's service name, its version and its attributes.
-/// The operator's variables win over the program's word.
+/// The resource that every signal has. It is what the SDK finds in
+/// `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. For what they leave
+/// out, it is the config's service name, version and attributes. The
+/// operator's variables replace the program's values.
 ///
 /// ```
 /// use opentelemetry::Key;
@@ -71,10 +71,10 @@ pub fn resource(config: &Config) -> Resource {
     builder.build()
 }
 
-/// The providers exporting telemetry, while the program runs. Dropping it
-/// (or calling [`Telemetry::shutdown`]) sends what is still queued and
-/// stops their threads, so the end of a run is not lost: keep it in
-/// `main` until the program ends.
+/// The providers that export telemetry while the program runs. When it is
+/// dropped (or when you call [`Telemetry::shutdown`]), it sends what is
+/// still queued and stops their threads. Keep it in `main` until the
+/// program ends, so that the last telemetry is not lost.
 ///
 /// ```
 /// use sokkel_telemetry::Telemetry;
@@ -127,8 +127,9 @@ impl Telemetry {
         }
     }
 
-    /// Send what is queued and stop exporting. Problems are printed to
-    /// standard error, since the log may be gone by now.
+    /// Send what is queued, and stop the export. Problems are printed to
+    /// standard error, because the log is possibly not available at that
+    /// time.
     ///
     /// ```
     /// sokkel_telemetry::Telemetry::default().shutdown();
@@ -162,20 +163,25 @@ impl Drop for Telemetry {
     }
 }
 
-/// Set up the log on standard error, always, and the OTLP exporters the
-/// environment asks for (see [`Signals::from_env`]). Call it once, first
-/// thing in `main`, and keep what it returns until the program ends.
+/// Set up the log on standard error, always, and the OTLP exporters that
+/// the environment asks for (see [`Signals::from_env`]). Call it once, as
+/// the first thing in `main`. Keep what it returns until the program ends.
 ///
-/// With an endpoint set, it installs the global tracer provider (spans
-/// from `tracing` become OpenTelemetry spans, named and shaped by their
-/// `otel.*` fields), the global meter provider (for
-/// `opentelemetry::global::meter`), the W3C trace-context propagator, and
-/// a bridge that sends `tracing` events as OpenTelemetry logs. Without
-/// one, nothing is built: no exporter, no thread, nothing sent.
+/// With an endpoint set, it installs these:
 ///
-/// A problem (an exporter that cannot be built, a filter that does not
-/// parse, a subscriber set already) is logged as a warning, and the rest
-/// goes on: telemetry never stops a program from starting.
+/// - the global tracer provider. Spans from `tracing` become OpenTelemetry
+///   spans, and their `otel.*` fields give their name and shape.
+/// - the global meter provider (for `opentelemetry::global::meter`)
+/// - the W3C trace-context propagator
+/// - a bridge that sends `tracing` events as OpenTelemetry logs
+///
+/// Without an endpoint, nothing is built: there is no exporter and no
+/// thread, and nothing is sent.
+///
+/// A problem is logged as a warning, and the rest continues. Examples are
+/// an exporter that cannot be built, a filter that does not parse, or a
+/// subscriber that is already set. Telemetry never prevents the start of a
+/// program.
 ///
 /// ```no_run
 /// use sokkel_telemetry::Config;

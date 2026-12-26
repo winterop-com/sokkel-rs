@@ -15,22 +15,23 @@ use uuid::Uuid;
 
 use crate::{Error, store};
 
-/// The queue a job waits in unless it names another.
+/// The queue that a job waits in, unless it names another.
 pub const DEFAULT_QUEUE: &str = "default";
 
 /// A kind of background work, and its payload.
 ///
-/// The type that implements `Job` is the payload: it is stored as JSON
+/// The type that implements `Job` is the payload. It is stored as JSON
 /// when the job is enqueued, and read back when a worker runs it. Its
 /// [`KIND`](Job::KIND) names it in the table, so a worker knows which
-/// handler to call; keep it stable once jobs of the kind exist.
+/// handler to call. Do not change the kind after jobs of it exist.
 ///
-/// [`run`](Job::run) is the handler. It gets the job's fields by value and
-/// a [`JobContext`] with the worker's shared state, the pool and the job's
-/// attempt. Return `Ok(())` when the work is done, or a [`JobError`] to
-/// retry later or give up. `?` works on any error type, and retries.
+/// [`run`](Job::run) is the handler. It gets the fields of the job by
+/// value, and a [`JobContext`] with the worker's shared state, the pool
+/// and the job's attempt. Return `Ok(())` when the work is done, or a
+/// [`JobError`] to retry later or give up. `?` works on any error type,
+/// and retries.
 ///
-/// The constants have defaults; override them per kind.
+/// The constants have defaults. Override them per kind.
 ///
 /// ```
 /// use serde::{Deserialize, Serialize};
@@ -68,13 +69,13 @@ pub const DEFAULT_QUEUE: &str = "default";
 /// }
 /// ```
 pub trait Job: Serialize + DeserializeOwned + Send + 'static {
-    /// The kind's name, stored with each job. Unique among the kinds of
-    /// one database.
+    /// The name of the kind, stored with each job. It must be unique among
+    /// the kinds of one database.
     const KIND: &'static str;
-    /// The queue jobs of this kind go to, unless enqueued with
-    /// [`Enqueue::queue`](crate::Enqueue::queue).
+    /// The queue for jobs of this kind, unless
+    /// [`Enqueue::queue`](crate::Enqueue::queue) gives another.
     const QUEUE: &'static str = DEFAULT_QUEUE;
-    /// How many attempts a job gets before it is marked failed, at least
+    /// How many attempts a job gets before it is marked failed. At least
     /// one.
     const MAX_ATTEMPTS: i32 = 20;
     /// Higher runs first among jobs that are due in the same queue.
@@ -82,27 +83,27 @@ pub trait Job: Serialize + DeserializeOwned + Send + 'static {
     /// How long to wait before each retry.
     const BACKOFF: Backoff = Backoff::DEFAULT;
 
-    /// What the worker gives every handler: the application's shared
-    /// state (a pool, clients, settings). A worker serves one state type,
-    /// so every kind it registers names the same one; `()` when there is
-    /// none.
+    /// What the worker gives every handler: the application's shared state
+    /// (a pool, clients, settings). A worker serves one state type. Thus
+    /// every kind that it registers names the same one, or `()` when there
+    /// is none.
     type State: Clone + Send + Sync + 'static;
 
     /// Do the work.
     ///
-    /// Runs at least once: a worker that dies mid-job leaves it to be run
-    /// again, so the work must be safe to repeat (idempotent).
+    /// It runs at least once. If a worker dies during a job, the job runs
+    /// again. Thus the work must be safe to repeat (idempotent).
     fn run(self, cx: JobContext<Self::State>) -> impl Future<Output = Result<(), JobError>> + Send;
 }
 
 /// How long a failed job waits before its next attempt: exponential, with
 /// a ceiling, and jittered.
 ///
-/// The wait before attempt `n + 1` is drawn between half and all of
-/// `base * 2^(n-1)`, capped at `max`. The jitter spreads out jobs that
-/// failed together (a dependency that went down), so they do not all
-/// retry at the same moment. It is computed from the job's id and
-/// attempt, so it is the same each time it is asked.
+/// The wait before attempt `n + 1` is between half and all of
+/// `base * 2^(n-1)`, and never above `max`. Jobs can fail together (such
+/// as when a dependency went down). The jitter spreads them out, so they
+/// do not all retry at the same moment. It is computed from the job's id
+/// and attempt, so it is the same each time.
 ///
 /// ```
 /// use sokkel_jobs::Backoff;
@@ -125,7 +126,7 @@ pub struct Backoff {
 }
 
 impl Backoff {
-    /// Two seconds, doubling, at most an hour: twenty attempts span about
+    /// Two seconds, doubling, at most an hour. Twenty attempts take about
     /// ten hours.
     pub const DEFAULT: Backoff =
         Backoff::exponential(Duration::from_secs(2), Duration::from_secs(3600));
@@ -135,8 +136,8 @@ impl Backoff {
         Backoff { base, max }
     }
 
-    /// About the same wait every time: between half of `delay` and all
-    /// of it.
+    /// About the same wait every time: between half of `delay` and all of
+    /// it.
     ///
     /// ```
     /// use sokkel_jobs::Backoff;
@@ -201,8 +202,8 @@ fn unit_fraction(id: Uuid, attempt: i32) -> f64 {
 ///   attempts are left. Any error converts to this with `?`.
 /// - [`JobError::retry_after`]: try again after the given wait, while
 ///   attempts are left (a rate limit's `Retry-After`).
-/// - [`JobError::give_up`]: mark the job failed now, whatever attempts
-///   are left; retrying would not help.
+/// - [`JobError::give_up`]: mark the job failed now, whatever attempts are
+///   left. Use it when a retry would not help.
 ///
 /// The message is kept on the job as its `last_error`.
 ///
@@ -249,7 +250,7 @@ impl JobError {
         }
     }
 
-    /// Mark the job failed now: no further attempts.
+    /// Mark the job failed now, with no more attempts.
     pub fn give_up(message: impl fmt::Display) -> JobError {
         JobError {
             message: message.to_string(),
@@ -262,12 +263,12 @@ impl JobError {
         &self.message
     }
 
-    /// Whether the job is to fail without further attempts.
+    /// Whether the job must fail without more attempts.
     pub fn is_give_up(&self) -> bool {
         self.action == Action::GiveUp
     }
 
-    /// The wait the handler asked for, if it named one.
+    /// The wait that the handler asked for, if it named one.
     pub fn delay(&self) -> Option<Duration> {
         match self.action {
             Action::RetryAfter(delay) => Some(delay),
@@ -305,10 +306,10 @@ impl<E: std::error::Error> From<E> for JobError {
     }
 }
 
-/// What a handler is given besides its payload: the worker's state, the
+/// What a handler gets in addition to its payload: the worker's state, the
 /// pool, which attempt this is, and whether to stop.
 ///
-/// Cheap to clone.
+/// It is cheap to clone.
 ///
 /// ```
 /// use serde::{Deserialize, Serialize};
@@ -379,8 +380,8 @@ impl<S> JobContext<S> {
         &self.inner.state
     }
 
-    /// The worker's pool, for the handler's own queries and for
-    /// enqueueing further jobs.
+    /// The worker's pool, for the handler's own queries and to enqueue
+    /// more jobs.
     pub fn pool(&self) -> &PgPool {
         &self.inner.pool
     }
@@ -395,12 +396,12 @@ impl<S> JobContext<S> {
         &self.inner.kind
     }
 
-    /// The queue the job came from.
+    /// The queue that the job came from.
     pub fn queue(&self) -> &str {
         &self.inner.queue
     }
 
-    /// Which attempt this is, counting from 1.
+    /// Which attempt this is. The first is 1.
     pub fn attempt(&self) -> i32 {
         self.inner.attempt
     }
@@ -410,24 +411,25 @@ impl<S> JobContext<S> {
         self.inner.max_attempts
     }
 
-    /// The name of the worker running the job.
+    /// The name of the worker that runs the job.
     pub fn worker(&self) -> &str {
         &self.inner.worker
     }
 
-    /// Whether the handler should stop: the worker is shutting down, or
-    /// the job is no longer this worker's (it was cancelled, or its lease
-    /// ran out and another worker may have claimed it).
+    /// Whether the handler must stop. The worker is shutting down, or the
+    /// job is no longer this worker's. In the second case, the job was
+    /// cancelled, or its lease ran out and another worker can have claimed
+    /// it.
     ///
-    /// Stopping is up to the handler; a worker shutting down waits for
-    /// its jobs up to its shutdown timeout, then aborts them and puts
+    /// The handler decides how to stop. A worker that shuts down waits for
+    /// its jobs up to its shutdown timeout. It then aborts them and puts
     /// them back in the queue.
     pub fn is_stopping(&self) -> bool {
         *self.inner.worker_stop.borrow() || *self.inner.job_stop.borrow()
     }
 
     /// Resolves when [`is_stopping`](JobContext::is_stopping) becomes
-    /// true; for `tokio::select!` beside the work.
+    /// true. Use it in `tokio::select!` beside the work.
     pub async fn stopping(&self) {
         tokio::select! {
             () = until_true(self.inner.worker_stop.clone()) => {}
@@ -435,15 +437,17 @@ impl<S> JobContext<S> {
         }
     }
 
-    /// Mark the job done inside the handler's own transaction, so the
-    /// handler's writes and the job's completion commit together or not at
-    /// all: if the transaction rolls back, the job is not done either.
+    /// Mark the job done inside the handler's own transaction. Then the
+    /// handler's writes and the completion of the job commit together or
+    /// not at all. If the transaction rolls back, the job is not done.
     ///
-    /// Returns `false` when the job is no longer this worker's to finish
-    /// (cancelled, or its lease ran out); the handler should then roll
-    /// back. After a commit, what the handler returns changes nothing: the
-    /// job is done. After a rollback, the job is recorded as usual from
-    /// what the handler returns.
+    /// It returns `false` when the job is no longer this worker's to
+    /// finish (cancelled, or its lease ran out). The handler must then
+    /// roll back.
+    ///
+    /// After a commit, the job is done, and what the handler returns
+    /// changes nothing. After a rollback, the job is recorded as usual
+    /// from what the handler returns.
     ///
     /// ```
     /// use serde::{Deserialize, Serialize};

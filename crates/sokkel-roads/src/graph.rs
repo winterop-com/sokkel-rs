@@ -23,7 +23,7 @@ pub(crate) const NO_NAME: u32 = u32::MAX;
 pub const STREET_NEAR_M: f64 = 120.0;
 
 /// The speed assumed, in km/h, for segments of a graph saved in format
-/// version 1, which kept none.
+/// version 1, which kept no speeds.
 pub const FALLBACK_SPEED_KMH: u8 = 30;
 
 /// A segment as the builder and the file give it.
@@ -50,7 +50,7 @@ impl Seg {
     }
 }
 
-/// What the routes are measured by.
+/// How routes are measured.
 ///
 /// ```
 /// use sokkel_roads::Metric;
@@ -81,14 +81,15 @@ pub enum Metric {
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Route {
-    /// Its line: the start, where it meets the street, the street's points,
-    /// where it leaves the street, and the end.
+    /// Its line: the start, where it meets the street, the street's
+    /// points, where it leaves the street, and the end.
     pub path: Path,
-    /// Its length along the streets, in meters: from where it meets them to
-    /// where it leaves them. The path's own length adds the two short
-    /// stretches off the street.
+    /// Its length along the streets, in meters, from where it meets them
+    /// to where it leaves them. The length of the path itself also has the
+    /// two short parts off the street.
     pub distance_m: f64,
-    /// How long the streets take, in seconds, at each segment's speed.
+    /// How long the streets take, in seconds, at the speed of each
+    /// segment.
     pub duration_s: f64,
 }
 
@@ -120,8 +121,8 @@ pub struct Snap<'a> {
     t: f32,
 }
 
-/// One segment of a street, between two points where it meets another
-/// street or bends, from [`RoadGraph::segments`].
+/// One segment of a street, from [`RoadGraph::segments`]. It is between
+/// two points where the street meets another street or bends.
 ///
 /// ```
 /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -136,9 +137,9 @@ pub struct Snap<'a> {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Segment<'a> {
-    /// One end; where a one-way segment is driven from.
+    /// One end. A one-way segment is driven from here.
     pub from: LatLng,
-    /// The other end; where a one-way segment is driven to.
+    /// The other end. A one-way segment is driven to here.
     pub to: LatLng,
     /// Its street's name, when it has one.
     pub street: Option<&'a str>,
@@ -150,12 +151,14 @@ pub struct Segment<'a> {
     pub one_way: bool,
 }
 
-/// A street graph: points where streets meet or bend, the segments of
-/// street between them with their names, one-way rules and speeds, and a
-/// grid for finding the segments near a point. Built from OpenStreetMap by
-/// [`osm::GraphBuilder`](crate::osm::GraphBuilder), or read from bytes by
-/// [`RoadGraph::from_bytes`]; never changed once made, so one graph can be
-/// shared between threads (`Arc<RoadGraph>`).
+/// A street graph. It has the points where streets meet or bend, and the
+/// segments of street between them, with their names, one-way rules and
+/// speeds. A grid finds the segments near a point.
+///
+/// [`osm::GraphBuilder`](crate::osm::GraphBuilder) builds it from
+/// OpenStreetMap, or [`RoadGraph::from_bytes`] reads it from bytes. It
+/// never changes after that. Thus threads can share one graph
+/// (`Arc<RoadGraph>`).
 ///
 /// ```
 /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -377,8 +380,8 @@ impl RoadGraph {
         self.segs.len()
     }
 
-    /// Whether the graph knows its streets' names: one saved without them
-    /// (format version 1 allowed that) does not.
+    /// Whether the graph knows the names of its streets. A graph that was
+    /// saved without them does not (format version 1 allowed that).
     ///
     /// ```
     /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -389,10 +392,10 @@ impl RoadGraph {
         self.has_names
     }
 
-    /// The version of the file format the graph was read from, or
+    /// The version of the file format that the graph was read from, or
     /// [`FORMAT_VERSION`](crate::FORMAT_VERSION) for one built here. A
     /// graph from version 1 has no one-way streets and one speed
-    /// ([`FALLBACK_SPEED_KMH`]): an application may fetch it again.
+    /// ([`FALLBACK_SPEED_KMH`]). An application can fetch it again.
     ///
     /// ```
     /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -403,7 +406,7 @@ impl RoadGraph {
         self.version
     }
 
-    /// Every segment once, for drawing the network or counting it.
+    /// Every segment once, to draw the network or to count it.
     ///
     /// ```
     /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -521,9 +524,9 @@ impl RoadGraph {
         }
     }
 
-    /// The nearest point of any street to `p`, however far: what a
-    /// position picked on a map, or a GPS fix, is taken to mean. `None`
-    /// only for a graph without streets or a position not on the earth.
+    /// The nearest point of any street to `p`, at any distance. Use it for
+    /// a position picked on a map, or a GPS fix. `None` only for a graph
+    /// without streets, or a position that is not on the earth.
     ///
     /// ```
     /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -541,9 +544,9 @@ impl RoadGraph {
         Some(self.snap_of(p, near))
     }
 
-    /// `p` moved onto the nearest street: [`RoadGraph::snap`]'s point, or
-    /// `p` itself for a graph without streets. Where to put something that
-    /// moves along the streets.
+    /// `p` moved onto the nearest street: the point of
+    /// [`RoadGraph::snap`], or `p` itself for a graph without streets. Use
+    /// it to place something that moves along the streets.
     ///
     /// ```
     /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -559,8 +562,8 @@ impl RoadGraph {
         self.snap(p).map_or(p, |s| s.point)
     }
 
-    /// The name of the street at `p`: of the named segments, the one
-    /// passing closest, within [`STREET_NEAR_M`]. `None` far from any named
+    /// The name of the street at `p`. It is the named segment that passes
+    /// closest, within [`STREET_NEAR_M`]. `None` far from any named
     /// street, or for a graph without names.
     ///
     /// ```
@@ -575,10 +578,10 @@ impl RoadGraph {
         self.street_near(p, STREET_NEAR_M)
     }
 
-    /// The name of the named street passing closest to `p`, within
+    /// The name of the named street that passes closest to `p`, within
     /// `within_m` meters. Every segment is listed in each cell of the grid
-    /// it crosses, so a long one passing under `p` is found even far from
-    /// its ends.
+    /// that it crosses. Thus a long one that passes under `p` is found,
+    /// even far from its ends.
     ///
     /// ```
     /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -595,11 +598,13 @@ impl RoadGraph {
         self.name_of(self.segs[seg as usize].raw.name)
     }
 
-    /// The best route from `from` to `to` along the streets, by `metric`:
-    /// each end snapped to its nearest street ([`RoadGraph::snap`]), then
-    /// A* over the segments, respecting one-way streets. `None` for a graph
-    /// without streets, or when the snapped ends are not connected (never
-    /// in a graph built here, which keeps one connected part).
+    /// The best route from `from` to `to` along the streets, by `metric`.
+    /// Each end snaps to its nearest street ([`RoadGraph::snap`]). A* then
+    /// searches the segments, and obeys one-way streets.
+    ///
+    /// `None` for a graph without streets, or when the snapped ends are
+    /// not connected. The second never occurs in a graph built here, which
+    /// keeps one connected part.
     ///
     /// ```
     /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -644,9 +649,9 @@ impl RoadGraph {
         })
     }
 
-    /// The shortest route's line from `a` to `b` (see
-    /// [`RoadGraph::route`]), or the straight line when there is none: for
-    /// moving something along the streets.
+    /// The line of the shortest route from `a` to `b` (see
+    /// [`RoadGraph::route`]), or the straight line when there is none. Use
+    /// it to move something along the streets.
     ///
     /// ```
     /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };

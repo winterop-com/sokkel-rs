@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use crate::value::Origin;
 
-/// Settings could not be loaded. It holds every problem found, not only the
-/// first: all bad and missing values at once, or all sources that could not
-/// be read.
+/// Settings could not be loaded. It holds every problem that was found,
+/// not only the first: all bad and missing values, or all sources that
+/// could not be read.
 ///
-/// Sources are read first; if any fails, the values are not looked at, since
-/// they would be incomplete. Validation runs only once every value has its
-/// type.
+/// Sources are read first. If any source fails, the values are not
+/// checked, because they would be incomplete. Validation runs only after
+/// every value has its type.
 ///
 /// ```text
 /// cannot load settings, 2 problems:
@@ -21,8 +21,8 @@ use crate::value::Origin;
 ///   - database.url: missing; set it in a config file or with APP_DATABASE__URL or DATABASE_URL
 /// ```
 ///
-/// Its `Display` is written to be printed as it is, so a `main` that
-/// returns early on it tells the operator everything:
+/// Its `Display` is ready to print as it is. If `main` returns early with
+/// this error, the operator gets all the details:
 ///
 /// ```
 /// use sokkel_settings::{Problem, Settings};
@@ -101,14 +101,14 @@ impl fmt::Display for Error {
     }
 }
 
-/// Its message names every problem, so it gives none as its `source`: an
-/// error report (anyhow's "Caused by", say) would print each one twice. The
-/// problems are in [`Error::problems`].
+/// Its message names every problem, so it gives none as its `source`. If
+/// it did, an error report (such as anyhow's "Caused by") would print each
+/// one twice. The problems are in [`Error::problems`].
 impl std::error::Error for Error {}
 
-/// One thing wrong with the settings or their sources. Its `Display` is a
-/// single line naming the key or file and, where known, where the value
-/// came from.
+/// One thing that is wrong with the settings or their sources. Its
+/// `Display` is a single line. The line names the key or file and, where
+/// known, where the value came from.
 ///
 /// ```
 /// use sokkel_settings::{Origin, Problem, Settings, Violations};
@@ -150,7 +150,7 @@ pub enum Problem {
         /// The variable that named it, if one did.
         via: Option<String>,
     },
-    /// A config file whose extension is neither `.toml`, `.yaml` nor `.yml`.
+    /// A config file whose extension is not `.toml`, `.yaml` or `.yml`.
     UnknownFormat {
         /// The file.
         path: PathBuf,
@@ -317,9 +317,9 @@ impl fmt::Display for Problem {
     }
 }
 
-/// Its message says what went wrong, a file's own read error included, so
-/// it gives no `source` to be printed again; [`Problem::Read`] keeps that
-/// error in its `error` field.
+/// Its message says what went wrong, and includes the read error of a
+/// file. Thus it gives no `source`, which would be printed again.
+/// [`Problem::Read`] keeps that error in its `error` field.
 impl std::error::Error for Problem {}
 
 #[cfg(test)]

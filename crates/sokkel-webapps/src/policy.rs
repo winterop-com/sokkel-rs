@@ -3,10 +3,10 @@
 
 use sha2::{Digest, Sha256};
 
-/// The Content-Security-Policy every page of an app carries: what it may
-/// load, run, talk to, and who may frame it.
+/// The Content-Security-Policy that every page of an app has. It says what
+/// the page may load, run and talk to, and who may frame it.
 ///
-/// [`new`](Policy::new) is strict and fits an app built with Vite on
+/// [`new`](Policy::new) is strict. It is for an app built with Vite on
 /// sokkel-ui:
 ///
 /// | Directive | Sources |
@@ -23,17 +23,19 @@ use sha2::{Digest, Sha256};
 /// | `form-action` | `'self'` |
 /// | `frame-ancestors` | `'none'`: no page frames it |
 ///
-/// The scripts a page runs are the build's own files, and its inline
-/// scripts (sokkel-ui's, which sets the appearance before the page draws)
-/// by the SHA-256 of each, read from the page when it is served: a
-/// rebuild that changes one changes its hash with it. Markup that reaches
-/// a page some other way, from data the app shows, runs no script.
+/// A page runs the build's own script files and its inline scripts. An
+/// example of an inline script is sokkel-ui's, which sets the appearance
+/// before the page draws. The policy names each by its SHA-256, which is
+/// read from the page when it is served. If a rebuild changes a script,
+/// its hash also changes. Markup that gets into a page in some other way,
+/// from data that the app shows, runs no script.
 ///
 /// Each method adds sources to one directive. A source added to a
-/// directive that was `'none'` replaces it. Sources holding anything but
-/// printable ASCII, or a `;` or `,`, which would end the directive, are
-/// not added, none of those given with them either: a bad source
-/// narrows the policy rather than breaks or widens it.
+/// directive that was `'none'` replaces it. A bad source has a character
+/// that is not printable ASCII, or a `;` or `,`, which would end the
+/// directive. Such a source is not added, and neither are the others given
+/// with it. Thus a bad source makes the policy narrower. It does not break
+/// it or make it wider.
 ///
 /// ```
 /// use sokkel_webapps::Policy;
@@ -97,9 +99,9 @@ impl Policy {
     }
 
     /// The policy with `sources` (one, or several split by spaces) added
-    /// to the directive `name`, which is added when it is not there. A
-    /// name that is not lowercase letters and dashes, or a bad source
-    /// among `sources`, changes nothing.
+    /// to the directive `name`. If the directive is not there, it is
+    /// added. A name with anything but lowercase letters and dashes
+    /// changes nothing. A bad source among `sources` also changes nothing.
     ///
     /// ```
     /// use sokkel_webapps::Policy;
@@ -139,9 +141,9 @@ impl Policy {
         self
     }
 
-    /// The policy with the directive `name` taken out, so it falls back
-    /// to `default-src` (or, for one with no fallback such as
-    /// `frame-ancestors`, allows anything).
+    /// The policy without the directive `name`. The browser then uses
+    /// `default-src` for it. A directive with no such fallback, such as
+    /// `frame-ancestors`, then allows anything.
     ///
     /// ```
     /// use sokkel_webapps::Policy;
@@ -154,7 +156,8 @@ impl Policy {
         self
     }
 
-    /// Hosts the page may send requests to, beyond its own: `connect-src`.
+    /// Hosts that the page may send requests to, in addition to its own:
+    /// `connect-src`.
     ///
     /// ```
     /// use sokkel_webapps::Policy;
@@ -166,7 +169,7 @@ impl Policy {
         self.allow("connect-src", sources)
     }
 
-    /// Where images may come from, beyond its own host: `img-src`.
+    /// Where images may come from, in addition to its own host: `img-src`.
     ///
     /// ```
     /// use sokkel_webapps::Policy;
@@ -177,8 +180,9 @@ impl Policy {
         self.allow("img-src", sources)
     }
 
-    /// Where scripts may come from, beyond its own host: `script-src`.
-    /// Each source is code that runs with the reader's session.
+    /// Where scripts may come from, in addition to its own host:
+    /// `script-src`. Each source is code that runs with the reader's
+    /// session.
     ///
     /// ```
     /// use sokkel_webapps::Policy;
@@ -214,9 +218,9 @@ impl Policy {
         self.allow("font-src", sources)
     }
 
-    /// Pages that may frame this one: `frame-ancestors`, which is `'none'`
-    /// until given one. A page framed by another site can be dressed up
-    /// to get a click it did not mean.
+    /// Pages that may frame this one: `frame-ancestors`. It is `'none'`
+    /// until one is given. Another site that frames a page can disguise
+    /// it, to get a click that the person did not intend.
     ///
     /// ```
     /// use sokkel_webapps::Policy;
@@ -229,9 +233,9 @@ impl Policy {
         self.allow("frame-ancestors", sources)
     }
 
-    /// Whether no page may frame this one (`frame-ancestors 'none'`):
-    /// pages then carry `X-Frame-Options: DENY` too, for browsers that
-    /// know only that.
+    /// Whether no page may frame this one (`frame-ancestors 'none'`).
+    /// Pages then also have `X-Frame-Options: DENY`, for browsers that
+    /// know only that header.
     ///
     /// ```
     /// use sokkel_webapps::Policy;
@@ -244,8 +248,8 @@ impl Policy {
             .any(|(n, s)| n == "frame-ancestors" && s.len() == 1 && s[0] == "'none'")
     }
 
-    /// The header's value for `page`, an HTML document: the policy, its
-    /// inline scripts let in by their hash.
+    /// The header's value for `page`, an HTML document. It is the policy,
+    /// which lets in the page's inline scripts by their hash.
     ///
     /// ```
     /// use sokkel_webapps::{Policy, script_hash};
@@ -285,8 +289,9 @@ fn is_source(source: &str) -> bool {
             .all(|b| b.is_ascii_graphic() && b != b';' && b != b',')
 }
 
-/// The contents of `page`'s inline scripts: each `<script>` without a
-/// `src`, as the browser hashes it, in the order they come.
+/// The contents of `page`'s inline scripts, in the order of the page. An
+/// inline script is a `<script>` without a `src`. The contents are as the
+/// browser hashes them.
 ///
 /// ```
 /// use sokkel_webapps::inline_scripts;

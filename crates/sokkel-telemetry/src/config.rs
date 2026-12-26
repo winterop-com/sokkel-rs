@@ -5,7 +5,7 @@ use opentelemetry::{Key, KeyValue, Value};
 /// What a program says about itself when it sets up telemetry: its name
 /// and version, resource attributes of its own, and its filters.
 ///
-/// Where telemetry goes is not here: the standard `OTEL_*` environment
+/// It does not say where telemetry goes. The standard `OTEL_*` environment
 /// variables say that, and the OpenTelemetry SDK reads them itself.
 ///
 /// ```
@@ -37,16 +37,17 @@ pub struct Config {
 /// The filter of both the log and the export when the program gives none.
 pub const DEFAULT_FILTER: &str = "info";
 
-/// The target of the spans this crate makes itself: the HTTP layer's
-/// server spans, `sokkel_telemetry::http`. Both filters let them through
-/// at `info` unless they name this target themselves, such as
-/// `sokkel_telemetry=off`.
+/// The target of the spans that this crate makes itself, such as the
+/// server spans of the HTTP layer (`sokkel_telemetry::http`). Both filters
+/// let them through at `info`, unless they name this target themselves,
+/// such as `sokkel_telemetry=off`.
 pub const OWN_TARGET: &str = "sokkel_telemetry";
 
 impl Config {
-    /// A program called `service_name`: the `service.name` its telemetry
-    /// carries unless `OTEL_SERVICE_NAME` or `OTEL_RESOURCE_ATTRIBUTES`
-    /// names it, and the name of its tracer. Both filters are `info`.
+    /// A program with the name `service_name`. It is the name of the
+    /// program's tracer. It is also the `service.name` of its telemetry,
+    /// unless `OTEL_SERVICE_NAME` or `OTEL_RESOURCE_ATTRIBUTES` gives one.
+    /// Both filters are `info`.
     ///
     /// ```
     /// use sokkel_telemetry::Config;
@@ -68,8 +69,8 @@ impl Config {
         }
     }
 
-    /// The program's version, as `service.version` unless
-    /// `OTEL_RESOURCE_ATTRIBUTES` gives one. Usually
+    /// The program's version. It is sent as `service.version`, unless
+    /// `OTEL_RESOURCE_ATTRIBUTES` gives one. It is usually
     /// `env!("CARGO_PKG_VERSION")`.
     ///
     /// ```
@@ -83,9 +84,9 @@ impl Config {
         self
     }
 
-    /// A resource attribute every signal carries, such as
-    /// `deployment.environment.name`, unless `OTEL_RESOURCE_ATTRIBUTES`
-    /// sets the same key: the operator's word wins.
+    /// A resource attribute that every signal has, such as
+    /// `deployment.environment.name`. If `OTEL_RESOURCE_ATTRIBUTES` sets
+    /// the same key, the value of the operator is used.
     ///
     /// ```
     /// use sokkel_telemetry::Config;
@@ -100,10 +101,10 @@ impl Config {
         self
     }
 
-    /// What the log on standard error shows, in `tracing_subscriber`'s
-    /// `EnvFilter` syntax (`RUST_LOG`'s), as the program's settings say.
-    /// An empty one means the default; one that does not parse is warned
-    /// of, and the default used.
+    /// What the log on standard error shows, as the program's settings
+    /// say. The syntax is that of `tracing_subscriber`'s `EnvFilter`
+    /// (`RUST_LOG`'s). An empty filter means the default. If a filter does
+    /// not parse, a warning is logged and the default is used.
     ///
     /// ```
     /// use sokkel_telemetry::Config;
@@ -118,8 +119,8 @@ impl Config {
         self
     }
 
-    /// The log's filter when [`with_log_filter`](Config::with_log_filter) gives
-    /// none, or one that does not parse. `info` unless set.
+    /// The log's filter when [`with_log_filter`](Config::with_log_filter)
+    /// gives none, or one that does not parse. It is `info` unless set.
     ///
     /// ```
     /// use sokkel_telemetry::Config;
@@ -132,9 +133,10 @@ impl Config {
         self
     }
 
-    /// Which spans and events go out over OTLP, in the same syntax. The
+    /// Which spans and events are sent over OTLP, in the same syntax. The
     /// exporter's own HTTP client and the SDK are never exported, whatever
-    /// it says, so sending telemetry does not make more of it.
+    /// the filter says. Thus the export of telemetry does not make more
+    /// telemetry.
     ///
     /// ```
     /// use sokkel_telemetry::Config;
@@ -147,8 +149,9 @@ impl Config {
         self
     }
 
-    /// The export's filter when [`with_export_filter`](Config::with_export_filter)
-    /// gives none, or one that does not parse. `info` unless set.
+    /// The export's filter when
+    /// [`with_export_filter`](Config::with_export_filter) gives none, or
+    /// one that does not parse. It is `info` unless set.
     ///
     /// ```
     /// use sokkel_telemetry::Config;
@@ -170,7 +173,7 @@ impl Config {
         &self.service_name
     }
 
-    /// The service's version, when given.
+    /// The service's version, if given.
     ///
     /// ```
     /// assert_eq!(sokkel_telemetry::Config::new("billing").service_version(), None);
@@ -179,7 +182,8 @@ impl Config {
         self.service_version.as_deref()
     }
 
-    /// The program's own resource attributes, in the order given.
+    /// The program's own resource attributes, in the order that they were
+    /// given.
     ///
     /// ```
     /// let config = sokkel_telemetry::Config::new("billing").with_attribute("example.region", "eu");
@@ -189,8 +193,8 @@ impl Config {
         &self.attributes
     }
 
-    /// The log's filter: the one given, or the default when none or an
-    /// empty one is.
+    /// The log's filter: the one given, or the default when there is none
+    /// or it is empty.
     ///
     /// ```
     /// let config = sokkel_telemetry::Config::new("billing");
@@ -200,8 +204,8 @@ impl Config {
         pick(self.log_filter.as_deref(), &self.default_log_filter)
     }
 
-    /// The export's filter: the one given, or the default when none or an
-    /// empty one is.
+    /// The export's filter: the one given, or the default when there is
+    /// none or it is empty.
     ///
     /// ```
     /// let config = sokkel_telemetry::Config::new("billing");
@@ -211,9 +215,9 @@ impl Config {
         pick(self.export_filter.as_deref(), &self.default_export_filter)
     }
 
-    /// The directives the log on standard error is filtered with: the
-    /// log's filter, and this crate's own spans at `info` unless the filter
-    /// names [`OWN_TARGET`].
+    /// The directives that filter the log on standard error. They are the
+    /// log's filter, and this crate's own spans at `info` unless the
+    /// filter names [`OWN_TARGET`].
     ///
     /// ```
     /// use sokkel_telemetry::Config;
@@ -227,9 +231,12 @@ impl Config {
         directives(self.log_filter())
     }
 
-    /// The directives what goes out over OTLP is filtered with: the
-    /// export's filter, this crate's own spans at `info` unless the filter
-    /// names [`OWN_TARGET`], and [`NEVER_EXPORTED`](crate::NEVER_EXPORTED).
+    /// The directives that filter what is sent over OTLP. They are:
+    ///
+    /// - the export's filter
+    /// - this crate's own spans at `info`, unless the filter names
+    ///   [`OWN_TARGET`]
+    /// - [`NEVER_EXPORTED`](crate::NEVER_EXPORTED)
     ///
     /// ```
     /// use sokkel_telemetry::{Config, NEVER_EXPORTED};

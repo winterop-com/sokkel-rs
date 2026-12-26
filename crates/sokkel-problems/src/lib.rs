@@ -1,9 +1,10 @@
-//! Errors for HTTP APIs, sent as RFC 9457 problem details: a status, a
-//! stable code a client branches on, and a message for people.
+//! Errors for HTTP APIs, sent as RFC 9457 problem details. An error has a
+//! status, a stable code that a client branches on, and a message for
+//! people.
 //!
-//! A handler that cannot do what was asked returns a [`Problem`]. With
-//! the `axum` feature (on by default) it is a response: the body is
-//! `application/problem+json`, a server error is logged with its cause,
+//! A handler that cannot do what was asked returns a [`Problem`]. With the
+//! `axum` feature (on by default), a problem is a response. The body is
+//! `application/problem+json`. A server error is logged with its cause,
 //! and the cause never reaches the caller.
 //!
 //! - [Quick start](#quick-start)
@@ -17,9 +18,9 @@
 //! - [Clients](#clients)
 //! - [Features](#features)
 //!
-//! Runnable programs are in the crate's `examples/` directory:
-//! `cargo run --example service`, and `cargo run --example openapi
-//! --features utoipa`.
+//! Runnable programs are in the crate's `examples/` directory. Run
+//! `cargo run --example service` or
+//! `cargo run --example openapi --features utoipa`.
 //!
 //! # Quick start
 //!
@@ -53,18 +54,20 @@
 //!
 //! | Member | Meaning |
 //! |---|---|
-//! | `type` | A URI naming the kind of problem; [`ABOUT_BLANK`] unless set ([`Problem::with_type`]) |
+//! | `type` | A URI that names the kind of problem: [`ABOUT_BLANK`] unless set ([`Problem::with_type`]) |
 //! | `title` | A short summary: the status's reason phrase, unless set ([`Problem::with_title`]) |
 //! | `status` | The HTTP status, repeated in the body |
-//! | `detail` | What went wrong, in words for people; may change wording at any time |
-//! | `code` | Stable and machine-readable, such as `not_found`: what a client branches on |
-//! | `instance` | A URI naming this occurrence; only when set ([`Problem::with_instance`]) |
-//! | `errors` | What is wrong with each field; only when there are some ([`FieldError`]) |
+//! | `detail` | What went wrong, in words for people. The words can change at any time |
+//! | `code` | Stable and machine-readable, such as `not_found`. A client branches on it |
+//! | `instance` | A URI that names this occurrence. Only when set ([`Problem::with_instance`]) |
+//! | `errors` | What is wrong with each field. Only when there are some ([`FieldError`]) |
 //!
 //! `code` and `errors` are extension members, which RFC 9457 allows.
-//! The code is the contract: keep one status per code, list the codes
-//! where the API is documented, and let clients show their own words for
-//! a code, falling back to `detail`.
+//! Clients depend on the code:
+//!
+//! - Keep one status per code.
+//! - List the codes where the API is documented.
+//! - Let clients show their own words for a code, or else `detail`.
 //!
 //! # Constructors
 //!
@@ -93,17 +96,17 @@
 //!
 //! # Server errors and their causes
 //!
-//! A server error says only that something went wrong; what went wrong is
-//! for the log. [`Problem::with_cause`] keeps any error (or a `String`)
-//! with the problem: when a 5xx problem becomes a response it is logged at
-//! error level through `tracing`, with its code, detail and cause, and the
-//! body holds none of the cause. Client errors (4xx) are not logged.
+//! A server error says only that something went wrong. The log says what
+//! went wrong. [`Problem::with_cause`] keeps any error (or a `String`)
+//! with the problem. When a 5xx problem becomes a response, it is logged
+//! at error level through `tracing`, with its code, detail and cause. The
+//! body has nothing of the cause. Client errors (4xx) are not logged.
 //!
-//! A problem made where it may never be answered (in a background task,
-//! or converted from an error in code that may drop it) can be logged
-//! where it happens with [`Problem::log_now`]; answering it later does not
-//! log it twice. `Display` includes the cause too, for logging a problem
-//! by hand.
+//! Some problems are possibly never answered. They are made in a
+//! background task, or converted from an error in code that can drop them.
+//! Log such a problem where it occurs, with [`Problem::log_now`]. If it is
+//! answered later, it is not logged again. `Display` also includes the
+//! cause, so that you can log a problem yourself.
 //!
 //! ```
 //! use sokkel_problems::Problem;
@@ -124,9 +127,9 @@
 //!
 //! # Field errors
 //!
-//! When a request is wrong in several fields at once, say so in one
-//! problem: each [`FieldError`] names a field with a JSON Pointer, says
-//! what is wrong, and may carry a code of its own.
+//! If several fields of a request are wrong, say so in one problem. Each
+//! [`FieldError`] names a field with a JSON Pointer and says what is
+//! wrong. It can have a code of its own.
 //!
 //! ```
 //! use sokkel_problems::{FieldError, Problem};
@@ -143,10 +146,10 @@
 //!
 //! # Your own errors
 //!
-//! Map a domain's errors to problems in one place, with `From`, so `?`
-//! and `into` do the rest and every status and code is listed once. The words can
-//! stay with the rule (the error's `Display`) while the status stays with
-//! HTTP.
+//! Convert the errors of a domain to problems in one place, with `From`.
+//! Then `?` and `into` do the rest, and every status and code is listed
+//! once. The words can stay with the rule (the error's `Display`), and the
+//! status stays with HTTP.
 //!
 //! ```
 //! use http::StatusCode;
@@ -175,18 +178,19 @@
 //! assert_eq!(sign_up("short").unwrap_err().status(), StatusCode::BAD_REQUEST);
 //! ```
 //!
-//! An application that needs `From` conversions for types it does not own
-//! (a database driver's error, say) wraps `Problem` in a type of its own,
-//! implements `IntoResponse` by handing over the inner problem, and keeps
-//! its conversions there.
+//! Some applications need `From` conversions for types that they do not
+//! own, such as the error of a database driver. Such an application wraps
+//! `Problem` in a type of its own and keeps its conversions there. The
+//! type implements `IntoResponse` by returning the response of the inner
+//! problem.
 //!
 //! # Request extractors
 //!
-//! axum answers a body, query or path it cannot read with plain text.
+//! If axum cannot read a body, query or path, it answers with plain text.
 //! `Problem` converts from `JsonRejection`, `QueryRejection` and
-//! `PathRejection`, so extractors that use it as their rejection answer
-//! with a problem too: `400 bad_request` (or `415`, `422` as axum
-//! decides) with axum's explanation as the detail.
+//! `PathRejection`. Thus extractors that use it as their rejection also
+//! answer with a problem. The answer is `400 bad_request` (or `415`, `422`
+//! as axum decides), with axum's explanation as the detail.
 //!
 //! ```
 //! use axum::extract::{FromRequest, Json};
@@ -201,13 +205,13 @@
 //! # OpenAPI
 //!
 //! With the `utoipa` feature, `Problem` implements `utoipa::ToSchema` (as
-//! the schema `Problem`, with `FieldError`), for `body = Problem` in
-//! `#[utoipa::path]` responses. `openapi::problem_responses` then marks
+//! the schema `Problem`, with `FieldError`). Use it for `body = Problem`
+//! in `#[utoipa::path]` responses. `openapi::problem_responses` then marks
 //! those responses as `application/problem+json` in the finished document.
 //!
 //! # Clients
 //!
-//! `Problem` deserializes too, for Rust clients and tests: a body read
+//! `Problem` also deserializes, for Rust clients and tests. A body read
 //! back gives the same status, code, detail and fields. A client in
 //! another language reads `code` to decide and `detail` to show.
 //!
@@ -223,16 +227,18 @@
 //! # Features
 //!
 //! - `axum` (default): `IntoResponse` and the conversions from axum's
-//!   rejections. Brings `axum` and `serde_json`.
+//!   rejections. It adds the dependencies `axum` and `serde_json`.
 //! - `utoipa`: the OpenAPI schema and `openapi::problem_responses`.
 //!
-//! Without features the crate depends on `http` (for `StatusCode`),
-//! `serde` and `tracing` (for logging server errors), and a problem
-//! serializes with any serde format.
+//! Without features, the crate depends on `http` (for `StatusCode`),
+//! `serde` and `tracing` (to log server errors). A problem then serializes
+//! with any serde format.
 //!
-//! Not included: content negotiation (problems are always JSON), problem
-//! extension members beyond `code` and `errors`, and translation (clients
-//! translate codes).
+//! These are not included:
+//!
+//! - content negotiation (problems are always JSON)
+//! - extension members of a problem other than `code` and `errors`
+//! - translation (clients translate codes)
 
 #![warn(missing_docs, clippy::pedantic)]
 #![allow(
@@ -252,7 +258,7 @@ pub mod openapi;
 
 pub use problem::{ABOUT_BLANK, FieldError, Problem};
 
-/// The content type a problem is sent with, as RFC 9457 registers it.
+/// The content type that a problem is sent with, as RFC 9457 registers it.
 ///
 /// ```
 /// assert_eq!(sokkel_problems::CONTENT_TYPE, "application/problem+json");

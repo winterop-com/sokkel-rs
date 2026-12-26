@@ -9,45 +9,47 @@ import createClient, { type Client, type Middleware } from 'openapi-fetch'
 import { isProblem, type Problem, ProblemError, UNKNOWN_CODE, unknownProblem } from './problems'
 import { type Tracer, traceMiddleware } from './telemetry'
 
-/** The header a request's id is sent in, unless the client names another. */
+/** The header that a request's id is sent in, unless the client names another. */
 export const REQUEST_ID_HEADER = 'X-Request-Id'
 
-/** How {@link createApiClient} reaches the server and says who is asking. */
+/** How {@link createApiClient} reaches the server, and who asks. */
 export interface ApiClientOptions {
-    /** Where the API's paths start; `''` for the page's own origin, the default. */
+    /** Where the API's paths start. The default is `''`, for the page's own origin. */
     baseUrl?: string
-    /** The session's bearer token, read at each request; null or undefined sends none. */
+    /** The session's bearer token, read at each request. Null or undefined sends none. */
     token?: () => string | null | undefined
     /** Whether cookies go with requests (`fetch`'s `credentials`); `same-origin` by default. */
     credentials?: RequestCredentials
     /**
-     * The id each request is sent with, so the server's logs and the app's can be matched. A random
-     * UUID by default; `false` sends none.
+     * The id that each request is sent with, to match the server's logs with the app's. The default
+     * is a random UUID. `false` sends none.
      */
     requestId?: false | (() => string)
-    /** The header the request id goes in; {@link REQUEST_ID_HEADER} by default. */
+    /** The header that the request id goes in. The default is {@link REQUEST_ID_HEADER}. */
     requestIdHeader?: string
     /**
      * Called when the server answers 401 to a request sent with a token, or to any request with
-     * `cookieSession`: the session has ended.
+     * `cookieSession`. The session has then ended.
      */
     onUnauthorized?: (response: Response) => void
     /**
-     * The session rides on a cookie the server set, which the browser sends by itself: a 401 to any
-     * request then means it ended, token or none. Off by default.
+     * Says that the session is in a cookie that the server set, which the browser sends by itself.
+     * A 401 to any request then means that the session ended, with a token or without. Off by
+     * default.
      */
     cookieSession?: boolean
     /** Headers sent with every request. */
     headers?: HeadersInit
-    /** The fetch to use; the global one by default. */
+    /** The fetch to use. The default is the global one. */
     fetch?: (input: Request) => Promise<Response>
     /** Records each request as a span and sends its `traceparent` ({@link traceMiddleware}); none by default. */
     tracer?: Tracer
 }
 
 /**
- * A new request id: a random UUID (version 4). Made from `crypto.getRandomValues`, which, unlike
- * `crypto.randomUUID`, a page served over plain HTTP from another host (a phone on the LAN) has too.
+ * A new request id: a random UUID (version 4). It is made from `crypto.getRandomValues`. A page
+ * served over plain HTTP from another host (such as to a phone on the LAN) has that function, but
+ * does not have `crypto.randomUUID`.
  */
 export function newRequestId(): string {
     const bytes = crypto.getRandomValues(new Uint8Array(16))
@@ -58,8 +60,8 @@ export function newRequestId(): string {
 }
 
 /**
- * The middleware that signs requests with the token, gives each an id, and reports a 401, for an app
- * that builds its own openapi-fetch client. {@link createApiClient} adds it for you.
+ * The middleware that signs requests with the token, gives each an id, and reports a 401. It is for
+ * an app that builds its own openapi-fetch client. {@link createApiClient} adds it for you.
  *
  * @example
  * ```ts
@@ -89,8 +91,8 @@ export function sessionMiddleware(
 }
 
 /**
- * An openapi-fetch client typed by the app's generated `paths` (from `openapi-typescript`), with
- * {@link sessionMiddleware} in place, and {@link traceMiddleware} when given a tracer.
+ * An openapi-fetch client typed by the app's generated `paths` (from `openapi-typescript`). It has
+ * {@link sessionMiddleware}, and also {@link traceMiddleware} when a tracer is given.
  *
  * @example
  * ```ts
@@ -112,7 +114,7 @@ export function createApiClient<Paths extends object>(options: ApiClientOptions 
     return client
 }
 
-/** The parts of an openapi-fetch result {@link unwrap} reads. */
+/** The parts of an openapi-fetch result that {@link unwrap} reads. */
 export interface FetchResult<T> {
     data?: T
     error?: unknown
@@ -120,8 +122,8 @@ export interface FetchResult<T> {
 }
 
 /**
- * The problem in a failed openapi-fetch result: the body when it is one, or else {@link unknownProblem}
- * for the response's status.
+ * The problem in a failed openapi-fetch result. It is the body when that is a problem. If not, it
+ * is {@link unknownProblem} for the response's status.
  */
 export function problemIn<Code extends string = string>(result: FetchResult<unknown>): Problem<Code | typeof UNKNOWN_CODE> {
     if (isProblem(result.error)) return result.error as Problem<Code>
@@ -130,8 +132,8 @@ export function problemIn<Code extends string = string>(result: FetchResult<unkn
 
 /**
  * The data of an openapi-fetch result, or a thrown {@link ProblemError} with the server's problem.
- * `message` picks the words the error carries, such as a translation of its code; the problem's
- * `detail` otherwise. A success with no body (204) gives `undefined`.
+ * `message` chooses the words of the error, such as a translation of its code. Without it, the
+ * words are the problem's `detail`. A success with no body (204) gives `undefined`.
  *
  * @example
  * ```ts

@@ -1,8 +1,8 @@
 //! The derive macro for `sokkel-settings`.
 //!
 //! Use it through that crate, which re-exports it as `Settings` and
-//! documents every attribute with an example; depending on this crate
-//! alone gives a macro whose generated code has nothing to call.
+//! documents every attribute with an example. If you depend on this crate
+//! alone, the generated code has nothing to call.
 //!
 //! ```
 //! use sokkel_settings::Settings;
@@ -34,11 +34,11 @@ use syn::{
 /// Derives `sokkel_settings::Settings` for a struct with named fields that
 /// also derives serde's `Deserialize`.
 ///
-/// On the struct, `#[settings(...)]` takes `env_prefix`, `nested_delimiter`,
-/// `config_env`, `config_file`, `dotenv` and `validate`; on a field,
-/// `#[setting(...)]` takes `default`, `default = expr`, `env`, `alias`,
-/// `nested` and `secret`. The `sokkel-settings` crate documents each with an
-/// example.
+/// On the struct, `#[settings(...)]` takes `env_prefix`,
+/// `nested_delimiter`, `config_env`, `config_file`, `dotenv` and
+/// `validate`. On a field, `#[setting(...)]` takes `default`,
+/// `default = expr`, `env`, `alias`, `nested` and `secret`. The
+/// `sokkel-settings` crate documents each with an example.
 ///
 /// ```
 /// use sokkel_settings::{Settings, Violations};

@@ -32,19 +32,19 @@ pub enum IssueError {
     #[error("An access token lasts from 1 to {max} minutes, not {0}.", max = Issuer::MAX_MINUTES)]
     Lifetime(u32),
     /// The token would be longer than a verifier accepts
-    /// ([`MAX_TOKEN_BYTES`]): a name or a list of roles far too long.
+    /// ([`MAX_TOKEN_BYTES`]). A name or a list of roles is far too long.
     #[error("The access token would be longer than {MAX_TOKEN_BYTES} bytes.")]
     TooLong,
-    /// The claims did not encode (not expected to happen).
+    /// The claims did not encode. This is not expected to occur.
     #[error("the access token's claims did not encode: {0}")]
     Encoding(#[from] serde_json::Error),
 }
 
-/// A signed access token, as issued: the text to send as `Authorization:
-/// Bearer <token>`, and when it stops being good.
+/// A signed access token, as issued: the text to send as
+/// `Authorization: Bearer <token>`, and when it expires.
 ///
-/// Its `Debug` does not show it, and it has no `Display`, so it does not
-/// end up in a log by accident.
+/// Its `Debug` does not show it, and it has no `Display`. Thus it does not
+/// get into a log by accident.
 ///
 /// ```
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -92,7 +92,7 @@ impl AccessToken {
         self.text
     }
 
-    /// When it stops being good.
+    /// When it expires.
     ///
     /// ```
     /// # fn f(token: sokkel_accounts::access::AccessToken) {
@@ -110,22 +110,24 @@ impl fmt::Debug for AccessToken {
     }
 }
 
-/// Issues access tokens: the signing key and its id, the issuer's name
-/// (`iss`), and the audiences it issues for.
+/// Issues access tokens. It has the signing key and its id, the issuer's
+/// name (`iss`), and the audiences that it issues for.
 ///
-/// It lives in the one service that keeps the accounts, and turns a
-/// signed-in session (or an account it has looked up) into a token for one
-/// audience: a service that will check it with a [`Verifier`] holding the
-/// public key. An audience not on the list is refused, so a session cannot
-/// buy a token for a service the issuer does not know.
+/// It is in the one service that keeps the accounts. It turns a signed-in
+/// session (or an account that it looked up) into a token for one
+/// audience. The audience is a service that checks the token with a
+/// [`Verifier`] that holds the public key. An audience that is not on the
+/// list is refused. Thus a session cannot buy a token for a service that
+/// the issuer does not know.
 ///
-/// A token lasts as many minutes as the caller asks:
-/// [`DEFAULT_MINUTES`](Issuer::DEFAULT_MINUTES) (5) is what the exchange
-/// handler gives when the request names none, and
-/// [`MAX_MINUTES`](Issuer::MAX_MINUTES) (60) is the most it issues. Signing
-/// out ends a session at once, but a token already issued stays good until
-/// it expires: keep lifetimes to a few minutes and have clients ask for a
-/// new token when one runs out.
+/// A token lasts as many minutes as the caller asks. If a request names no
+/// lifetime, the exchange handler gives
+/// [`DEFAULT_MINUTES`](Issuer::DEFAULT_MINUTES) (5). The issuer gives at
+/// most [`MAX_MINUTES`](Issuer::MAX_MINUTES) (60).
+///
+/// Sign-out ends a session at once, but a token that is already issued is
+/// good until it expires. Keep lifetimes to a few minutes. Make clients
+/// ask for a new token when one expires.
 ///
 /// [`Verifier`]: super::Verifier
 ///
@@ -160,8 +162,8 @@ pub struct Issuer {
 }
 
 impl Issuer {
-    /// How many minutes a token lasts when the exchange is asked for no
-    /// particular lifetime.
+    /// How many minutes a token lasts when the exchange request names no
+    /// lifetime.
     ///
     /// ```
     /// assert_eq!(sokkel_accounts::access::Issuer::DEFAULT_MINUTES, 5);
@@ -175,9 +177,9 @@ impl Issuer {
     /// ```
     pub const MAX_MINUTES: u32 = 60;
 
-    /// An issuer signing with `key`, naming itself `issuer` (`iss`: the
-    /// name verifiers expect, often the service's URL), issuing for these
-    /// audiences only.
+    /// An issuer that signs with `key` and issues for these audiences
+    /// only. Its name is `issuer` (`iss`: the name that verifiers expect,
+    /// often the URL of the service).
     ///
     /// ```
     /// use sokkel_accounts::access::{Issuer, SigningKey};

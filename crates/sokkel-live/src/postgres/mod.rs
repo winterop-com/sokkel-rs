@@ -1,8 +1,8 @@
 //! A relay between the hubs of several processes on one Postgres database:
 //! [`PgRelay`], on `LISTEN`/`NOTIFY`.
 //!
-//! Each process connects a relay to the database the servers share, on a
-//! channel they agree on, and makes its hub with it
+//! Each process connects a relay to the database that the servers share,
+//! on a channel that they agree on. It makes its hub with the relay
 //! ([`Hub::relayed`](crate::Hub::relayed)). What is published on any of
 //! the hubs then reaches the subscribers on all of them, each once.
 //!
@@ -30,128 +30,143 @@
 //!
 //! # How it works
 //!
-//! [`Hub::publish`](crate::Hub::publish) queues each message's frame for
-//! the relay and returns; it never waits on the database. A task sends
-//! what is queued with `pg_notify` on the channel, as many frames as have
-//! queued (up to 256) in one statement, so one transaction, with
-//! `synchronous_commit` off for it (a relayed message is not worth a wait
-//! for the disk). Another task holds a connection that `LISTEN`s on the
-//! channel and hands each notification to the hub, which publishes what
-//! came from the other processes and ignores its own.
+//! [`Hub::publish`](crate::Hub::publish) queues the frame of each message
+//! for the relay and returns. It never waits for the database.
 //!
-//! The relay takes one connection of the pool for good, to listen, and
-//! others for a moment to send, to read a stored message and to delete
-//! old ones. Size the pool for them.
+//! One task sends what is queued with `pg_notify` on the channel. It sends
+//! all the queued frames (up to 256) in one statement, so in one
+//! transaction. `synchronous_commit` is off for the transaction, because a
+//! relayed message is not worth a wait for the disk.
 //!
-//! The queue holds 4096 frames. Should the database fall that far behind,
-//! further messages are not relayed: the relay logs how many it lost and
+//! Another task holds a connection that `LISTEN`s on the channel. It gives
+//! each notification to the hub. The hub publishes what came from the
+//! other processes and ignores its own.
+//!
+//! The relay keeps one connection of the pool, to listen. It takes others
+//! for a short time to send, to read a stored message and to delete old
+//! ones. Make the pool large enough for them.
+//!
+//! The queue holds 4096 frames. If the database falls that far behind,
+//! more messages are not relayed. The relay logs how many it lost and
 //! tells the other processes (see "Lost messages", below).
 //!
 //! # Only what another process watches
 //!
-//! A message is sent only when another process's hub has a subscriber to
-//! its topic, so what the relay carries grows with what is watched, not
-//! with all that is published. Each relay keeps its hub's topics in the
-//! table `sokkel_live_interest`, adding a topic when the hub has its first
-//! subscriber to it and deleting it when the last goes, in the transaction
-//! that notifies the change; each relay reads the table when it starts (and
-//! after a lost connection) and follows the changes. A frame no other
-//! process wants is held for two seconds (8192 at most) and sent if one
-//! comes to watch its topic meanwhile, so a subscriber's first moments,
-//! before the others have heard of it, lose nothing.
+//! A message is sent only when the hub of another process has a subscriber
+//! to its topic. Thus the relay carries more when more is watched, not
+//! when more is published.
 //!
-//! Each relay says it is alive in `sokkel_live_relays` every
-//! [`keep`](PgRelay::keep), and a relay not heard from for three of those
-//! has stopped without saying so: the others delete what it watched. A
-//! topic is part of the key of `sokkel_live_interest`, so it must be at
-//! most 2000 bytes as JSON. The relay does not announce a longer topic,
-//! and its hub does not receive that topic from the other processes.
+//! Each relay keeps the topics of its hub in the table
+//! `sokkel_live_interest`. It adds a topic when the hub has its first
+//! subscriber to it, and deletes it when the last one goes. The same
+//! transaction notifies the change. Each relay reads the table when it
+//! starts, and after a lost connection, and then follows the changes.
 //!
-//! Every process on a channel runs a relay that announces what it watches
-//! (release 0.3.0 or later, sokkel-live 0.2.0): one that does not is sent
-//! nothing, so every process on a channel is upgraded at once.
+//! A frame that no other process wants is held for two seconds (8192
+//! frames at most). If a process starts to watch its topic in that time,
+//! the frame is sent. Thus a new subscriber loses nothing before the other
+//! processes know of it.
+//!
+//! Each relay says that it is alive in `sokkel_live_relays` every
+//! [`keep`](PgRelay::keep). If a relay does not say so for three of those,
+//! it has stopped, and the others delete what it watched. A topic is part
+//! of the key of `sokkel_live_interest`, so it must be at most 2000 bytes
+//! as JSON. The relay does not announce a longer topic, and its hub does
+//! not receive that topic from the other processes.
+//!
+//! Every process on a channel must run a relay that announces what it
+//! watches (release 0.3.0 or later, sokkel-live 0.2.0). A process that
+//! does not is sent nothing. Thus, upgrade every process on a channel at
+//! the same time.
 //!
 //! # Messages over 8000 bytes
 //!
-//! A `NOTIFY` payload is shorter than 8000 bytes. A bigger frame is
-//! stored in the table `sokkel_live_relay` (made by [`MIGRATOR`]) in the
-//! same statement that notifies its id, and each listening process reads
-//! it back by that id. What that costs, against the payload alone:
+//! A `NOTIFY` payload is shorter than 8000 bytes. A bigger frame is stored
+//! in the table `sokkel_live_relay` (made by [`MIGRATOR`]), in the same
+//! statement that notifies its id. Each process that listens reads it back
+//! by that id. Compared with the payload alone, this costs:
 //!
-//! - one insert in the sending transaction, and one more query on every
-//!   other listening process, which delivers the messages after it only
-//!   once it has read it;
-//! - the row, kept for [`keep`](PgRelay::keep) (60 seconds by default),
-//!   then deleted by a sweep each relay runs as often, and the dead rows
-//!   that leaves for autovacuum.
+//! - one insert in the transaction that sends.
+//! - one more query on every other process that listens. The process
+//!   delivers the messages after it only after it has read it.
+//! - the row, kept for [`keep`](PgRelay::keep) (60 seconds by default). A
+//!   sweep then deletes it. Each relay runs the sweep at the same
+//!   interval. The dead rows are left for autovacuum.
 //!
-//! The table is unlogged: its rows are not written to the WAL nor copied
-//! to replicas, and it is emptied after a crash, which loses only
-//! messages in flight. A process that reads a stored message more than
-//! `keep` after it was sent finds it gone and logs that.
+//! The table is unlogged. Its rows are not written to the WAL or copied to
+//! replicas. The table is empty after a crash, which loses only messages
+//! in flight. If a process reads a stored message more than `keep` after
+//! it was sent, the message is gone, and the process logs that.
 //!
 //! # A lost connection
 //!
-//! A `LISTEN` connection that drops is made again and listens again, but
-//! what was notified in between is not received. Once it listens again,
-//! the relay tells its hub ([`Inbox::lost`]): every subscriber there
-//! misses a message ([`RecvError::Missed`](crate::RecvError::Missed)), and
-//! a connection served with the default
+//! A `LISTEN` connection that drops is made again and listens again. But
+//! what was notified in between is not received. When it listens again,
+//! the relay tells its hub ([`Inbox::lost`]). Every subscriber there
+//! misses a message ([`RecvError::Missed`](crate::RecvError::Missed)). A
+//! connection served with the default
 //! [`Behind::Close`](crate::socket::Behind::Close) closes, so its client
 //! reconnects for what is current.
 //!
 //! # Lost messages
 //!
-//! Messages a relay could not send (its queue full, or a send that failed,
-//! as when the database restarts) are lost to every other process. The
-//! relay then notifies that on the channel, at most every five seconds,
-//! naming the topics of what it lost (up to 64; past that, or for a frame
-//! whose topic it did not know, every topic). Every other relay that hears
-//! it tells its hub ([`Inbox::lost_on`], or [`Inbox::lost`] for every
-//! topic), so the subscribers of those topics reconnect for what is
-//! current. A client that must not miss a change still asks for what is
-//! current from time to time: a notice sent while the other process's own
-//! connection was down is not received either, though that loss is told by
-//! itself.
+//! Some messages cannot be sent: the relay's queue is full, or a send
+//! fails, as when the database restarts. These messages are lost to every
+//! other process.
+//!
+//! The relay then notifies the loss on the channel, at most every five
+//! seconds. The notice names the topics of what it lost, up to 64. If
+//! there are more, or if the relay did not know the topic of a frame, the
+//! notice is for every topic. Every other relay that receives it tells its
+//! hub ([`Inbox::lost_on`], or [`Inbox::lost`] for every topic). Thus the
+//! subscribers of those topics reconnect for what is current.
+//!
+//! If a client must not miss a change, it must still ask for what is
+//! current from time to time. A notice is not received if it is sent while
+//! the connection of the other process is down. But that process then
+//! tells its hub of the loss by itself.
 //!
 //! # Throughput
 //!
-//! Postgres serializes the commits of the transactions that notified:
-//! each takes one lock, for the whole server, from just before its commit
-//! until it is done, so they commit one at a time, whatever their
-//! database or channel; other `NOTIFY`s on the server (a job queue's
-//! trigger, say) wait on the same lock. With the flush to disk inside it,
-//! the lock allows about one such commit per flush: near a thousand a
-//! second where a flush takes a millisecond. So the relay commits with
-//! `synchronous_commit` off, holding the lock for no flush, and sends what
-//! has queued meanwhile as one transaction, so under load its batches
-//! grow rather than its commits.
+//! Postgres serializes the commits of the transactions that notified. Each
+//! takes one lock, for the whole server, from just before its commit until
+//! it is done. Thus they commit one at a time, whatever their database or
+//! channel. Other `NOTIFY`s on the server (such as the trigger of a job
+//! queue) wait for the same lock.
+//!
+//! If the flush to disk is inside the lock, the lock allows about one such
+//! commit per flush. That is almost a thousand a second where a flush
+//! takes a millisecond. Thus the relay commits with `synchronous_commit`
+//! off, and holds the lock for no flush. It sends what has queued in the
+//! meantime as one transaction. Under load, its batches become larger, and
+//! not its number of commits.
 //!
 //! A few hundred messages a second across the processes is well within
-//! that. The ignored test `throughput` in `tests/relay.rs` measures it: on
-//! a laptop's Postgres in Docker, in a release build, one relay carried
-//! 50,000 small messages to another at over 130,000 a second, and eight
-//! connections committing one notification per transaction passed 8,000
-//! to 11,000 commits a second (with cheap flushes; a server's disk is
-//! slower).
+//! that. The ignored test `throughput` in `tests/relay.rs` measures it, on
+//! a laptop's Postgres in Docker, in a release build:
 //!
-//! It stops being fine:
+//! - One relay carried 50,000 small messages to another at over 130,000 a
+//!   second.
+//! - Eight connections that committed one notification per transaction
+//!   passed 8,000 to 11,000 commits a second. The flushes were cheap
+//!   there. The disk of a server is slower.
 //!
-//! - when the server's notifying commits near what the lock allows: many
-//!   processes relaying, with other transactions on the server notifying
-//!   too, each of those waiting out its own flush (or a synchronous
-//!   replica) while it holds the lock;
-//! - when every process cannot keep up with every message: each process
-//!   receives and reads every message, whether or not anyone there reads
-//!   its topic. Past a few thousand messages a second, or for many
-//!   processes, a broker that sends a process only its topics is the
-//!   better relay.
+//! Do not use this relay in these conditions:
+//!
+//! - The commits that notify on the server are near what the lock allows.
+//!   This occurs when many processes relay and other transactions on the
+//!   server also notify. Each of those waits for its own flush (or a
+//!   synchronous replica) while it holds the lock.
+//! - Some processes cannot keep up with every message. Each process
+//!   receives and reads every message, even if no subscriber there reads
+//!   its topic. For more than a few thousand messages a second, or for
+//!   many processes, use a broker that sends a process only its topics.
 //!
 //! Postgres keeps notifications until every listener has read them, in a
-//! queue of 8 GB at most; a listener that stops reading but keeps its
-//! connection open fills it, and then every `NOTIFY` on the server fails.
-//! The relay reads as soon as it can, but a process stopped in a debugger
-//! does this.
+//! queue of 8 GB at most. A listener that stops reading but keeps its
+//! connection open fills the queue. Then every `NOTIFY` on the server
+//! fails. The relay reads as soon as it can, but a process stopped in a
+//! debugger does not.
 
 mod interest;
 mod migrate;
@@ -176,8 +191,8 @@ use interest::{Interest, Lost};
 use crate::relay::new_origin;
 use crate::{Inbox, Relay};
 
-/// The channel the examples use: any name all the processes agree on will
-/// do, up to 63 bytes.
+/// The channel that the examples use. You can use any name that all the
+/// processes agree on, up to 63 bytes.
 ///
 /// ```
 /// assert_eq!(sokkel_live::postgres::DEFAULT_CHANNEL, "sokkel_live");
@@ -185,7 +200,7 @@ use crate::{Inbox, Relay};
 pub const DEFAULT_CHANNEL: &str = "sokkel_live";
 
 /// How long a stored message (one over 8000 bytes) is kept for the
-/// listeners to read, unless [`PgRelay::keep`] says otherwise.
+/// listeners to read. [`PgRelay::keep`] can change it.
 ///
 /// ```
 /// assert_eq!(sokkel_live::postgres::DEFAULT_KEEP.as_secs(), 60);
@@ -293,15 +308,15 @@ SELECT set_config('synchronous_commit', 'off', true),
 FROM frames
 ORDER BY i";
 
-/// A [`Relay`] on Postgres `LISTEN`/`NOTIFY`: every process connected to
-/// the same database on the same channel hears what each publishes that
-/// another watches. See [the module](self) for how it works and what it
-/// costs.
+/// A [`Relay`] on Postgres `LISTEN`/`NOTIFY`. It joins every process
+/// connected to the same database on the same channel. Each process
+/// receives what the others publish on the topics that it watches. [The
+/// module](self) says how it works and what it costs.
 ///
-/// Made with [`connect`](PgRelay::connect), then given to
-/// [`Hub::relayed`](crate::Hub::relayed), which starts it. Dropping the hub
-/// (its last handle and subscription) stops it, once what is queued is
-/// sent.
+/// Make it with [`connect`](PgRelay::connect), then give it to
+/// [`Hub::relayed`](crate::Hub::relayed), which starts it. When the hub is
+/// dropped (its last handle and subscription), the relay sends what is
+/// queued and then stops.
 ///
 /// ```no_run
 /// # async fn start(pool: sqlx::PgPool) -> Result<(), sqlx::Error> {
@@ -366,15 +381,17 @@ fn queue_up(
 }
 
 impl PgRelay {
-    /// A relay on `channel` of the database `pool` connects to, listening
-    /// already when this returns: a message any process sends from then on
-    /// reaches the hub the relay is given to. Takes one of the pool's
-    /// connections for as long as the relay lives.
+    /// A relay on `channel` of the database that `pool` connects to. It
+    /// already listens when this returns. Thus a message that any process
+    /// sends from then on reaches the hub that gets the relay. It takes
+    /// one of the pool's connections for as long as the relay exists.
     ///
-    /// Refuses a channel name that is empty or over 63 bytes, and a
-    /// database without the relay's tables (run [`MIGRATOR`] first), with
-    /// [`sqlx::Error::Configuration`]; must be called on a Tokio runtime,
-    /// where the relay's tasks will run.
+    /// It refuses, with [`sqlx::Error::Configuration`]:
+    ///
+    /// - a channel name that is empty or over 63 bytes
+    /// - a database without the relay's tables (run [`MIGRATOR`] first)
+    ///
+    /// Call it on a Tokio runtime. The tasks of the relay run there.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -435,10 +452,13 @@ impl PgRelay {
     }
 
     /// How long a message over 8000 bytes is kept for the listeners to
-    /// read ([`DEFAULT_KEEP`] unless set): longer than any process takes to
-    /// catch up, and the same on every process, since each relay deletes
-    /// the rows older than its own. Also how often it does that and says it
-    /// is alive; a relay not heard from for three times as long has stopped.
+    /// read ([`DEFAULT_KEEP`] unless set). Make it longer than any process
+    /// takes to catch up. Set the same time on every process, because each
+    /// relay deletes the rows older than its own.
+    ///
+    /// It is also how often the relay deletes old rows and says that it is
+    /// alive. If a relay does not say so for three times as long, it has
+    /// stopped.
     ///
     /// ```no_run
     /// # async fn start(pool: sqlx::PgPool) -> Result<(), sqlx::Error> {
@@ -467,7 +487,7 @@ impl PgRelay {
         self.keep
     }
 
-    /// The channel the relay notifies and listens on.
+    /// The channel that the relay notifies and listens on.
     ///
     /// ```no_run
     /// # async fn start(pool: sqlx::PgPool) -> Result<(), sqlx::Error> {

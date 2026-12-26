@@ -1,5 +1,5 @@
-//! Sessions: opaque random tokens, of which storage keeps only a hash, and
-//! how long a session lasts.
+//! Sessions: opaque random tokens and how long a session lasts. Storage
+//! keeps only a hash of a token.
 
 use std::fmt;
 use std::time::Duration;
@@ -9,11 +9,11 @@ use rand::Rng;
 use sha2::{Digest, Sha256};
 
 /// A session's token: 32 random bytes as 64 lowercase hexadecimal
-/// characters, which the client sends with each request.
+/// characters. The client sends it with each request.
 ///
-/// It is shown to the client once, when the session opens, and never
-/// stored: storage keeps its [`TokenHash`]. Its `Debug` does not show it,
-/// and it has no `Display`, so it does not end up in a log by accident.
+/// The client gets it once, when the session opens. It is never stored:
+/// storage keeps its [`TokenHash`]. Its `Debug` does not show it, and it
+/// has no `Display`. Thus it does not get into a log by accident.
 ///
 /// ```
 /// use sokkel_accounts::SessionToken;
@@ -30,7 +30,7 @@ use sha2::{Digest, Sha256};
 pub struct SessionToken(String);
 
 impl SessionToken {
-    /// How many random bytes a token holds: 256 bits, beyond guessing.
+    /// How many random bytes a token holds: 256 bits, too many to guess.
     ///
     /// ```
     /// use sokkel_accounts::SessionToken;
@@ -111,10 +111,10 @@ impl fmt::Debug for SessionToken {
 
 /// What is stored of a session token: the SHA-256 of its text.
 ///
-/// A copy of the database then holds no token that works. A fast hash is
-/// enough, unlike for passwords: a token has 256 random bits, so there is
-/// nothing to guess from its hash. A session is found by looking its hash
-/// up, so no token is ever compared with another.
+/// Thus a copy of the database holds no token that works. A fast hash is
+/// sufficient here, but not for passwords. A token has 256 random bits, so
+/// nobody can guess it from its hash. A session is found by a lookup of
+/// its hash, so no token is ever compared with another.
 ///
 /// ```
 /// use sokkel_accounts::TokenHash;
@@ -151,7 +151,7 @@ impl TokenHash {
         &self.0
     }
 
-    /// A hash read back from storage; none unless it is 32 bytes.
+    /// A hash read back from storage. None unless it is 32 bytes.
     ///
     /// ```
     /// use sokkel_accounts::TokenHash;
@@ -182,18 +182,19 @@ fn hex(bytes: &[u8]) -> String {
 
 /// How long a session lasts.
 ///
-/// - **Idle**: a session unused for longer than this has ended. Each use
-///   renews it, so a session in regular use goes on (sliding expiry).
+/// - **Idle**: a session without use for longer than this has ended. Each
+///   use renews it, so a session in regular use continues (sliding
+///   expiry).
 /// - **Maximum age** (optional): a session older than this has ended,
 ///   however much it is used.
-/// - **Renewal interval**: a use within this long of the last recorded one
-///   is not written down, to save a write per request; the idle time is
-///   then counted from the last one written, so it may end up to this much
-///   sooner. Zero (the default) records every use.
+/// - **Renewal interval**: a use within this time of the last recorded use
+///   is not recorded, to save a write per request. The idle time then
+///   counts from the last recorded use. Thus the session can end up to
+///   this much sooner. Zero (the default) records every use.
 ///
-/// The default is 30 days idle, no maximum age, every use recorded: long
-/// enough that an app used weekly never asks for the password again, short
-/// enough that a token left behind (a lost phone, a log file) stops working.
+/// The default is 30 days idle, no maximum age, and every use recorded. An
+/// app used weekly thus never asks for the password again. A token left
+/// behind (a lost phone, a log file) stops after a limited time.
 ///
 /// ```
 /// use std::time::Duration;
@@ -216,8 +217,8 @@ pub struct SessionPolicy {
 }
 
 impl SessionPolicy {
-    /// Sessions that end after `idle` unused, with no maximum age, every
-    /// use recorded.
+    /// Sessions that end after `idle` without use. There is no maximum
+    /// age, and every use is recorded.
     ///
     /// ```
     /// use std::time::Duration;
@@ -235,7 +236,7 @@ impl SessionPolicy {
         }
     }
 
-    /// The same, ending every session `max_age` after it opened.
+    /// The same, but every session ends `max_age` after it opened.
     ///
     /// ```
     /// use std::time::Duration;
@@ -250,8 +251,8 @@ impl SessionPolicy {
         self
     }
 
-    /// The same, recording a use only when the last recorded one is at
-    /// least `interval` old.
+    /// The same, but a use is recorded only when the last recorded use is
+    /// at least `interval` old.
     ///
     /// ```
     /// use std::time::Duration;
@@ -265,7 +266,7 @@ impl SessionPolicy {
         self
     }
 
-    /// How long a session may go unused.
+    /// How long a session can stay without use.
     ///
     /// ```
     /// use sokkel_accounts::SessionPolicy;
@@ -300,8 +301,9 @@ impl SessionPolicy {
     }
 
     /// Whether a session opened at `opened` and last used at `last_used`
-    /// has ended by `now`: unused for longer than [`idle`](Self::idle), or
-    /// older than the [maximum age](Self::max_age).
+    /// has ended by `now`. It has ended if it had no use for longer than
+    /// [`idle`](Self::idle), or if it is older than the [maximum
+    /// age](Self::max_age).
     ///
     /// ```
     /// use std::time::Duration;
@@ -322,8 +324,8 @@ impl SessionPolicy {
         now - last_used > delta(self.idle) || self.max_age.is_some_and(|m| now - opened > delta(m))
     }
 
-    /// Whether a use at `now` should be recorded, the last recorded one
-    /// being at `last_used`.
+    /// Whether to record a use at `now`. The last recorded use was at
+    /// `last_used`.
     ///
     /// ```
     /// use std::time::Duration;
@@ -361,9 +363,9 @@ fn delta(d: Duration) -> TimeDelta {
 /// ```
 pub const LABEL_CHARS: usize = 120;
 
-/// A session's label as kept: what the device sent to name itself (such
-/// as "Firefox on a Mac"), trimmed and cut to [`LABEL_CHARS`] characters,
-/// so a list of one's sessions can say which is which.
+/// A session's label as kept. The device sends it to name itself (such as
+/// "Firefox on a Mac"). It is trimmed and cut to [`LABEL_CHARS`]
+/// characters. In a list of sessions, it says which is which.
 ///
 /// ```
 /// use sokkel_accounts::session::label;

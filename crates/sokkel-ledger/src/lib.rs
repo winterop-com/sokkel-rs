@@ -1,14 +1,21 @@
-//! Double-entry books: every movement of money is an entry of postings
-//! that sum to zero, in each currency, so money is never made or lost
-//! between accounts, only moved.
+//! Double-entry books. Every movement of money is an entry of postings
+//! that sum to zero, in each currency. Thus money is never made or lost
+//! between accounts. It only moves.
 //!
 //! The program names its accounts and its kinds of entry, with its own
-//! types; this crate keeps the rule that entries balance, and, with the
-//! `postgres` feature, keeps the books: entries recorded in the program's
-//! own transaction and idempotent on a key, balances now and at a time,
-//! statements with running balances, and reversals instead of edits.
+//! types. This crate makes sure that entries balance. With the `postgres`
+//! feature, it also keeps the books:
+//!
+//! - entries recorded in the program's own transaction, idempotent on a
+//!   key
+//! - balances now and at a time
+//! - statements with running balances
+//! - reversals instead of edits
+//!
 //! Amounts are [`sokkel_money::Money`]: integer minor units with their
 //! currency.
+//!
+//! Contents:
 //!
 //! - [Quick start](#quick-start)
 //! - [Accounts and kinds](#accounts-and-kinds)
@@ -53,16 +60,16 @@
 //! # Accounts and kinds
 //!
 //! An entry is generic over the program's account type `A` and kind type
-//! `K`. Any type will do for building entries; storage needs them as text,
-//! through two traits: [`AccountKey`] (`key` and `from_key`, such as
+//! `K`. You can build entries with any type. Storage needs the types as
+//! text, through two traits: [`AccountKey`] (`key` and `from_key`, such as
 //! `seller:42`) and [`EntryKind`] (`name` and `from_name`, such as
 //! `refund`). `String` implements both, for programs whose accounts are
-//! data rather than code.
+//! data and not code.
 //!
-//! An account holds a balance in each currency it has postings in, kept
-//! apart: an account and a currency are what has a balance. Giving related
-//! accounts a common prefix (`seller:1`, `seller:2`) lets storage sum them
-//! as a group.
+//! An account holds a separate balance in each currency that it has
+//! postings in. An account and a currency together have a balance. If you
+//! give related accounts a common prefix (`seller:1`, `seller:2`), storage
+//! can sum them as a group.
 //!
 //! ```
 //! use std::borrow::Cow;
@@ -117,24 +124,34 @@
 //! # Postings and the sign of an amount
 //!
 //! A [`Posting`] is an account and an amount. A positive amount moved into
-//! the account, a negative one out of it, and an account's balance is the
-//! sum of its postings. Debit and credit are not separate columns: whether
-//! a positive balance is money the account holds (cash, a processor's
-//! float) or money it is owed or owes (a seller's earnings) is what the
-//! account means, which the program knows and shows as it likes.
+//! the account, a negative one out of it. The balance of an account is the
+//! sum of its postings.
+//!
+//! Debit and credit are not separate columns. A positive balance can be
+//! money that the account holds (cash, a processor's float). It can also
+//! be money that the account is owed or owes (a seller's earnings). The
+//! meaning belongs to the account. The program knows it, and shows it as
+//! it likes.
 //!
 //! # Entries balance, or are not made
 //!
-//! An [`Entry`] is postings with what moved the money, and optionally an
+//! An [`Entry`] is postings with what moved the money. It can also have an
 //! idempotency key, the time it happened and notes (string pairs, such as
-//! an order number). [`Entry::new`] refuses postings that do not make a
-//! balanced entry ([`check_balanced`]): none at all, one of nothing, one
-//! of `i64::MIN`, or postings that do not sum to zero in some currency
-//! (summed exactly, wider than `i64`). There is no other way to build an
-//! entry, and nothing changes its postings afterwards, so the books
-//! cannot be written out of balance.
+//! an order number).
 //!
-//! An entry may move several currencies, each balancing on its own: an
+//! [`Entry::new`] refuses postings that do not make a balanced entry
+//! ([`check_balanced`]):
+//!
+//! - no postings
+//! - a posting of zero
+//! - a posting of `i64::MIN`
+//! - postings that do not sum to zero in some currency (the sum is exact,
+//!   wider than `i64`)
+//!
+//! There is no other way to build an entry, and nothing changes its
+//! postings afterwards. Thus the books cannot be written out of balance.
+//!
+//! An entry can move several currencies, and each balances on its own. An
 //! exchange takes euros out of one account and puts dollars into another,
 //! with the exchange's account between them.
 //!
@@ -162,13 +179,13 @@
 //!
 //! # Correcting the books: reversals
 //!
-//! Entries are never edited or deleted. A mistake is undone by a new
-//! entry: [`Entry::reversal`] negates every posting, and
-//! [`StoredEntry::reversal`] also marks the entry it reverses
-//! ([`Entry::reverses`]). Undoing part of an entry, such as refunding one
-//! item of an order, is an entry of that part, marked with
-//! [`Entry::with_reverses`]. Either way the history stays: what happened,
-//! and what put it right.
+//! Entries are never edited or deleted. A new entry undoes a mistake.
+//! [`Entry::reversal`] negates every posting. [`StoredEntry::reversal`]
+//! also marks the entry that it reverses ([`Entry::reverses`]).
+//!
+//! To undo a part of an entry, such as a refund of one item of an order,
+//! make an entry of that part. Mark it with [`Entry::with_reverses`]. In
+//! both cases the history stays: what happened, and what corrected it.
 //!
 //! ```
 //! use sokkel_ledger::{Entry, Posting};
@@ -194,17 +211,22 @@
 //! # Storage in Postgres
 //!
 //! With the `postgres` feature (on by default), the [`postgres`] module
-//! keeps the books in two tables, made by its [`MIGRATOR`](postgres::MIGRATOR),
-//! which records what it ran in its own history table,
+//! keeps the books in two tables. Its [`MIGRATOR`](postgres::MIGRATOR)
+//! makes them. It records what it ran in its own history table,
 //! `_sokkel_ledger_migrations`, so it never collides with the program's
-//! migrations. [`postgres::record`] writes an entry in one statement, in
-//! the caller's transaction when given one, so the entry commits exactly
-//! with the change that called for it. An entry with an idempotency key is
-//! recorded once: recording it again adds nothing and returns the entry
-//! already there, and a different entry under the same key is refused.
-//! The database checks the rules again: an entry that does not balance is
-//! refused at commit, postings are never added to an entry already
-//! written, and rows are never updated or deleted.
+//! migrations.
+//!
+//! [`postgres::record`] writes an entry in one statement. If you give it a
+//! transaction, the entry commits exactly with the change that needs it.
+//! An entry with an idempotency key is recorded once. If you record it
+//! again, nothing is added and you get the entry that is already there. A
+//! different entry under the same key is refused.
+//!
+//! The database checks the rules again:
+//!
+//! - An entry that does not balance is refused at commit.
+//! - Postings are never added to an entry that is already written.
+//! - Rows are never updated or deleted.
 //!
 //! ```
 //! # #[cfg(not(feature = "postgres"))] fn main() {}
@@ -239,13 +261,15 @@
 //!
 //! # Balances and statements
 //!
-//! [`postgres::balance`] sums an account in a currency, and
-//! [`postgres::balance_as_of`] as it stood at a time (when entries
-//! happened, not when they were written, so an entry dated in the past
-//! counts there). [`postgres::balances`] sums every account under a key
-//! prefix at once, such as everything owed to sellers. A
-//! [`postgres::statement`] lists an account's postings over a span of time
-//! with the balance before it, after each line and at its end.
+//! - [`postgres::balance`] sums an account in a currency.
+//! - [`postgres::balance_as_of`] gives the balance at a time. It uses when
+//!   entries happened, not when they were written. Thus an entry dated in
+//!   the past counts there.
+//! - [`postgres::balances`] sums every account under a key prefix in one
+//!   query, such as everything owed to sellers.
+//! - [`postgres::statement`] lists the postings of an account over a span
+//!   of time. It has the balance before the span, after each line and at
+//!   the end.
 //!
 //! ```
 //! # #[cfg(not(feature = "postgres"))] fn main() {}
@@ -281,20 +305,24 @@
 //! # Features
 //!
 //! - `postgres` (default): the [`postgres`] module, on sqlx with Tokio.
-//!   Without it the crate has no I/O: the types and the balancing rule,
-//!   for a program that keeps its books elsewhere, or a domain crate that
-//!   builds entries for storage it does not know.
+//!   Without it, the crate has no I/O: only the types and the balance
+//!   rule. That is for a program that keeps its books elsewhere. It is
+//!   also for a domain crate that builds entries for storage that it does
+//!   not know.
 //!
 //! The dependencies are `sokkel-money`, `chrono` (when entries happened)
-//! and `uuid` (entry ids), and with `postgres`, `sqlx`.
+//! and `uuid` (entry ids). With `postgres`, there is also `sqlx`.
 //!
 //! # Not included
 //!
-//! Possible later work: a normal (debit or credit) side per account, for
-//! showing balances with the sign people expect; limits such as an
-//! account that may not go below zero; closing periods; exchange rates
-//! (an exchange is an entry the program prices); and storage other than
-//! Postgres.
+//! These are possible later work:
+//!
+//! - a normal (debit or credit) side per account, to show balances with
+//!   the sign that people expect
+//! - limits, such as an account that may not go below zero
+//! - a way to close periods
+//! - exchange rates (an exchange is an entry that the program prices)
+//! - storage other than Postgres
 
 #![warn(missing_docs, clippy::pedantic)]
 // The guide links to the storage, which is not there without its feature.

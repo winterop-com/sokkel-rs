@@ -9,9 +9,9 @@ use uuid::Uuid;
 
 /// One line of an entry: an amount into an account, or out of it.
 ///
-/// The sign is the direction: a positive amount moved into the account,
-/// a negative one out of it. Whether a balance means money held or money
-/// owed is the account's meaning, which the program knows.
+/// The sign is the direction. A positive amount moved into the account, a
+/// negative one out of it. The program knows whether a balance means money
+/// held or money owed.
 ///
 /// ```
 /// use sokkel_ledger::Posting;
@@ -25,7 +25,7 @@ use uuid::Uuid;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Posting<A> {
-    /// The account the amount moved into or out of.
+    /// The account that the amount moved into or out of.
     pub account: A,
     /// What moved: positive into the account, negative out of it.
     pub amount: Money,
@@ -47,7 +47,7 @@ impl<A> Posting<A> {
         Posting { account, amount }
     }
 
-    /// The same posting the other way: what undoes it.
+    /// The same posting in the other direction, which undoes it.
     ///
     /// ```
     /// use sokkel_ledger::Posting;
@@ -68,8 +68,8 @@ impl<A> Posting<A> {
 
 /// Why postings do not make an entry.
 ///
-/// Each is a bug in the program that built them, not a request to refuse:
-/// the books are never written out of balance.
+/// Each is a bug in the program that built them, not a request to refuse.
+/// The books are never written out of balance.
 ///
 /// ```
 /// use sokkel_ledger::{Entry, EntryError, Posting};
@@ -87,26 +87,26 @@ impl<A> Posting<A> {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryError {
-    /// There were no postings: an entry moves something.
+    /// There were no postings. An entry must move something.
     NoPostings,
     /// A posting of nothing, at `line` (from 1). Leave it out instead.
     ZeroPosting {
         /// Its place among the postings, from 1.
         line: usize,
     },
-    /// A posting of `i64::MIN` minor units, at `line` (from 1): the one
-    /// amount with no negation, so no entry could reverse it.
+    /// A posting of `i64::MIN` minor units, at `line` (from 1). It is the
+    /// one amount with no negation, so no entry could reverse it.
     OutOfRange {
         /// Its place among the postings, from 1.
         line: usize,
     },
     /// The postings in `currency` do not sum to zero.
     Unbalanced {
-        /// The currency that does not balance (the first, by code, if
-        /// several do not).
+        /// The currency that does not balance. If several do not, it is
+        /// the first, by code.
         currency: Currency,
-        /// What its postings sum to, in minor units: the amount by which
-        /// more moved in than out. Wider than `i64`, so it is exact.
+        /// What its postings sum to, in minor units: how much more moved
+        /// in than out. It is wider than `i64`, so it is exact.
         sum: i128,
     },
 }
@@ -132,12 +132,12 @@ impl fmt::Display for EntryError {
 
 impl std::error::Error for EntryError {}
 
-/// Whether `postings` make a balanced entry: at least one, none of
-/// nothing (nor of `i64::MIN`, which no entry could reverse), and in each
-/// currency they sum to zero.
+/// Whether `postings` make a balanced entry. There must be at least one.
+/// None can be zero, or `i64::MIN`, which no entry could reverse. In each
+/// currency they must sum to zero.
 ///
-/// [`Entry::new`] applies the same check; this is for postings built
-/// before an entry is made of them.
+/// [`Entry::new`] does the same check. This function is for postings that
+/// are built before an entry is made of them.
 ///
 /// ```
 /// use sokkel_ledger::{EntryError, Posting, check_balanced};
@@ -176,8 +176,8 @@ pub fn check_balanced<A>(postings: &[Posting<A>]) -> Result<(), EntryError> {
     }
 }
 
-/// The id of an entry in storage: a UUID, version 7 (ordered by time)
-/// when the `postgres` storage makes it.
+/// The id of an entry in storage: a UUID. The `postgres` storage makes
+/// version 7, which is ordered by time.
 ///
 /// ```
 /// use sokkel_ledger::EntryId;
@@ -226,13 +226,13 @@ impl From<Uuid> for EntryId {
 }
 
 /// One movement of money: postings that balance in each currency, with
-/// what moved it, and optionally an idempotency key, the time it
-/// happened, notes, and the entry it undoes.
+/// what moved it. It can also have an idempotency key, the time it
+/// happened, notes, and the entry that it undoes.
 ///
-/// An `Entry` cannot be built out of balance: [`Entry::new`] refuses
+/// An `Entry` cannot be built out of balance. [`Entry::new`] refuses
 /// postings that do not sum to zero in each currency, and nothing changes
-/// them afterwards. `A` is the program's account type ([`AccountKey`]
-/// for storage) and `K` its kind of entry ([`EntryKind`]).
+/// them afterwards. `A` is the program's account type ([`AccountKey`] for
+/// storage) and `K` its kind of entry ([`EntryKind`]).
 ///
 /// [`AccountKey`]: crate::AccountKey
 /// [`EntryKind`]: crate::EntryKind
@@ -266,8 +266,8 @@ pub struct Entry<A, K> {
 }
 
 impl<A, K> Entry<A, K> {
-    /// An entry of `kind` made of `postings`, refused unless they balance
-    /// ([`check_balanced`]).
+    /// An entry of `kind` made of `postings`. It is refused unless they
+    /// balance ([`check_balanced`]).
     ///
     /// ```
     /// use sokkel_ledger::{Entry, EntryError, Posting};
@@ -298,10 +298,10 @@ impl<A, K> Entry<A, K> {
         })
     }
 
-    /// The same entry with an idempotency key: storage records at most
-    /// one entry per key, so a retry of the same request adds nothing. A
-    /// key is unique across the whole ledger; prefix it with what it is
-    /// for, such as `order:1001:payment`.
+    /// The same entry with an idempotency key. Storage records at most one
+    /// entry per key, so a retry of the same request adds nothing. A key
+    /// is unique across the whole ledger. Start it with what it is for,
+    /// such as `order:1001:payment`.
     ///
     /// ```
     /// # use sokkel_ledger::{Entry, Posting};
@@ -320,8 +320,8 @@ impl<A, K> Entry<A, K> {
         self
     }
 
-    /// The same entry, happened at `time`. Without one, storage uses the
-    /// time it records the entry (the database's clock).
+    /// The same entry, which happened at `time`. Without a time, storage
+    /// uses the time when it records the entry (the database's clock).
     ///
     /// ```
     /// # use sokkel_ledger::{Entry, Posting};
@@ -342,9 +342,9 @@ impl<A, K> Entry<A, K> {
         self
     }
 
-    /// The same entry with the note `key` set to `value`, replacing any
-    /// value it had: the program's own references, such as an order or an
-    /// invoice.
+    /// The same entry with the note `key` set to `value`, which replaces
+    /// any value it had. Notes are the program's own references, such as
+    /// an order or an invoice.
     ///
     /// ```
     /// # use sokkel_ledger::{Entry, Posting};
@@ -369,9 +369,9 @@ impl<A, K> Entry<A, K> {
     }
 
     /// The same entry, marked as undoing all or part of the entry `id`.
-    /// [`StoredEntry::reversal`] makes a whole reversal with the mark set;
-    /// this is for a partial one, such as a refund of one item of an
-    /// order.
+    /// [`StoredEntry::reversal`] makes a whole reversal with the mark set.
+    /// This method is for a partial one, such as a refund of one item of
+    /// an order.
     ///
     /// ```
     /// # use sokkel_ledger::{Entry, EntryId, Posting};
@@ -405,7 +405,7 @@ impl<A, K> Entry<A, K> {
         &self.kind
     }
 
-    /// Its postings, in the order given, balancing in each currency.
+    /// Its postings, in the order given. They balance in each currency.
     ///
     /// ```
     /// # use sokkel_ledger::{Entry, Posting};
@@ -462,7 +462,7 @@ impl<A, K> Entry<A, K> {
         &self.metadata
     }
 
-    /// The entry it undoes, all or part of, if any.
+    /// The entry that it undoes, all or part of it, if any.
     ///
     /// ```
     /// # use sokkel_ledger::{Entry, Posting};
@@ -476,7 +476,7 @@ impl<A, K> Entry<A, K> {
         self.reverses
     }
 
-    /// The currencies it moves, each once, ordered by code.
+    /// The currencies that it moves, each once, ordered by code.
     ///
     /// ```
     /// # use sokkel_ledger::{Entry, Posting};
@@ -498,7 +498,7 @@ impl<A, K> Entry<A, K> {
     }
 
     /// An entry of `kind` that undoes this one: every posting negated, in
-    /// the same order. It has no key, time or notes of its own; add them.
+    /// the same order. It has no key, time or notes of its own. Add them.
     /// For an entry read from storage, [`StoredEntry::reversal`] also
     /// marks which entry it reverses.
     ///
@@ -555,8 +555,8 @@ impl<A, K> Entry<A, K> {
     }
 }
 
-/// An entry as storage keeps it: its id, when it happened and was
-/// recorded, and the entry.
+/// An entry as storage keeps it: its id, when it was recorded, and the
+/// entry with the time when it happened.
 ///
 /// ```
 /// use chrono::DateTime;
@@ -579,17 +579,17 @@ impl<A, K> Entry<A, K> {
 pub struct StoredEntry<A, K> {
     /// Its id.
     pub id: EntryId,
-    /// When storage wrote it. When the money moved is
-    /// [`entry.time()`](Entry::time).
+    /// When storage wrote it. [`entry.time()`](Entry::time) says when the
+    /// money moved.
     pub recorded_at: DateTime<Utc>,
     /// The entry.
     pub entry: Entry<A, K>,
 }
 
 impl<A: Clone, K> StoredEntry<A, K> {
-    /// An entry of `kind` that undoes this one whole, marked as reversing
-    /// it ([`Entry::reverses`]). Add an idempotency key before recording
-    /// it, so a retry does not reverse twice.
+    /// An entry of `kind` that undoes this whole entry, marked as
+    /// reversing it ([`Entry::reverses`]). Before you record it, add an
+    /// idempotency key, so that a retry does not reverse twice.
     ///
     /// ```
     /// # use sokkel_ledger::{Entry, EntryId, Posting, StoredEntry};

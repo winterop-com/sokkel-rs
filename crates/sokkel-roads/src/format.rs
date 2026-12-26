@@ -6,7 +6,7 @@ use std::fmt;
 use crate::graph::{FALLBACK_SPEED_KMH, NO_NAME, RawSegment, RoadGraph};
 use crate::position::{LatLng, ll};
 
-/// The version of the format [`RoadGraph::to_bytes`] writes.
+/// The version of the format that [`RoadGraph::to_bytes`] writes.
 ///
 /// ```
 /// assert_eq!(sokkel_roads::FORMAT_VERSION, 2);
@@ -36,11 +36,11 @@ const ONE_WAY: u8 = 1;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReadError {
-    /// They do not start as a graph does.
+    /// They do not start as a graph must start.
     NotAGraph,
     /// A version of the format this one cannot read: a newer one.
     UnsupportedVersion(u32),
-    /// They end before the graph does, or go on after it.
+    /// They end before the graph does, or continue after it.
     Truncated,
     /// They are inconsistent: a segment's end or name out of range, or
     /// flags this version does not know.
@@ -126,12 +126,13 @@ fn micro(v: f64) -> [u8; 4] {
 }
 
 impl RoadGraph {
-    /// The graph as bytes in the current format ([`FORMAT_VERSION`]), to
-    /// keep in a file (`.road` is a fine extension) and read back with
-    /// [`RoadGraph::from_bytes`]. Positions are kept to the millionth of a
-    /// degree (about 11 cm); a graph from
-    /// [`GraphBuilder`](crate::osm::GraphBuilder) is already rounded so,
-    /// and reads back the same.
+    /// The graph as bytes in the current format ([`FORMAT_VERSION`]). Keep
+    /// them in a file (such as `.road`), and read them back with
+    /// [`RoadGraph::from_bytes`].
+    ///
+    /// Positions are kept to the millionth of a degree (about 11 cm). A
+    /// graph from [`GraphBuilder`](crate::osm::GraphBuilder) is already
+    /// rounded to that, and reads back the same.
     ///
     /// The layout, every number little-endian:
     ///
@@ -142,8 +143,8 @@ impl RoadGraph {
     /// | Segments | The two ends' indexes (`u32` each), the name's index (`u32`, `u32::MAX` for none), the speed in km/h (`u8`), flags (`u8`: 1 for one-way, from the first end to the second) |
     /// | Names | Each as its length in bytes (`u16`) and UTF-8 |
     ///
-    /// Version 1, which began `ROAD` and had no version number, kept
-    /// neither one-way rules nor speeds; it is still read.
+    /// Version 1 started with `ROAD` and had no version number. It kept no
+    /// one-way rules or speeds. It is still read.
     ///
     /// ```
     /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -188,8 +189,8 @@ impl RoadGraph {
         b
     }
 
-    /// Read a graph from bytes [`RoadGraph::to_bytes`] wrote, in this
-    /// version of the format or an earlier one. Everything is checked: any
+    /// Read a graph from bytes that [`RoadGraph::to_bytes`] wrote, in this
+    /// version of the format or an earlier one. It checks everything. Any
     /// bytes give a graph or an error, never a panic.
     ///
     /// # Errors

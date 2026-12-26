@@ -5,8 +5,8 @@ use std::sync::LazyLock;
 use sqlx::SqlSafeStr;
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 
-/// The table that records which of this crate's migrations ran, apart
-/// from the application's own `_sqlx_migrations`.
+/// The table that records which of this crate's migrations ran. The
+/// application's own `_sqlx_migrations` is a different table.
 pub const MIGRATIONS_TABLE: &str = "_sokkel_live_migrations";
 
 /// The migrations that make the relay's tables, in order. Each is applied
@@ -21,9 +21,9 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
 ];
 
-/// The relay's table as a sqlx [`Migrator`], recording what ran in its own
-/// table ([`MIGRATIONS_TABLE`]) so its versions never collide with the
-/// application's migrations. Run it beside the application's own:
+/// The relay's table as a sqlx [`Migrator`]. It records what ran in its
+/// own table ([`MIGRATIONS_TABLE`]), so its versions never collide with
+/// the application's migrations. Run it beside the application's own:
 ///
 /// ```no_run
 /// # async fn start(pool: sqlx::PgPool) -> Result<(), sqlx::migrate::MigrateError> {
@@ -32,8 +32,8 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
 /// # Ok(()) }
 /// ```
 ///
-/// In tests with `#[sqlx::test]`, pass it as the migrator, or run it at the
-/// top of a test that uses the application's migrator:
+/// In tests with `#[sqlx::test]`, pass it as the migrator. If a test uses
+/// the application's migrator, run it at the top of the test:
 ///
 /// ```no_run
 /// # mod app { pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate::Migrator::DEFAULT; }

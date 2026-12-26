@@ -1,9 +1,12 @@
-//! A durable background job queue on Postgres, with no broker beside it.
+//! A durable background job queue on Postgres. It needs no broker.
 //!
-//! Jobs are rows in a table. A program enqueues a typed job, in its own
-//! transaction if it likes, and workers in any number of processes claim
-//! due jobs, run their handlers, retry failures with backoff, and enqueue
-//! recurring jobs, all through the database the program already has.
+//! Jobs are rows in a table. A program enqueues a typed job, and can do so
+//! in its own transaction. Workers in any number of processes claim due
+//! jobs and run their handlers. They retry failures with backoff, and
+//! enqueue recurring jobs. All this goes through the database that the
+//! program already has.
+//!
+//! Contents:
 //!
 //! - [Quick start](#quick-start)
 //! - [How it works](#how-it-works)
@@ -21,8 +24,9 @@
 //! - [Not included](#not-included)
 //!
 //! Runnable programs are in the crate's `examples/` directory: `worker`,
-//! `enqueue`, `schedule` and `retries` (`cargo run --example worker`, with
-//! `DATABASE_URL` pointing at a database they may create tables in).
+//! `enqueue`, `schedule` and `retries`. Run one with
+//! `cargo run --example worker`. `DATABASE_URL` must point at a database
+//! that they may create tables in.
 //!
 //! # Quick start
 //!
@@ -67,35 +71,39 @@
 //!
 //! # How it works
 //!
-//! - **A job is a row** in `sokkel_jobs`: its id (a UUID v7), queue, kind,
-//!   JSON payload, priority, `run_at`, attempts and maximum, state
-//!   ([`State`]: queued, running, done, failed, cancelled), last error,
-//!   timestamps, an optional unique key, and a lease (`locked_by`,
-//!   `locked_until`).
-//! - **Claiming** is one short statement: `UPDATE ... WHERE id IN (SELECT
-//!   ... FOR UPDATE SKIP LOCKED)`. Rows another worker is claiming are
-//!   skipped rather than waited for, so workers never block each other
-//!   and never claim the same job. The claim sets the job running, counts
-//!   the attempt and gives the worker a lease.
-//! - **The handler runs outside any transaction** the worker holds: a
-//!   long job holds no lock and no connection. While it runs, the worker
-//!   renews its lease; when it returns, one more short statement records
-//!   done, a retry, or failure, if the lease is still this worker's.
-//! - **A dead worker's jobs come back.** Workers take back jobs whose
-//!   lease ran out, and queue them again (the attempt that died counts).
-//! - **Waking is by `LISTEN/NOTIFY`.** A trigger notifies on every newly
-//!   queued job, when its transaction commits; idle workers wake at once.
-//!   A worker with nothing due sleeps until the next job scheduled for
-//!   later is due, and polls every few seconds in case a notification was
+//! - **A job is a row** in `sokkel_jobs`. The row has:
+//!   - its id (a UUID v7), queue, kind, JSON payload and priority
+//!   - `run_at`, attempts and maximum
+//!   - its state ([`State`]: queued, running, done, failed, cancelled)
+//!   - its last error and timestamps
+//!   - an optional unique key
+//!   - a lease (`locked_by`, `locked_until`)
+//! - **A claim** is one short statement:
+//!   `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED)`. A
+//!   worker skips rows that another worker claims, and does not wait for
+//!   them. Thus workers never block each other and never claim the same
+//!   job. The claim sets the job running, counts the attempt and gives the
+//!   worker a lease.
+//! - **The handler runs outside any transaction** that the worker holds.
+//!   Thus a long job holds no lock and no connection. While it runs, the
+//!   worker renews its lease. When it returns, one more short statement
+//!   records done, a retry, or failure, if the lease is still this
+//!   worker's.
+//! - **The jobs of a dead worker come back.** Workers take back jobs whose
+//!   lease ran out, and queue them again. The attempt that died counts.
+//! - **`LISTEN/NOTIFY` wakes workers.** A trigger notifies on every newly
+//!   queued job, when its transaction commits, and idle workers wake at
+//!   once. If nothing is due, a worker sleeps until the next scheduled job
+//!   is due. It also polls every few seconds in case a notification was
 //!   lost. There is no busy polling.
 //!
 //! # The tables
 //!
 //! [`MIGRATOR`] is a sqlx [`Migrator`](sqlx::migrate::Migrator) with the
 //! tables, the trigger and the indexes. It records what it ran in its own
-//! table, `_sokkel_jobs_migrations` ([`MIGRATIONS_TABLE`]), so its
-//! versions never collide with the application's own migrations and both
-//! can be run, in either order, at start-up:
+//! table, `_sokkel_jobs_migrations` ([`MIGRATIONS_TABLE`]). Thus its
+//! versions never collide with the application's own migrations. You can
+//! run both at start-up, in either order:
 //!
 //! ```no_run
 //! # async fn start(pool: sqlx::PgPool) -> Result<(), sqlx::migrate::MigrateError> {
@@ -104,20 +112,22 @@
 //! # Ok(()) }
 //! ```
 //!
-//! A later version of this crate that changes the tables adds a migration,
-//! which the same call applies. The SQL is in the crate's `migrations/`
-//! directory for reading; a program that wants one migration history can
-//! copy it into its own instead, and take on applying later changes by
-//! hand.
+//! If a later version of this crate changes the tables, it adds a
+//! migration, which the same call applies. The SQL is in the crate's
+//! `migrations/` directory, to read. If a program must have one migration
+//! history, it can copy the SQL into its own. You must then apply later
+//! changes by hand.
 //!
 //! # Jobs
 //!
-//! A kind of job is a type implementing [`Job`]: serde for the payload, a
-//! [`KIND`](Job::KIND) that names it in the table, and an async
-//! [`run`](Job::run). Constants set the kind's defaults: its queue,
-//! maximum attempts, priority and [`Backoff`]. The handler gets the
-//! payload by value and a [`JobContext`]: the worker's shared state (one
-//! type per worker, `()` if none), the pool, and the attempt.
+//! A kind of job is a type that implements [`Job`]. It has serde for the
+//! payload, a [`KIND`](Job::KIND) that names it in the table, and an async
+//! [`run`](Job::run). Constants set the defaults of the kind: its queue,
+//! maximum attempts, priority and [`Backoff`].
+//!
+//! The handler gets the payload by value and a [`JobContext`]. The context
+//! has the shared state of the worker (one type per worker, `()` if none),
+//! the pool, and the attempt.
 //!
 //! ```
 //! use serde::{Deserialize, Serialize};
@@ -150,14 +160,16 @@
 //!
 //! # Enqueueing, and the outbox
 //!
-//! [`enqueue`] and [`Enqueue::execute`] take anything sqlx can get a
+//! [`enqueue`] and [`Enqueue::execute`] take anything that sqlx can get a
 //! connection from: the pool, a connection, or the caller's open
-//! transaction. Given a transaction, the job is part of it: it exists
-//! exactly when the business change that called for it commits, and not
-//! at all if it rolls back. This is the **transactional outbox** pattern
-//! with the job table as the outbox: no message can be sent for a change
-//! that was undone, and none lost for a change that was made, without a
-//! two-phase commit or a relay. Workers are notified at the commit.
+//! transaction. If you give a transaction, the job is part of it. The job
+//! exists exactly when the business change that needs it commits, and not
+//! at all if it rolls back.
+//!
+//! This is the **transactional outbox** pattern, with the job table as the
+//! outbox. No message can be sent for a change that was undone, and none
+//! is lost for a change that was made. It needs no two-phase commit and no
+//! relay. Workers are notified at the commit.
 //!
 //! ```
 //! # #[tokio::main(flavor = "current_thread")]
@@ -191,25 +203,28 @@
 //! # Ok(()) }).await }
 //! ```
 //!
-//! In a future that must be `Send`, such as a web handler's or a spawned
-//! task's, use [`enqueue_on`] and [`Enqueue::execute_on`]: they take the
-//! connection itself (`&mut *tx`), where the generic forms leave the
-//! compiler unable to prove their futures `Send` on a borrowed connection.
+//! Some futures must be `Send`, such as that of a web handler or a spawned
+//! task. In these, use [`enqueue_on`] and [`Enqueue::execute_on`], which
+//! take the connection itself (`&mut *tx`). With the generic forms, the
+//! compiler cannot prove that the futures are `Send` on a borrowed
+//! connection.
 //!
-//! A unique key makes enqueueing a no-op while a queued or running job of
-//! the same kind holds it ([`Enqueued::Duplicate`] gives that job's id);
-//! once it finishes, the key is free. `run_at` and `delay` hold a job
-//! until a time, compared with the database's clock.
+//! While a queued or running job of the same kind holds a unique key, an
+//! enqueue with that key adds nothing. [`Enqueued::Duplicate`] gives the
+//! id of that job. After the job finishes, the key is free. `run_at` and
+//! `delay` hold a job until a time, compared with the database's clock.
 //!
 //! # Workers
 //!
-//! A [`Worker`] serves queues: the queues of the kinds it registers, with
-//! [`Worker::DEFAULT_CONCURRENCY`] jobs at once each, or as
-//! [`Worker::queue`] says. It claims only kinds it registered, so workers
-//! with different kinds can share a queue. [`Worker::run`] runs until a
-//! signal and then shuts down gracefully; [`Worker::start`] returns a
-//! [`RunningWorker`] to shut down later. The example of [`Worker::run`]
-//! has a `shutdown_signal` for Ctrl-C and SIGTERM.
+//! A [`Worker`] serves queues. These are the queues of the kinds that it
+//! registers, each with [`Worker::DEFAULT_CONCURRENCY`] jobs at the same
+//! time, or as [`Worker::queue`] says. It claims only kinds that it
+//! registered. Thus workers with different kinds can share a queue.
+//!
+//! [`Worker::run`] runs until a signal and then shuts down gracefully.
+//! [`Worker::start`] returns a [`RunningWorker`] to shut down later. The
+//! example of [`Worker::run`] has a `shutdown_signal` for Ctrl-C and
+//! SIGTERM.
 //!
 //! ```no_run
 //! # use serde::{Deserialize, Serialize};
@@ -244,21 +259,28 @@
 //! # }
 //! ```
 //!
-//! A worker runs inside the program's Tokio runtime: in the web server's
-//! process as a background task, or in a process of its own. Once
-//! started, database errors are logged and retried; they never stop it.
+//! A worker runs inside the program's Tokio runtime. It can be a
+//! background task in the web server's process, or a process of its own.
+//! After it starts, database errors are logged and retried. They never
+//! stop it.
 //!
 //! # Failures and retries
 //!
-//! A handler that returns an error is retried after its kind's
-//! [`Backoff`] (exponential with jitter, two seconds doubling to an hour by
-//! default), up to [`MAX_ATTEMPTS`](Job::MAX_ATTEMPTS) (20 by default);
-//! then the job is failed and kept, with its last error, for inspection
-//! and [`admin::retry`]. A [`JobError`] chooses: `?` or
-//! [`JobError::retry`] to back off, [`JobError::retry_after`] to wait as
-//! long as the handler says, [`JobError::give_up`] to fail now. A panic is
-//! caught and counts as a failed attempt; a payload that no longer decodes
-//! fails at once.
+//! If a handler returns an error, the job is retried after the [`Backoff`]
+//! of its kind. The default is exponential with jitter, from two seconds
+//! and doubling to an hour. A job has at most
+//! [`MAX_ATTEMPTS`](Job::MAX_ATTEMPTS) attempts (20 by default). After
+//! that it is failed. It is kept with its last error, for inspection and
+//! [`admin::retry`].
+//!
+//! A [`JobError`] says what to do:
+//!
+//! - `?` or [`JobError::retry`] waits for the backoff.
+//! - [`JobError::retry_after`] waits as long as the handler says.
+//! - [`JobError::give_up`] fails the job now.
+//!
+//! A panic is caught and counts as a failed attempt. A payload that no
+//! longer decodes fails at once.
 //!
 //! ```
 //! use serde::{Deserialize, Serialize};
@@ -288,15 +310,20 @@
 //!
 //! # Recurring jobs
 //!
-//! [`Worker::schedule`] declares a job to enqueue on a [`Schedule`]: every
-//! interval (aligned to the epoch, so hourly is on the hour) or a cron
-//! expression, in UTC. Schedules are rows too (`sokkel_jobs_schedules`),
-//! each with its next run. Every worker enqueues the due runs of every
-//! schedule, in one transaction that locks the schedule's row with `SKIP
-//! LOCKED`, inserts the run's job with the unique key `name@time`, and
-//! moves the schedule to its next run; so however many workers run, each
-//! run is enqueued once. Runs missed while no worker was up collapse into
-//! one.
+//! [`Worker::schedule`] declares a job to enqueue on a [`Schedule`], in
+//! UTC. A schedule is an interval or a cron expression. Intervals are
+//! aligned to the epoch, so an hourly job runs on the hour. Schedules are
+//! also rows (`sokkel_jobs_schedules`), each with its next run.
+//!
+//! Every worker enqueues the due runs of every schedule. In one
+//! transaction, it:
+//!
+//! 1. locks the schedule's row with `SKIP LOCKED`
+//! 2. inserts the run's job with the unique key `name@time`
+//! 3. moves the schedule to its next run
+//!
+//! Thus each run is enqueued once, however many workers run. Runs missed
+//! while no worker was up become one run.
 //!
 //! ```no_run
 //! # use serde::{Deserialize, Serialize};
@@ -329,73 +356,88 @@
 //!
 //! # Long jobs, leases and shutdown
 //!
-//! A claimed job is leased to its worker for [`Worker::lease`] (30
-//! seconds by default), renewed every third of that while the handler
-//! runs, so a job may run for hours. If the worker dies, the lease runs
-//! out and another worker takes the job back. If the job stops being the
-//! worker's while it runs (cancelled, or its lease was lost to a long
-//! pause), the handler sees [`JobContext::is_stopping`] and what it
-//! returns is not recorded.
+//! A claimed job is leased to its worker for [`Worker::lease`] (30 seconds
+//! by default). The worker renews the lease every third of that while the
+//! handler runs, so a job can run for hours. If the worker dies, the lease
+//! runs out and another worker takes the job back.
 //!
-//! [`RunningWorker::shutdown`] stops claiming, tells handlers to stop
-//! (the same `is_stopping`, and [`JobContext::stopping`] to await), waits
-//! up to [`Worker::shutdown_timeout`] for them, then aborts the rest and
-//! puts them back in their queues with the attempt not counted.
+//! A job can stop being the worker's while it runs. It was cancelled, or
+//! its lease was lost in a long pause. The handler then sees
+//! [`JobContext::is_stopping`], and what it returns is not recorded.
+//!
+//! [`RunningWorker::shutdown`] does these steps:
+//!
+//! 1. It stops the claims.
+//! 2. It tells handlers to stop: the same `is_stopping`, and
+//!    [`JobContext::stopping`] to await.
+//! 3. It waits for them up to [`Worker::shutdown_timeout`].
+//! 4. It aborts the rest and puts them back in their queues. That attempt
+//!    does not count.
 //!
 //! # Tracing and metrics
 //!
 //! Each job runs in a `tracing` span named `job` with its `id`, `kind`,
-//! `queue` and `attempt`; the worker logs its start (debug), success
-//! (info), retries (warn) and failures (error) inside it. For counters and
-//! timings, [`Worker::on_event`] is called with every [`Event`]: feed them
-//! to the metrics library the program uses. [`admin::counts`] gives the
-//! depth of each queue by state, for a gauge.
+//! `queue` and `attempt`. Inside it, the worker logs the start (debug),
+//! success (info), retries (warn) and failures (error).
+//!
+//! For counters and timings, set a hook with [`Worker::on_event`]. The
+//! worker calls it with every [`Event`]. Send the events to the metrics
+//! library that the program uses. [`admin::counts`] gives the depth of
+//! each queue by state, for a gauge.
 //!
 //! # Administration
 //!
-//! The [`admin`] module lists jobs by state, queue and kind, gets one,
-//! retries a failed or cancelled one, cancels, purges finished jobs older
-//! than an age, counts, and lists or removes schedules. Each takes an
-//! executor, so an operator's action can share a transaction with its
-//! audit record.
+//! The [`admin`] module can:
+//!
+//! - list jobs by state, queue and kind, and get one job
+//! - retry a failed or cancelled job
+//! - cancel a job
+//! - purge finished jobs older than an age
+//! - count jobs
+//! - list or remove schedules
+//!
+//! Each function takes an executor. Thus the action of an operator can
+//! share a transaction with its audit record.
 //!
 //! # Guarantees, and their limits
 //!
 //! - **At least once.** A job runs until one attempt is recorded as done,
-//!   failed for good, or cancelled. A worker that dies after the work but
-//!   before recording it, or whose lease runs out in a long pause, leaves
-//!   the job to run again. Handlers must be idempotent; where the work is
-//!   in the same database, [`JobContext::complete`] marks the job done in
-//!   the handler's own transaction, so the work and its completion commit
-//!   together: exactly once for that work.
-//! - **One claim at a time.** A job is claimed by one worker; it can be
-//!   claimed again only after that lease ran out or the job was cancelled.
-//!   The earlier attempt's handler is told to stop, not killed, so for a
-//!   while two attempts can run at once; each claim has its own token, and
-//!   only the current one can record an outcome. Leases follow the
-//!   database's clock, so the workers' clocks do not matter.
+//!   failed for good, or cancelled. A worker can die after the work but
+//!   before the record, or its lease can run out in a long pause. The job
+//!   then runs again. Thus handlers must be idempotent.
+//! - **Exactly once for work in the same database.**
+//!   [`JobContext::complete`] marks the job done in the handler's own
+//!   transaction. Thus the work and its completion commit together.
+//! - **One claim at a time.** One worker claims a job. It can be claimed
+//!   again only after that lease ran out or the job was cancelled. The
+//!   handler of the earlier attempt is told to stop, but is not killed.
+//!   Thus two attempts can run at the same time for a while. Each claim
+//!   has its own token, and only the current one can record an outcome.
+//!   Leases use the database's clock, so the workers' clocks do not
+//!   matter.
 //! - **Exactly when the transaction commits**, for jobs enqueued in it.
-//! - **De-duplication by unique key** covers queued and running jobs of
-//!   the same kind, not finished ones.
-//! - **Order:** among due jobs of a queue, higher priority first, then
-//!   earlier `run_at`. With more than one job running at once, they may
-//!   finish in any order; nothing orders jobs across queues.
-//! - **Timing:** a job runs at its `run_at` or later, typically within
-//!   milliseconds when a worker is free; how much later depends on free
+//! - **De-duplication by unique key** applies to queued and running jobs
+//!   of the same kind, not to finished ones.
+//! - **Order:** among due jobs of a queue, higher priority runs first,
+//!   then earlier `run_at`. If more than one job runs at the same time,
+//!   they can finish in any order. There is no order between queues.
+//! - **Timing:** a job runs at its `run_at` or later, usually within
+//!   milliseconds when a worker is free. How much later depends on free
 //!   workers, not on polling.
-//! - **Cost:** each job takes a few short statements (insert, claim with
-//!   others in a batch, finish, and a lease renewal per third of the
-//!   lease while it runs), so throughput is bounded by what Postgres
-//!   writes, not by a broker. Finished jobs stay in the table until
-//!   purged; purge them on a schedule.
+//! - **Cost:** each job takes a few short statements: an insert, a claim
+//!   with others in a batch, and a finish. While it runs, there is also a
+//!   lease renewal per third of the lease. Thus what Postgres writes
+//!   limits the throughput, not a broker. Finished jobs stay in the table,
+//!   so purge them on a schedule.
 //!
 //! # Testing
 //!
-//! [`Worker::drain`] runs every due job and returns, so a test can
-//! enqueue (or call code that enqueues), drain, and check the outcome,
-//! with no background tasks and no sleeping. With `#[sqlx::test]`, pass
-//! [`MIGRATOR`] as the migrator, or run it first in a test that uses the
-//! application's:
+//! [`Worker::drain`] runs every due job and returns. Thus a test can
+//! enqueue (or call code that enqueues), drain, and check the outcome. It
+//! needs no background tasks and no sleep.
+//!
+//! With `#[sqlx::test]`, pass [`MIGRATOR`] as the migrator. If a test uses
+//! the application's migrator, run it first in the test:
 //!
 //! ```no_run
 //! # mod app { pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate::Migrator::DEFAULT; }
@@ -408,15 +450,19 @@
 //! }
 //! ```
 //!
-//! A job waiting for later, or for a retry, can be made due by setting
+//! A job can wait for a later time, or for a retry. To make it due, set
 //! its `run_at` to `now()` in SQL.
 //!
 //! # Not included
 //!
-//! Possible later work: jobs that wait for other jobs (workflows), rate
-//! limits per queue across workers, pausing a queue, unique keys that also
-//! cover finished jobs, time zones for cron, and keeping a history of
-//! every attempt (only the last error is kept).
+//! These are possible later work:
+//!
+//! - jobs that wait for other jobs (workflows)
+//! - rate limits per queue across workers
+//! - a pause of a queue
+//! - unique keys that also apply to finished jobs
+//! - time zones for cron
+//! - a history of every attempt (only the last error is kept)
 
 #![warn(missing_docs, clippy::pedantic)]
 #![allow(

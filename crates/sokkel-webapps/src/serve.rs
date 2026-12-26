@@ -14,16 +14,17 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, Status
 use crate::files::{File, Files};
 use crate::policy::Policy;
 
-/// The body of an answer: a file's bytes, borrowed from the binary when
-/// it was compiled in, or nothing.
+/// The body of an answer: a file's bytes, or nothing. The bytes are
+/// borrowed from the binary if the file was compiled in.
 pub type Body = Cow<'static, [u8]>;
 
-/// How long a content-hashed file is kept: a year, and never asked for
-/// again, since a new build names a changed file anew.
+/// How long a browser keeps a content-hashed file: a year. It never asks
+/// for the file again, because a new build gives a changed file a new
+/// name.
 pub const IMMUTABLE: &str = "public, max-age=31536000, immutable";
-/// How any other file is kept: asked for again on every load (and
-/// answered `304` when unchanged). `index.html` names the build's hashed
-/// files, so an old copy would load the last build's.
+/// How a browser keeps any other file: it asks for it again on every load,
+/// and gets `304` when it did not change. `index.html` names the build's
+/// hashed files, so an old copy would load the files of the last build.
 pub const REVALIDATE: &str = "no-cache";
 
 const CORP: HeaderName = HeaderName::from_static("cross-origin-resource-policy");
@@ -31,22 +32,34 @@ const COOP: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
 
 /// One web app's build and how its files are answered.
 ///
-/// A path the build has is that file. A path it lacks is the app's
-/// `index.html` when it is a route of the app, which routes on the
-/// client, and `404` when it asks for a file: anything under a folder of
-/// hashed files (`assets/`, such as an old chunk an open tab asks for
-/// after an upgrade), and a name with an extension (`favicon.ico`)
-/// outside the [client routes](WebApp::client_routes). A path ending in
-/// `/` is that folder's `index.html`.
+/// A path that the build has gives that file. For a path that it does not
+/// have:
 ///
-/// Every file carries its `Content-Type`, `Cache-Control` ([`IMMUTABLE`]
-/// for hashed files, [`REVALIDATE`] for the rest), an `ETag` (and `304`
-/// for `If-None-Match`), `X-Content-Type-Options: nosniff` and
-/// `Cross-Origin-Resource-Policy: same-origin`. A page (an HTML file)
-/// carries its [`Policy`] as `Content-Security-Policy`, with its inline
-/// scripts let in by their hash, `Referrer-Policy: same-origin`,
-/// `Cross-Origin-Opener-Policy: same-origin` and, while no page may frame
-/// it, `X-Frame-Options: DENY`.
+/// - A route of the app gets the app's `index.html`, and the app routes on
+///   the client.
+/// - A path that asks for a file gets `404`. This is anything under a
+///   folder of hashed files (`assets/`), such as an old chunk that an open
+///   tab asks for after an upgrade. It is also a name with an extension
+///   (`favicon.ico`) outside the [client routes](WebApp::client_routes).
+///
+/// A path that ends in `/` is that folder's `index.html`.
+///
+/// Every file has these headers:
+///
+/// - its `Content-Type`
+/// - `Cache-Control` ([`IMMUTABLE`] for hashed files, [`REVALIDATE`] for
+///   the rest)
+/// - an `ETag` (and `304` for `If-None-Match`)
+/// - `X-Content-Type-Options: nosniff`
+/// - `Cross-Origin-Resource-Policy: same-origin`
+///
+/// A page (an HTML file) also has these headers:
+///
+/// - its [`Policy`] as `Content-Security-Policy`, which lets in its inline
+///   scripts by their hash
+/// - `Referrer-Policy: same-origin`
+/// - `Cross-Origin-Opener-Policy: same-origin`
+/// - `X-Frame-Options: DENY`, while no page may frame it
 ///
 /// ```
 /// use sokkel_webapps::{MemoryFiles, Policy, WebApp};
@@ -80,9 +93,9 @@ impl std::fmt::Debug for WebApp {
 }
 
 impl WebApp {
-    /// The app whose build is `files`, with the defaults above: hashed
-    /// files under `assets/` (Vite's), no client routes that look like
-    /// files, and [`Policy::new`].
+    /// The app whose build is `files`, with these defaults: hashed files
+    /// under `assets/` (Vite's), no client routes that look like files,
+    /// and [`Policy::new`].
     ///
     /// ```
     /// use sokkel_webapps::{MemoryFiles, WebApp};
@@ -104,8 +117,8 @@ impl WebApp {
         .warmed()
     }
 
-    /// The app whose build `E` is compiled into the binary by
-    /// rust-embed's derive (the `rust-embed` feature): see
+    /// The app whose build `E` is compiled into the binary by rust-embed's
+    /// derive (the `rust-embed` feature). See
     /// [`Embedded`](crate::Embedded).
     ///
     /// ```
@@ -139,9 +152,10 @@ impl WebApp {
         self.forget_policies().warmed()
     }
 
-    /// The folders whose files are named after their contents, kept a
-    /// year ([`IMMUTABLE`]) and never answered with `index.html`, in place
-    /// of `assets/`. Each is a path in the build, such as `static/js`.
+    /// The folders whose files are named after their contents, in place of
+    /// `assets/`. A browser keeps these files for a year ([`IMMUTABLE`]),
+    /// and they are never answered with `index.html`. Each folder is a
+    /// path in the build, such as `static/js`.
     ///
     /// ```
     /// use sokkel_webapps::{MemoryFiles, WebApp};
@@ -165,11 +179,11 @@ impl WebApp {
         self
     }
 
-    /// The first parts of the app's own routes whose paths may end in
-    /// what looks like a file's name: under `pages`, `pages/notes/a.md` is
-    /// a route and gets `index.html`, where elsewhere a missing name with
-    /// an extension is `404`. A path under a folder of hashed files is a
-    /// file whatever this says.
+    /// The first parts of the app's own routes whose paths can end in what
+    /// looks like a file's name. With `pages`, `pages/notes/a.md` is a
+    /// route and gets `index.html`. For other paths, a missing name with
+    /// an extension is `404`. A path under a folder of hashed files is
+    /// always a file, whatever this says.
     ///
     /// ```
     /// use sokkel_webapps::{MemoryFiles, WebApp};
@@ -190,9 +204,10 @@ impl WebApp {
         self
     }
 
-    /// `Referrer-Policy` on pages: `same-origin` by default, which tells
-    /// another site nothing of the page a link to it was followed from.
-    /// `None` sends none, and the browser's default applies.
+    /// `Referrer-Policy` on pages: `same-origin` by default. If a person
+    /// follows a link to another site, that site then does not know which
+    /// page the link was on. `None` sends no header, and the browser's
+    /// default applies.
     ///
     /// ```
     /// use http::HeaderValue;
@@ -208,11 +223,13 @@ impl WebApp {
     }
 
     /// `Cross-Origin-Resource-Policy` on every file: `same-origin` by
-    /// default, so a page on another site cannot load the app's files
-    /// into its own (an `<img>` or `<script>` sends no `Origin`). It is
-    /// what [`CrossSiteGuard`]'s `same_origin_resources` sends on every
-    /// answer, and a guard around the app that sends it wins. `None`
-    /// sends none: for files other sites embed, such as an icon.
+    /// default. A page on another site then cannot load the app's files
+    /// into its own (an `<img>` or `<script>` sends no `Origin`).
+    ///
+    /// [`CrossSiteGuard`]'s `same_origin_resources` sends the same header
+    /// on every answer. A guard around the app that sends it replaces this
+    /// one. `None` sends no header. Use it for files that other sites
+    /// embed, such as an icon.
     ///
     /// [`CrossSiteGuard`]: https://github.com/winterop-com/sokkel-rs/tree/main/crates/sokkel-accounts
     ///
@@ -229,10 +246,11 @@ impl WebApp {
         self
     }
 
-    /// `Cross-Origin-Opener-Policy` on pages: `same-origin` by default, so
-    /// a page on another site that opened the app in a window holds no
-    /// handle to it. `None` sends none: for an app that signs in through
-    /// another site's popup, which must reach back to it.
+    /// `Cross-Origin-Opener-Policy` on pages: `same-origin` by default. If
+    /// a page on another site opened the app in a window, it then has no
+    /// handle to that window. `None` sends no header. Use it for an app
+    /// that signs in through another site's popup, which must reach back
+    /// to the app.
     ///
     /// ```
     /// use sokkel_webapps::{MemoryFiles, WebApp};
@@ -245,9 +263,9 @@ impl WebApp {
         self
     }
 
-    /// The `Content-Security-Policy` the page at `path` in the build is
-    /// served with: its [`Policy`] with its inline scripts' hashes. `None`
-    /// when the build has no such file.
+    /// The `Content-Security-Policy` that the page at `path` in the build
+    /// is served with. It is the app's [`Policy`] with the hashes of the
+    /// page's inline scripts. `None` when the build has no such file.
     ///
     /// ```
     /// use sokkel_webapps::{MemoryFiles, WebApp, script_hash};
@@ -391,26 +409,31 @@ struct Mount {
     app: WebApp,
 }
 
-/// The web apps a server serves, each under a path (`/`, `/admin/`) and,
-/// if it has one, on a host of its own; and the paths none of them
-/// answer, `/api` by default.
+/// The web apps that a server serves. Each is under a path (`/`,
+/// `/admin/`) and, if it has one, on a host of its own. Some paths are not
+/// answered by any app: `/api` by default.
 ///
-/// A request is answered by the app whose path is the longest that holds
-/// it, among the apps of its host: those [`on_host`](WebApps::on_host)
-/// names when any does, otherwise those mounted [`at`](WebApps::at) a path
-/// alone. A host of its own then serves only its apps, and its apps are
-/// served nowhere else: pages on one host share the browser's cookies and
-/// storage, so a script injected into one app could act with another's
-/// sign-in. A request for an app's path without its `/` (`/admin`) is sent
-/// there (`308`). What no app answers is `404`, and so is anything under
-/// a [reserved](WebApps::reserve) path, never an app's `index.html`, so a
-/// mistyped API path is not answered with a page.
+/// A request is answered by one of the apps of its host. If
+/// [`on_host`](WebApps::on_host) names the host, these are the apps on
+/// that host. If not, they are the apps mounted only [`at`](WebApps::at) a
+/// path. Among them, the app with the longest path that holds the
+/// request's path answers.
 ///
-/// Only `GET` and `HEAD` are answered; anything else is `405`. A path is
-/// decoded before it is looked up, and one with a `.` or `..` part, a
-/// backslash or a NUL is `404`.
+/// Thus a host of its own serves only its apps, and no other host serves
+/// them. Pages on one host share the browser's cookies and storage, so a
+/// script injected into one app could act with the sign-in of another.
 ///
-/// With the `axum` feature `WebApps` is a tower service:
+/// - A request for an app's path without its `/` (`/admin`) is redirected
+///   there (`308`).
+/// - What no app answers is `404`.
+/// - Anything under a [reserved](WebApps::reserve) path is also `404`,
+///   never an app's `index.html`. Thus a mistyped API path does not get a
+///   page.
+/// - Only `GET` and `HEAD` are answered. Anything else is `405`.
+/// - A path is decoded before it is looked up. One with a `.` or `..`
+///   part, a backslash or a NUL is `404`.
+///
+/// With the `axum` feature, `WebApps` is a tower service.
 /// `Router::fallback_service` mounts it beside the API, and
 /// [`router`](WebApps::router) makes a `Router` of it.
 ///
@@ -442,7 +465,7 @@ impl Default for WebApps {
 }
 
 impl WebApps {
-    /// No apps, and `/api` reserved.
+    /// No apps. `/api` is reserved.
     ///
     /// ```
     /// use sokkel_webapps::WebApps;
@@ -459,9 +482,10 @@ impl WebApps {
     }
 
     /// These apps with `app` at `prefix` (`/`, or `/admin`) on any host
-    /// no app claims. Its files are under the prefix (`/admin/assets/...`),
-    /// so a build for a path other than `/` loads them by relative paths
-    /// (Vite's `base: './'`) or names its path (`base: '/admin/'`).
+    /// that no app claims. Its files are under the prefix
+    /// (`/admin/assets/...`). Thus a build for a path other than `/` must
+    /// load them by relative paths (Vite's `base: './'`) or name its path
+    /// (`base: '/admin/'`).
     ///
     /// ```
     /// use sokkel_webapps::{MemoryFiles, WebApp, WebApps};
@@ -476,8 +500,9 @@ impl WebApps {
         self.mount(None, prefix, app)
     }
 
-    /// These apps with `app` at `prefix` on the host `host` (a name, any
-    /// port; case does not matter), which then serves only its own apps.
+    /// These apps with `app` at `prefix` on the host `host`, which then
+    /// serves only its own apps. The host is a name, for any port, in
+    /// upper or lower case.
     ///
     /// ```
     /// use sokkel_webapps::{MemoryFiles, WebApp, WebApps};
@@ -508,8 +533,8 @@ impl WebApps {
         }
     }
 
-    /// These apps with `prefix` reserved too: nothing at it or under it is
-    /// answered by an app, but `404`.
+    /// These apps with `prefix` also reserved. Anything at it or under it
+    /// gets `404`, not an answer from an app.
     ///
     /// ```
     /// use sokkel_webapps::{MemoryFiles, WebApp, WebApps};
@@ -532,7 +557,7 @@ impl WebApps {
         }
     }
 
-    /// These apps with no path reserved, `/api` included.
+    /// These apps with no path reserved. `/api` is then also not reserved.
     ///
     /// ```
     /// use sokkel_webapps::{MemoryFiles, WebApp, WebApps};
@@ -550,9 +575,9 @@ impl WebApps {
         }
     }
 
-    /// The answer to `request`: a file of an app, an app's `index.html`,
-    /// a redirect to an app's path, or a refusal. `HEAD` gets the headers
-    /// `GET` would, its `Content-Length` too, and no body.
+    /// The answer to `request`: a file of an app, an app's `index.html`, a
+    /// redirect to an app's path, or a refusal. `HEAD` gets the headers
+    /// that `GET` would, with its `Content-Length`, and no body.
     ///
     /// ```
     /// use sokkel_webapps::{MemoryFiles, WebApp, WebApps};
@@ -700,9 +725,10 @@ fn etag(sha256: &[u8; 32]) -> String {
     out
 }
 
-/// The `Content-Type` of a file by its extension, with a charset for
-/// text: the types a web build holds, and `application/octet-stream` for
-/// the rest (which `nosniff` keeps a browser from running).
+/// The `Content-Type` of a file by its extension, with a charset for text.
+/// It knows the types that a web build holds. The rest are
+/// `application/octet-stream`, which a browser does not run because of
+/// `nosniff`.
 ///
 /// ```
 /// use sokkel_webapps::content_type;

@@ -9,42 +9,43 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-/// Carries frames between the hubs of several processes, so a message
+/// Carries frames between the hubs of several processes. Thus a message
 /// published on any of them reaches the subscribers on all of them.
 ///
-/// A relay knows nothing of topics or messages: the hub writes each
-/// message it publishes as a frame, a JSON text, and hands it to
-/// [`send`](Relay::send); the relay brings every frame sent by any hub on
-/// it, this one's own included, to each hub's [`Inbox`]. The hub reads the
-/// frame back and publishes it to its own subscribers, unless it sent it
-/// itself, since it delivered its own messages when they were published.
-/// A local subscriber therefore receives each message once, whether or not
-/// the relay echoes it.
+/// A relay does not know about topics or messages. The hub writes each
+/// message that it publishes as a frame, a JSON text, and gives it to
+/// [`send`](Relay::send). The relay brings every frame that any hub on it
+/// sent, this one's own included, to the [`Inbox`] of each hub. The hub
+/// reads the frame back and publishes it to its own subscribers. It
+/// ignores a frame that it sent itself, because it delivered its own
+/// messages when they were published. Thus a local subscriber receives
+/// each message once, even if the relay echoes it.
 ///
 /// [`postgres::PgRelay`](crate::postgres::PgRelay) (the `postgres`
 /// feature) is a relay on Postgres `LISTEN`/`NOTIFY`. Another transport (a
-/// message broker, Redis's publish and subscribe) implements the two
-/// methods, and the hub is unchanged.
+/// message broker, Redis's publish and subscribe) implements the methods,
+/// and the hub does not change.
 ///
-/// A relay may send only what another process watches: the hub tells it
+/// A relay can send only what another process watches. The hub tells it
 /// which topics it holds ([`watch`](Relay::watch) and
-/// [`unwatch`](Relay::unwatch)) and hands it each frame with its topic
-/// ([`send_on`](Relay::send_on)). One that ignores them sends everything,
-/// which is correct and costs more.
+/// [`unwatch`](Relay::unwatch)), and gives it each frame with its topic
+/// ([`send_on`](Relay::send_on)). A relay that ignores them sends
+/// everything. This is correct, but costs more.
 ///
-/// A relay that knows it missed frames meant for its hub (a connection
-/// that dropped and was made again) says so with [`Inbox::lost`], or with
-/// [`Inbox::lost_on`] when it knows their topics: those subscribers then
-/// miss a message ([`RecvError::Missed`](crate::RecvError::Missed)), and a
+/// A relay can know that it missed frames for its hub (a connection that
+/// dropped and was made again). It says so with [`Inbox::lost`], or with
+/// [`Inbox::lost_on`] when it knows their topics. Those subscribers then
+/// miss a message ([`RecvError::Missed`](crate::RecvError::Missed)). A
 /// connection served with [`Behind::Close`](crate::socket::Behind::Close),
-/// the default, closes, so its client reconnects for what is current. A
-/// relay whose own frames were lost (a queue that was full, a database
-/// that did not answer) tells the others, as the relay on Postgres does,
-/// or at least logs it; a client that must not miss anything also asks
-/// for what is current from time to time.
+/// the default, closes, so its client reconnects for what is current.
 ///
-/// A relay in one process, delivering at once, connects hubs as several
-/// servers would be:
+/// A relay can also lose its own frames (a queue that was full, a database
+/// that did not answer). It must tell the others, as the relay on Postgres
+/// does, or at least log the loss. If a client must not miss anything, it
+/// must also ask for what is current from time to time.
+///
+/// This relay in one process delivers at once. It connects hubs as if they
+/// were on several servers:
 ///
 /// ```
 /// use std::sync::{Arc, Mutex};
@@ -85,14 +86,16 @@ use serde::{Deserialize, Serialize};
 /// }
 /// ```
 pub trait Relay: Send + Sync + 'static {
-    /// Send `frame` to the hubs on every process on the relay, the sender's
-    /// own included or not (a hub ignores its own frames). Called by
-    /// [`Hub::publish`](crate::Hub::publish), so it must not wait: queue the
-    /// frame for a task of the relay's own, and drop it (and report that)
-    /// rather than block when the queue is full.
+    /// Sends `frame` to the hubs on every process on the relay. The
+    /// sender's own hub can be included or not, because a hub ignores its
+    /// own frames.
     ///
-    /// Each frame is a JSON object written by the hub; a relay carries it as
-    /// it is. The relay on Postgres, for one:
+    /// [`Hub::publish`](crate::Hub::publish) calls it, so it must not
+    /// wait. Queue the frame for a task of the relay's own. When the queue
+    /// is full, drop the frame and report that, but do not block.
+    ///
+    /// Each frame is a JSON object that the hub writes. A relay carries it
+    /// as it is. An example is the relay on Postgres:
     ///
     /// ```
     /// # use sokkel_live::{Inbox, Relay};
@@ -109,35 +112,38 @@ pub trait Relay: Send + Sync + 'static {
     /// ```
     fn send(&self, frame: String);
 
-    /// Send `frame`, a message published on `topic` (the topic as JSON), as
-    /// [`send`](Relay::send) does. The hub calls this one; a relay that sends
-    /// only what another process watches reads the topic here. By default
-    /// it sends the frame whatever its topic, which is never wrong, only
-    /// more than needed: a relay that wraps another passes this on too.
+    /// Sends `frame`, a message published on `topic` (the topic as JSON),
+    /// as [`send`](Relay::send) does. The hub calls this one. A relay that
+    /// sends only what another process watches reads the topic here.
+    ///
+    /// By default, it sends the frame whatever its topic. This is always
+    /// correct, but can send more than necessary. A relay that wraps
+    /// another must pass this on too.
     fn send_on(&self, topic: &str, frame: String) {
         let _ = topic;
         self.send(frame);
     }
 
-    /// The hub has its first subscriber to `topic` (the topic as JSON): a
+    /// The hub has its first subscriber to `topic` (the topic as JSON). A
     /// relay that sends only what is watched tells the other processes, so
-    /// they send this one its messages. Called in order with
+    /// that they send this one its messages. It is called in order with
     /// [`unwatch`](Relay::unwatch) for each topic, so it must not wait.
     ///
-    /// No default: a relay that wraps another (to hold frames while it
-    /// connects, say) must pass this on, or the processes that send only
-    /// what is watched would send its hub nothing. One that carries every
-    /// frame everywhere does nothing here.
+    /// There is no default. A relay that wraps another (such as to hold
+    /// frames while it connects) must pass this on. If it does not, the
+    /// processes that send only what is watched send its hub nothing. A
+    /// relay that carries every frame everywhere does nothing here.
     fn watch(&self, topic: &str);
 
     /// The hub's last subscriber to `topic` (the topic as JSON) has gone.
-    /// Passed on as [`watch`](Relay::watch) is.
+    /// Pass it on as you pass on [`watch`](Relay::watch).
     fn unwatch(&self, topic: &str);
 
-    /// Bring every frame sent on the relay from now on, by any process, to
-    /// `inbox`, until the relay is dropped. Called once, by the hub the
-    /// relay is given to ([`Hub::relayed`](crate::Hub::relayed)), before
-    /// anything is sent; a relay that runs a task to receive starts it here.
+    /// Brings every frame that any process sends on the relay from now on
+    /// to `inbox`, until the relay is dropped. The hub that gets the relay
+    /// ([`Hub::relayed`](crate::Hub::relayed)) calls it once, before
+    /// anything is sent. If a relay runs a task to receive, it starts the
+    /// task here.
     ///
     /// ```
     /// # use std::sync::Mutex;
@@ -156,8 +162,8 @@ pub trait Relay: Send + Sync + 'static {
     fn start(&self, inbox: Inbox);
 }
 
-/// Where a [`Relay`] brings the frames it receives: the hub it was given
-/// to. Holding an inbox does not keep the hub open.
+/// Where a [`Relay`] brings the frames that it receives: the hub that it
+/// was given to. An inbox does not keep the hub open.
 ///
 /// ```
 /// use std::sync::{Arc, Mutex};
@@ -204,13 +210,16 @@ impl Inbox {
         Inbox { hub: Box::new(hub) }
     }
 
-    /// Publish what `frame` carries to the hub's subscribers, and say how
-    /// many there were, as [`Hub::publish`](crate::Hub::publish) does. A
-    /// frame the hub sent itself is delivered to no one (its subscribers
-    /// had the message when it was published), nor is one that comes after
-    /// the hub was closed: both give `Ok(0)`. An error is a frame that is
-    /// not one the hub can read: written by a hub of other types, or not by
-    /// a hub at all.
+    /// Publishes what `frame` carries to the hub's subscribers, and says
+    /// how many there were, as [`Hub::publish`](crate::Hub::publish) does.
+    ///
+    /// Two sorts of frame are delivered to no subscriber, and give
+    /// `Ok(0)`. One is a frame that the hub sent itself, because its
+    /// subscribers had the message when it was published. The other is a
+    /// frame that comes after the hub was closed.
+    ///
+    /// An error is a frame that the hub cannot read. A hub of other types
+    /// wrote it, or no hub wrote it.
     ///
     /// ```
     /// # use std::sync::{Arc, Mutex};
@@ -233,16 +242,19 @@ impl Inbox {
         self.hub.receive(frame)
     }
 
-    /// Tell the hub that frames meant for it were lost (the relay's
-    /// connection dropped and was made again), and say how many
-    /// subscribers were told. Each misses a message, as one that fell
-    /// behind does ([`RecvError::Missed`](crate::RecvError::Missed)), and a
-    /// connection served with the default
-    /// [`Behind::Close`](crate::socket::Behind::Close) closes, so its client
-    /// reconnects for what is current.
+    /// Tells the hub that frames for it were lost (the relay's connection
+    /// dropped and was made again), and says how many subscribers were
+    /// told.
     ///
-    /// Call it once the relay receives again: a client that reconnects
-    /// before then could miss what is sent meanwhile, unseen.
+    /// Each subscriber misses a message, as one that fell behind does
+    /// ([`RecvError::Missed`](crate::RecvError::Missed)). A connection
+    /// served with the default
+    /// [`Behind::Close`](crate::socket::Behind::Close) closes, so its
+    /// client reconnects for what is current.
+    ///
+    /// Call it after the relay receives again. A client that reconnects
+    /// before then could miss what is sent in the meantime, and nothing
+    /// would show it.
     ///
     /// ```
     /// # use std::sync::{Arc, Mutex};
@@ -270,10 +282,11 @@ impl Inbox {
         self.hub.lost()
     }
 
-    /// Tell the hub that frames on `topics` (each topic as JSON) were lost,
-    /// and say how many subscribers were told: those of any of the topics,
-    /// each once, as with [`lost`](Inbox::lost). A topic the hub cannot
-    /// read, or holds no subscriber to, is passed over.
+    /// Tells the hub that frames on `topics` (each topic as JSON) were
+    /// lost, and says how many subscribers were told. These are the
+    /// subscribers of any of the topics, each once, as with
+    /// [`lost`](Inbox::lost). It ignores a topic that the hub cannot read,
+    /// or that has no subscriber on the hub.
     ///
     /// ```
     /// # use std::sync::{Arc, Mutex};
@@ -302,7 +315,8 @@ impl Inbox {
         self.hub.lost_on(topics)
     }
 
-    /// Whether the hub is closed, or gone: a relay's task may then stop.
+    /// Whether the hub is closed, or gone. A task of the relay can then
+    /// stop.
     ///
     /// ```
     /// # use std::sync::{Arc, Mutex};

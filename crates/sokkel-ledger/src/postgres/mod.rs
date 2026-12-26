@@ -1,21 +1,27 @@
-//! The books in Postgres: recording entries in the caller's transaction,
-//! idempotent on their keys, and reading balances, statements and
-//! entries back.
+//! The books in Postgres. It records entries in the caller's transaction,
+//! idempotent on their keys, and reads balances, statements and entries
+//! back.
 //!
-//! Two tables hold the books, made by [`MIGRATOR`]: `sokkel_ledger_entries`
-//! (an entry's id, kind, idempotency key, the entry it reverses, its notes
-//! as JSON, when it happened and when it was written) and
-//! `sokkel_ledger_postings` (an entry's postings, each with its account's
-//! key, currency and amount in minor units). The database keeps the rules
-//! too: a deferred trigger refuses, at commit, an entry whose postings do
-//! not sum to zero in each currency, postings cannot be added to an entry
-//! another transaction wrote nor dated apart from it, and the rows of both
-//! tables cannot be updated or deleted.
+//! [`MIGRATOR`] makes the two tables that hold the books:
 //!
-//! Every function takes what sqlx can run a query on: `&PgPool`, `&mut
-//! PgConnection`, or `&mut *tx` for the caller's open transaction. In a
-//! transaction, an entry is in the books exactly when the business change
-//! that called for it commits.
+//! - `sokkel_ledger_entries`: an entry's id, kind, idempotency key, the
+//!   entry that it reverses, its notes as JSON, when it happened and when
+//!   it was written.
+//! - `sokkel_ledger_postings`: the postings of an entry, each with the key
+//!   of its account, its currency and its amount in minor units.
+//!
+//! The database also keeps the rules:
+//!
+//! - At commit, a deferred trigger refuses an entry whose postings do not
+//!   sum to zero in each currency.
+//! - Postings cannot be added to an entry that another transaction wrote,
+//!   and cannot have another date than their entry.
+//! - The rows of both tables cannot be updated or deleted.
+//!
+//! Every function takes what sqlx can run a query on: `&PgPool`,
+//! `&mut PgConnection`, or `&mut *tx` for the caller's open transaction.
+//! In a transaction, an entry is in the books exactly when the business
+//! change that needs it commits.
 //!
 //! ```
 //! # #[tokio::main(flavor = "current_thread")]
@@ -60,7 +66,7 @@ use crate::{
     AccountKey, Balance, Entry, EntryId, EntryKind, Posting, Statement, StatementLine, StoredEntry,
 };
 
-/// What can go wrong when recording or reading the books.
+/// What can go wrong when you record or read the books.
 ///
 /// ```
 /// use sokkel_ledger::EntryId;
@@ -74,23 +80,24 @@ use crate::{
 pub enum Error {
     /// The database refused or could not be reached.
     Database(sqlx::Error),
-    /// Applying the migrations failed.
+    /// The migrations could not be applied.
     Migrate(sqlx::migrate::MigrateError),
     /// An entry was recorded with the idempotency key of a different entry
-    /// already in the books: a bug in the caller, which reused a key.
+    /// that is already in the books. This is a bug in the caller, which
+    /// used a key again.
     KeyReused {
         /// The key.
         key: String,
-        /// The entry that holds it.
+        /// The entry that has it.
         existing: EntryId,
     },
     /// No entry has the id.
     NotFound(EntryId),
-    /// A balance is past what `i64` holds, in minor units: more than any
-    /// real books hold, so a sign of postings gone wrong.
+    /// A balance is past what `i64` holds, in minor units. That is more
+    /// than any real books hold, so it shows that some postings are wrong.
     Overflow,
-    /// Something in the books that the program's types do not read: an
-    /// account key [`AccountKey::from_key`] refuses, a kind
+    /// Something in the books that the program's types do not read. It is
+    /// an account key that [`AccountKey::from_key`] refuses, a kind that
     /// [`EntryKind::from_name`] refuses, or a currency that is not one.
     Unreadable {
         /// What it is: `account`, `kind`, `currency` or `entry`.
@@ -143,7 +150,7 @@ impl From<sqlx::migrate::MigrateError> for Error {
     }
 }
 
-/// What recording an entry did.
+/// What the record of an entry did.
 ///
 /// ```
 /// use sokkel_ledger::EntryId;
@@ -158,7 +165,7 @@ pub enum Recorded {
     /// A new entry, with its id.
     New(EntryId),
     /// Nothing was added: the same entry was recorded before with the same
-    /// idempotency key. Its id.
+    /// idempotency key. This is its id.
     Duplicate(EntryId),
 }
 
@@ -177,7 +184,7 @@ impl Recorded {
         }
     }
 
-    /// Whether the entry was there already and nothing was added.
+    /// Whether the entry was already there and nothing was added.
     ///
     /// ```
     /// # use sokkel_ledger::{EntryId, postgres::Recorded};
@@ -190,22 +197,26 @@ impl Recorded {
 
 /// Write `entry` into the books, in one statement.
 ///
-/// `conn` is anything sqlx takes a connection from: `&mut *tx` for the
-/// caller's open transaction, so the entry commits or rolls back with the
-/// change that called for it; `&mut PgConnection`; or `&PgPool` for an
-/// entry on its own.
+/// `conn` is anything that sqlx takes a connection from:
 ///
-/// With an idempotency key, at most one entry is recorded per key: when
-/// one is there, nothing is added and [`Recorded::Duplicate`] gives its id,
-/// so retrying a request is safe. A different entry under the same key
-/// (another kind, other postings, notes or reversed entry, or another
-/// time where one is given) is refused as [`Error::KeyReused`]. Two
-/// transactions recording the same key at once are safe: the second
+/// - `&mut *tx` for the caller's open transaction. The entry then commits
+///   or rolls back with the change that needs it.
+/// - `&mut PgConnection`.
+/// - `&PgPool` for an entry on its own.
+///
+/// With an idempotency key, at most one entry is recorded per key. If one
+/// is there, nothing is added and [`Recorded::Duplicate`] gives its id.
+/// Thus a retry of a request is safe.
+///
+/// A different entry under the same key is refused as
+/// [`Error::KeyReused`]. It is different if it has another kind, other
+/// postings, notes or reversed entry, or another time where one is given.
+/// Two transactions can record the same key at the same time: the second
 /// waits for the first to end.
 ///
 /// Without a time, the entry happened at the database's `now()`, the start
-/// of its transaction. A time is kept to the microsecond, as Postgres keeps
-/// it: finer parts are cut off.
+/// of its transaction. A time is kept to the microsecond, as Postgres
+/// keeps it. Finer parts are cut off.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -324,7 +335,7 @@ fn columns<A: AccountKey, K>(entry: &Entry<A, K>) -> (Vec<String>, Vec<String>, 
     )
 }
 
-/// The entry `id`, if the books hold it, with its postings in their order.
+/// The entry `id`, if the books hold it, with its postings in order.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -405,13 +416,13 @@ where
     }))
 }
 
-/// Undo the entry `id` whole: record an entry of `kind` with every posting
-/// negated, marked as reversing it, under `idempotency_key` so that a
-/// retry does not reverse it twice. Refused as [`Error::NotFound`] when the
-/// books hold no such entry.
+/// Undo the whole entry `id`. It records an entry of `kind` with every
+/// posting negated, marked as reversing the entry. It is recorded under
+/// `idempotency_key`, so that a retry does not reverse the entry twice. If
+/// the books hold no such entry, it is refused as [`Error::NotFound`].
 ///
-/// Nothing stops a second reversal under another key; a program that must
-/// reverse an entry at most once uses a key made from the entry's id, as
+/// Nothing prevents a second reversal under another key. If a program must
+/// reverse an entry at most once, use a key made from the entry's id, as
 /// below. To undo part of an entry, record an entry of the part with
 /// [`Entry::with_reverses`].
 ///
@@ -486,7 +497,7 @@ pub async fn balance<'e, A: AccountKey>(
 }
 
 /// What `account` held in `currency` at `time`: the sum of every posting
-/// to it from entries that happened then or before.
+/// to it from entries that happened at that time or before.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -529,11 +540,11 @@ pub async fn balance_as_of<'e, A: AccountKey>(
 }
 
 /// Every balance that is not zero, of the accounts whose keys start with
-/// `prefix` (all of them, for `""`), per currency, ordered by key and
-/// then currency.
+/// `prefix` (all accounts, for `""`). Balances are per currency, ordered
+/// by key and then currency.
 ///
-/// Summed in one query: who is owed what, or a trial balance. Over all
-/// accounts, the balances in each currency sum to zero.
+/// One query sums them. Use it for a trial balance, or to see who is owed
+/// what. Over all accounts, the balances in each currency sum to zero.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -578,10 +589,10 @@ pub async fn balances<'e, A: AccountKey>(
         .collect()
 }
 
-/// The statement of `account` in `currency` over `span`: the balance
-/// before it, every posting in it (from its start, up to but not including
-/// its end) with the balance after each, and the balance at its end. Read
-/// in one query, so it is consistent.
+/// The statement of `account` in `currency` over `span`. It has the
+/// balance before the span, every posting in it with the balance after
+/// each, and the balance at its end. The span includes its start, but not
+/// its end. One query reads it, so it is consistent.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]

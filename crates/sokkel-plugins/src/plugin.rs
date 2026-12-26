@@ -13,9 +13,10 @@ use crate::message::{CALL, Call, LINE_LIMIT, Message, Request};
 /// Why another plugin gave no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallError {
-    /// For a person.
+    /// What went wrong, for a person.
     pub error: String,
-    /// For a program: [`NOT_ENABLED`](crate::NOT_ENABLED) when the other plugin is to be turned on.
+    /// What went wrong, for a program: [`NOT_ENABLED`](crate::NOT_ENABLED) when a person must
+    /// enable the other plugin.
     pub code: Option<String>,
 }
 
@@ -36,7 +37,7 @@ impl std::fmt::Display for CallError {
 
 impl std::error::Error for CallError {}
 
-/// So that `?` passes it on as the plugin's own failure.
+/// With this, `?` returns it as the plugin's own failure.
 impl From<CallError> for String {
     fn from(why: CallError) -> Self {
         why.error
@@ -79,7 +80,8 @@ impl Line {
     }
 }
 
-/// The request being answered: whether it is still waited for, and the way to other plugins.
+/// The request that the plugin answers now: whether it is still waited for, and how to ask other
+/// plugins.
 pub struct Asked {
     id: u64,
     cancelled: Arc<AtomicBool>,
@@ -87,13 +89,14 @@ pub struct Asked {
 }
 
 impl Asked {
-    /// Whether nobody waits for the answer any more. Long work looks here now and then, and stops.
+    /// Whether nobody waits for the answer any more. Long work must check this from time to time,
+    /// and stop.
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
 
-    /// Asks another plugin for something, through the host. The manifest names both in `calls`,
-    /// and the other has the method in `offers`.
+    /// Asks another plugin for something, through the host. The manifest names the plugin and the
+    /// method in `calls`, and the other plugin has the method in `offers`.
     pub fn call(&self, plugin: &str, method: &str, params: Value) -> Result<Value, CallError> {
         let id = self.line.next.fetch_add(1, Ordering::Relaxed);
         let (tell, told) = channel();
@@ -124,8 +127,9 @@ impl Asked {
 /// Serves a session on standard input and output until the host closes it. Each request is answered
 /// on a thread of its own.
 ///
-/// Nothing else may print to standard output: a line that is no message ends the session. Standard
-/// error is free, and its last line is what the host shows when the program ends badly.
+/// Do not print anything else to standard output: a line that is not a message ends the session.
+/// You can print to standard error. If the program ends with a failure, the host shows its last
+/// line.
 ///
 /// ```no_run
 /// use serde_json::json;
@@ -151,7 +155,8 @@ pub fn serve(
     )
 }
 
-/// [`serve`] on other ends than the standard ones, as in a test, with the longest line it may write.
+/// [`serve`] on other streams than the standard ones, as in a test. It takes the longest line that
+/// it can write.
 ///
 /// ```
 /// use std::io::{BufReader, Read};

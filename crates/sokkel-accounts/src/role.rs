@@ -6,12 +6,12 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
-/// One thing an account may do, as the application defines it: usually
-/// a fieldless enum.
+/// One thing that an account may do, as the application defines it. It is
+/// usually a fieldless enum.
 ///
-/// The crate keeps role sets, stores them by [`name`](Role::name), and
-/// asks [`implies`](Role::implies) whether one role covers another; what
-/// each role allows stays in the application, in its own checks.
+/// The crate keeps role sets and stores them by [`name`](Role::name). It
+/// asks [`implies`](Role::implies) whether one role covers another. The
+/// application's own checks decide what each role allows.
 ///
 /// ```
 /// use sokkel_accounts::{Role, RoleSet};
@@ -45,12 +45,12 @@ use thiserror::Error;
 /// assert_eq!(Staff::from_name("editor"), Some(Staff::Editor));
 /// ```
 pub trait Role: Copy + Eq + Ord + std::hash::Hash + fmt::Debug + Send + Sync + 'static {
-    /// Every role, in the order role sets list them (which should agree
-    /// with `Ord`).
+    /// Every role, in the order in which role sets list them. The order
+    /// must agree with `Ord`.
     const ALL: &'static [Self];
 
-    /// The role's stable name, as stored and sent. Renaming one is a data
-    /// migration.
+    /// The role's stable name, as stored and sent. A new name for a role
+    /// needs a data migration.
     fn name(self) -> &'static str;
 
     /// The role named `name`, if there is one.
@@ -58,9 +58,9 @@ pub trait Role: Copy + Eq + Ord + std::hash::Hash + fmt::Debug + Send + Sync + '
         Self::ALL.iter().copied().find(|role| role.name() == name)
     }
 
-    /// Whether holding this role allows what `other` may do. By default a
-    /// role implies only itself; an administrator role that may act as
-    /// every other role says so here.
+    /// Whether this role allows what `other` may do. By default, a role
+    /// implies only itself. An administrator role that may act as every
+    /// other role says so here.
     fn implies(self, other: Self) -> bool {
         self == other
     }
@@ -84,11 +84,11 @@ pub trait Role: Copy + Eq + Ord + std::hash::Hash + fmt::Debug + Send + Sync + '
 #[error("no role is named {0:?}")]
 pub struct UnknownRole(pub String);
 
-/// The roles an account holds: each once, in order.
+/// The roles that an account holds: each once, in order.
 ///
-/// It may be empty; an application whose every account must hold a role
-/// checks that itself. [`allows`](RoleSet::allows) is the one question an
-/// ability check asks of it.
+/// It can be empty. If every account of an application must hold a role,
+/// the application must check that. An ability check asks it one question:
+/// [`allows`](RoleSet::allows).
 ///
 /// ```
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -148,8 +148,8 @@ impl<R: Role> RoleSet<R> {
         RoleSet(Vec::new())
     }
 
-    /// The roles named, or [`UnknownRole`] for the first name that is none
-    /// of them. For reading roles back from storage.
+    /// The roles with these names. The first name that is not a role gives
+    /// an [`UnknownRole`]. It is to read roles back from storage.
     ///
     /// ```
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -214,7 +214,7 @@ impl<R: Role> RoleSet<R> {
         self.0.iter().any(|held| held.implies(role))
     }
 
-    /// Add `role`; whether it was not held before.
+    /// Adds `role`. True if it was not held before.
     ///
     /// ```
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -239,7 +239,7 @@ impl<R: Role> RoleSet<R> {
         }
     }
 
-    /// Take `role` away; whether it was held.
+    /// Takes `role` away. True if it was held.
     ///
     /// ```
     /// # #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -375,7 +375,7 @@ impl<R: Role> Serialize for RoleSet<R> {
     }
 }
 
-/// A list of role names; an unknown one is an error.
+/// A list of role names. An unknown name is an error.
 impl<'de, R: Role> Deserialize<'de> for RoleSet<R> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<RoleSet<R>, D::Error> {
         let names = Vec::<String>::deserialize(deserializer)?;

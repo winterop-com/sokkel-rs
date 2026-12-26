@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{Error, Job};
 
-/// What enqueueing did.
+/// What an enqueue did.
 ///
 /// ```
 /// use sokkel_jobs::Enqueued;
@@ -22,7 +22,7 @@ pub enum Enqueued {
     /// A new job, with its id.
     New(Uuid),
     /// Nothing was added: a queued or running job of the same kind holds
-    /// the same unique key. Its id.
+    /// the same unique key. This is the id of that job.
     Duplicate(Uuid),
 }
 
@@ -41,10 +41,11 @@ impl Enqueued {
     }
 }
 
-/// Enqueue a job with its kind's defaults, to run as soon as a worker is
-/// free. Shorthand for [`Enqueue::new(job).execute(conn)`](Enqueue::execute).
+/// Enqueue a job with the defaults of its kind, to run when a worker is
+/// free. It is a short form of
+/// [`Enqueue::new(job).execute(conn)`](Enqueue::execute).
 ///
-/// `conn` is anything sqlx can take a connection from: `&mut *tx` (or
+/// `conn` is anything that sqlx can take a connection from: `&mut *tx` (or
 /// `&mut tx`) for the caller's open transaction, `&mut PgConnection`, or
 /// `&PgPool` for a statement on its own.
 ///
@@ -91,15 +92,15 @@ where
 }
 
 /// Enqueue `job` on a connection, such as the caller's open transaction
-/// (`&mut *tx`), with the kind's defaults: [`enqueue`] for a future that
-/// must be `Send`.
+/// (`&mut *tx`), with the defaults of the kind. It is [`enqueue`] for a
+/// future that must be `Send`.
 ///
-/// [`enqueue`] is generic over sqlx's `Acquire`, and the compiler cannot
-/// prove its future `Send` when the connection is a borrowed one
-/// ("implementation of `Acquire` is not general enough"), so a web
+/// [`enqueue`] is generic over sqlx's `Acquire`. When the connection is a
+/// borrowed one, the compiler cannot prove that its future is `Send`
+/// ("implementation of `Acquire` is not general enough"). Thus a web
 /// handler or a spawned task that enqueues in its transaction does not
-/// compile with it. This takes the connection itself, and its future is
-/// `Send`.
+/// compile with it. This function takes the connection itself, and its
+/// future is `Send`.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -128,9 +129,9 @@ pub async fn enqueue_on<J: Job>(conn: &mut PgConnection, job: J) -> Result<Enque
     Enqueue::new(job).execute_on(conn).await
 }
 
-/// A job about to be enqueued, with its options: when to run, a unique
-/// key, another queue, priority, attempts. Each option defaults to the
-/// kind's constant.
+/// A job to enqueue, with its options: when to run, a unique key, another
+/// queue, priority, attempts. The default of each option is the constant
+/// of the kind.
 ///
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
@@ -206,15 +207,16 @@ impl<J: Job> Enqueue<J> {
         self
     }
 
-    /// How many attempts it gets; at least one.
+    /// How many attempts it gets. At least one.
     pub fn max_attempts(mut self, max_attempts: i32) -> Self {
         self.max_attempts = max_attempts.max(1);
         self
     }
 
-    /// Not before this time. Compared with the database's clock, so a
-    /// caller whose clock is off by some seconds runs the job off by as
-    /// much; [`delay`](Enqueue::delay) avoids that. Replaces a delay.
+    /// Not before this time. The time is compared with the database's
+    /// clock. If the clock of the caller is wrong by some seconds, the job
+    /// runs that much too early or too late. [`delay`](Enqueue::delay)
+    /// prevents that. Replaces a delay.
     pub fn run_at(mut self, at: DateTime<Utc>) -> Self {
         self.run_at = Some(at);
         self
@@ -229,8 +231,8 @@ impl<J: Job> Enqueue<J> {
     }
 
     /// Enqueue nothing if a queued or running job of the same kind has
-    /// this key; [`execute`](Enqueue::execute) then returns that job's id
-    /// as [`Enqueued::Duplicate`]. Once that job is done, failed or
+    /// this key. [`execute`](Enqueue::execute) then returns the id of that
+    /// job as [`Enqueued::Duplicate`]. After that job is done, failed or
     /// cancelled, the key is free again.
     pub fn unique_key(mut self, key: impl Into<String>) -> Self {
         self.unique_key = Some(key.into());
@@ -239,9 +241,9 @@ impl<J: Job> Enqueue<J> {
 
     /// Insert the job through `conn`.
     ///
-    /// Given the caller's transaction, the job exists exactly when the
-    /// transaction commits: the transactional outbox, with the job table
-    /// as the outbox. Workers are woken by `NOTIFY` at the commit.
+    /// If `conn` is the caller's transaction, the job exists exactly when
+    /// the transaction commits. This is the transactional outbox, with the
+    /// job table as the outbox. `NOTIFY` wakes the workers at the commit.
     pub async fn execute<'c, A>(self, conn: A) -> Result<Enqueued, Error>
     where
         A: Acquire<'c, Database = Postgres>,
@@ -251,9 +253,9 @@ impl<J: Job> Enqueue<J> {
     }
 
     /// Insert the job on a connection, such as the caller's open
-    /// transaction (`&mut *tx`): [`execute`](Enqueue::execute) for a future
-    /// that must be `Send`, such as a web handler's or a spawned task's
-    /// (see [`enqueue_on`]).
+    /// transaction (`&mut *tx`). It is [`execute`](Enqueue::execute) for a
+    /// future that must be `Send`, such as that of a web handler or a
+    /// spawned task (see [`enqueue_on`]).
     pub async fn execute_on(self, conn: &mut PgConnection) -> Result<Enqueued, Error> {
         let payload = serde_json::to_value(&self.job).map_err(|source| Error::Payload {
             kind: J::KIND.to_owned(),

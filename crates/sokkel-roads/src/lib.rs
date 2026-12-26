@@ -1,12 +1,19 @@
 //! Street graphs from OpenStreetMap, and routes over them, in memory and
-//! offline: no routing server.
+//! offline. It needs no routing server.
 //!
-//! An application fetches an area's streets once (from Overpass, or reads
-//! an extract), builds a [`RoadGraph`] with each street's name, one-way
-//! rule and speed, keeps it as a compact file, and loads it at start. Then
-//! it finds the shortest or fastest route between two points by A*, snaps
-//! a position to the nearest street, and names the street at a point, all
-//! in microseconds to milliseconds for a city.
+//! An application does these steps:
+//!
+//! 1. It gets the streets of an area once, from Overpass or from an
+//!    extract.
+//! 2. It builds a [`RoadGraph`] with the name, one-way rule and speed of
+//!    each street.
+//! 3. It keeps the graph as a compact file, and loads it at start.
+//!
+//! The graph then finds the shortest or fastest route between two points
+//! by A*. It snaps a position to the nearest street, and names the street
+//! at a point. For a city, each takes microseconds to milliseconds.
+//!
+//! Contents:
 //!
 //! - [Quick start](#quick-start)
 //! - [Positions, paths and boxes](#positions-paths-and-boxes)
@@ -21,11 +28,12 @@
 //! - [Features](#features)
 //! - [Not included](#not-included)
 //!
-//! Runnable programs are in the crate's `examples/` directory: `route`
-//! (`cargo run -p sokkel-roads --example route`), which routes across the
-//! crate's fixture, and `fetch_area`, which fetches a real area from
-//! Overpass and saves it (`--features fetch`; run it by hand, it asks a
-//! public server).
+//! Runnable programs are in the crate's `examples/` directory:
+//!
+//! - `route` (`cargo run -p sokkel-roads --example route`) finds a route
+//!   across the crate's fixture.
+//! - `fetch_area` (`--features fetch`) fetches a real area from Overpass
+//!   and saves it. Run it by hand, because it asks a public server.
 //!
 //! # Quick start
 //!
@@ -55,19 +63,25 @@
 //!
 //! # Positions, paths and boxes
 //!
-//! A [`LatLng`] is a WGS84 position in degrees ([`ll`] writes one short),
-//! with the great-circle distance by the haversine formula
-//! ([`LatLng::distance_m`]), the initial bearing ([`LatLng::bearing_to`]),
-//! and offsets in meters ([`LatLng::offset_m`]). It is serde-ready as
-//! `{"lat": .., "lng": ..}`.
+//! A [`LatLng`] is a WGS84 position in degrees. [`ll`] is a short way to
+//! write one. It has:
 //!
-//! A [`Path`] is a line through positions with its length so far at each:
-//! [`Path::at`] gives the point a distance along it, which is how a vehicle
-//! is moved along its route, and [`Path::remaining`] what is left of it.
+//! - the great-circle distance by the haversine formula
+//!   ([`LatLng::distance_m`])
+//! - the initial bearing ([`LatLng::bearing_to`])
+//! - offsets in meters ([`LatLng::offset_m`])
 //!
-//! A [`BoundingBox`] is the area to fetch: [`BoundingBox::around`] a point,
-//! [`BoundingBox::contains`], and [`BoundingBox::tiles`] to cut it into
-//! pieces a public server answers.
+//! With serde, it is `{"lat": .., "lng": ..}`.
+//!
+//! A [`Path`] is a line through positions with its length so far at each.
+//! [`Path::at`] gives the point a distance along it. Use it to move a
+//! vehicle along its route. [`Path::remaining`] gives what is left of the
+//! path.
+//!
+//! A [`BoundingBox`] is the area to fetch. [`BoundingBox::around`] makes
+//! one around a point, and [`BoundingBox::contains`] says whether a point
+//! is in it. [`BoundingBox::tiles`] cuts it into pieces that a public
+//! server answers.
 //!
 //! ```
 //! use sokkel_roads::{BoundingBox, Path, ll};
@@ -87,23 +101,24 @@
 //!
 //! # Building a graph from OpenStreetMap
 //!
-//! [`osm::query`] is the Overpass query for an area's roads, and
-//! [`osm::Response`] its JSON answer. [`osm::GraphBuilder`] takes the
-//! elements of one or more answers (the tiles of an area: nodes and
-//! streets they share are joined) and builds the graph:
+//! [`osm::query`] is the Overpass query for the roads of an area, and
+//! [`osm::Response`] is its JSON answer. [`osm::GraphBuilder`] takes the
+//! elements of one or more answers and builds the graph. The answers are
+//! the tiles of an area. The builder joins nodes and streets that they
+//! share.
 //!
-//! - A way is kept when its `highway` class is listed in the builder's
-//!   [`osm::Speeds`] and it is open to motor vehicles: not
-//!   `access=private` or `no`, not a parking aisle or a drive-through, not
-//!   an area. The query asks for the same, so an extract from a file or
-//!   written by hand builds the same graph as Overpass's answer.
-//! - Each stretch of a way between two of its nodes is a segment, with the
+//! - A way is kept when the builder's [`osm::Speeds`] lists its `highway`
+//!   class and it is open to motor vehicles. It must not be
+//!   `access=private` or `no`, a parking aisle, a drive-through or an
+//!   area. The query asks for the same. Thus an extract from a file, or
+//!   one written by hand, builds the same graph as Overpass's answer.
+//! - Each part of a way between two of its nodes is a segment, with the
 //!   way's `name`, one-way rule and speed. Positions are rounded to the
 //!   millionth of a degree, as the file keeps them.
-//! - Only the largest part of the network in which every point can be
-//!   driven to from every other (its largest strongly connected component)
-//!   is kept. Islands, and the far end of a one-way street with no way
-//!   back, are left out, so a route exists between any two points of the
+//! - Only the largest strongly connected component of the network is kept.
+//!   In that part, you can drive from every point to every other. Islands
+//!   are left out. The far end of a one-way street with no way back is
+//!   also left out. Thus a route exists between any two points of the
 //!   graph.
 //!
 //! ```
@@ -128,17 +143,17 @@
 //!
 //! # One-way streets and speeds
 //!
-//! A segment is one-way by its way's `oneway` tag (`yes`, `true` or `1`
-//! along the way, `-1` or `reverse` against it), and by OpenStreetMap's
-//! conventions where untagged: motorways and roundabouts are one-way.
-//! `oneway=reversible` and `alternating` (one way at a time) count as both
-//! ways. Routes never drive a one-way segment backwards.
+//! The `oneway` tag of its way makes a segment one-way: `yes`, `true` or
+//! `1` along the way, `-1` or `reverse` against it. Without a tag,
+//! OpenStreetMap's conventions apply: motorways and roundabouts are
+//! one-way. `oneway=reversible` and `alternating` (one way at a time)
+//! count as both ways. Routes never drive a one-way segment backwards.
 //!
-//! Its speed is its class's in [`osm::Speeds`], in km/h: the speeds traffic
-//! does, those of OSRM's car profile by default ([`osm::Speeds::car`]).
-//! The way's `maxspeed`, in km/h or `mph`, wins when it is lower. Speeds
-//! decide the fastest route and every route's duration; the shortest route
-//! ignores them.
+//! The speed of a segment is that of its class in [`osm::Speeds`], in
+//! km/h. These are the speeds of real traffic. The default is OSRM's car
+//! profile ([`osm::Speeds::car`]). If the way's `maxspeed`, in km/h or
+//! `mph`, is lower, it is used instead. Speeds decide the fastest route
+//! and the duration of every route. The shortest route ignores them.
 //!
 //! ```
 //! use sokkel_roads::osm::{GraphBuilder, Speeds};
@@ -152,15 +167,18 @@
 //!
 //! [`RoadGraph::route`] finds the best route between two positions by a
 //! [`Metric`]: the shortest ([`Metric::Distance`]) or the fastest
-//! ([`Metric::Time`]). Each end is snapped to the nearest point of any
-//! street (not merely the nearest junction), the route starts and ends
-//! part way along those segments, and A* searches between them, guided by
-//! the straight-line distance (divided by the graph's top speed, for
-//! time). The [`Route`] has its line ([`Path`], from the first position to
-//! the second through the streets), its length along the streets and how
-//! long they take. [`RoadGraph::path`] is the shortest route's line, or the
-//! straight line if there is none: what a simulation moves a vehicle
-//! along.
+//! ([`Metric::Time`]).
+//!
+//! Each end snaps to the nearest point of any street, and not only to the
+//! nearest junction. Thus the route starts and ends part way along those
+//! segments. A* searches between them. The straight-line distance is its
+//! guide (divided by the graph's top speed, for time).
+//!
+//! The [`Route`] has its line, its length along the streets and how long
+//! they take. The line is a [`Path`] from the first position to the second
+//! through the streets. [`RoadGraph::path`] is the line of the shortest
+//! route, or the straight line if there is none. A simulation can move a
+//! vehicle along it.
 //!
 //! ```
 //! # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -178,13 +196,15 @@
 //!
 //! # Snapping and street names
 //!
-//! [`RoadGraph::snap`] gives the nearest point of any street to a position,
-//! how far it is, and the street's name. [`RoadGraph::street_at`] names
-//! the named street passing closest to a point within [`STREET_NEAR_M`]
-//! (120 m), for naming a place picked on a map; [`RoadGraph::street_near`]
-//! takes the distance. Both search a grid of 150 m cells in which every
-//! segment is listed in each cell it crosses, so a long segment passing
-//! under a point is found however far its ends are.
+//! [`RoadGraph::snap`] gives the nearest point of any street to a
+//! position, how far it is, and the name of the street.
+//! [`RoadGraph::street_at`] gives the name of the named street that passes
+//! closest to a point, within [`STREET_NEAR_M`] (120 m). Use it to name a
+//! place picked on a map. [`RoadGraph::street_near`] takes the distance.
+//!
+//! Both search a grid of 150 m cells. Every segment is listed in each cell
+//! that it crosses. Thus a long segment that passes under a point is
+//! found, however far its ends are.
 //!
 //! ```
 //! # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -200,14 +220,18 @@
 //! # Saving and loading
 //!
 //! [`RoadGraph::to_bytes`] writes the graph in a compact binary format
-//! with a version header, and [`RoadGraph::from_bytes`] reads it back,
-//! checking everything: any bytes give a graph or a [`ReadError`], never a
-//! panic. A city's file is a few megabytes; reading it takes a fraction of
-//! a second, against minutes to fetch it. Where to keep it, and when to
-//! fetch it again, is the application's choice. The format's version is
-//! [`FORMAT_VERSION`]; graphs in older versions are still read, and
-//! [`RoadGraph::format_version`] says which one a graph came from, so an
-//! application can fetch again one that lacks what newer versions keep.
+//! with a version header. [`RoadGraph::from_bytes`] reads it back and
+//! checks everything. Any bytes give a graph or a [`ReadError`], never a
+//! panic.
+//!
+//! The file of a city is a few megabytes. You can read it in a fraction of
+//! a second, but it takes minutes to fetch it. The application chooses
+//! where to keep it, and when to fetch it again.
+//!
+//! The version of the format is [`FORMAT_VERSION`]. Graphs in older
+//! versions are still read. [`RoadGraph::format_version`] says which
+//! version a graph came from. Thus an application can fetch a graph again
+//! if it does not have what newer versions keep.
 //!
 //! ```
 //! # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
@@ -224,15 +248,19 @@
 //! # Fetching from Overpass
 //!
 //! With the `fetch` feature, [`fetch::Overpass`] fetches an area from
-//! Overpass servers: cut into tiles ([`fetch::DEFAULT_TILE_DEG`], 0.04
-//! degrees), one tile at a time, each tried on every server in turn, round
-//! after round with doubling waits, and an answer the server cut short
-//! (a timeout or running out of memory, said in its remark) counts as a
-//! failure. The caller supplies the `user_agent` (the HTTP header), naming
-//! the application and how to reach its makers, as the public servers'
-//! rules ask.
-//! [`fetch::Overpass::fetch_area`] does it all; an application that
-//! records its progress, or traces each tile, loops over
+//! Overpass servers. It cuts the area into tiles
+//! ([`fetch::DEFAULT_TILE_DEG`], 0.04 degrees), and fetches one tile at a
+//! time. It tries each tile on every server in turn, round after round,
+//! and doubles the wait each time. A server can cut an answer short (a
+//! timeout, or no more memory) and say so in its remark. Such an answer
+//! counts as a failure.
+//!
+//! The caller gives the `user_agent` (the HTTP header). It names the
+//! application and how to reach its makers, as the rules of the public
+//! servers ask.
+//!
+//! [`fetch::Overpass::fetch_area`] does all of this. An application can
+//! also record its progress, or trace each tile. For that, it loops over
 //! [`fetch::Overpass::tiles`] with [`fetch::Overpass::fetch_tile`] and a
 //! [`osm::GraphBuilder`] of its own.
 //!
@@ -251,37 +279,47 @@
 //! # Ok(()) }
 //! ```
 //!
-//! Building the graph of a large area takes a second or more of CPU: an
-//! async server runs [`osm::GraphBuilder::build`] (and
-//! [`RoadGraph::from_bytes`] of a big file) on a blocking thread.
+//! It takes a second or more of CPU to build the graph of a large area. In
+//! an async server, run [`osm::GraphBuilder::build`] on a blocking thread.
+//! Do the same with [`RoadGraph::from_bytes`] of a big file.
 //!
 //! # Size and speed
 //!
-//! In memory a graph keeps, for each point, its position and projection
-//! (28 bytes with its row of arcs); for each segment 20 bytes; for each
-//! direction a segment may be driven 8 bytes; its names; and the grid, in
-//! which most segments sit in one or two cells. Measured on two real
-//! graphs (release build, Apple M-series):
+//! In memory, a graph keeps:
+//!
+//! - for each point, its position and projection (28 bytes with its row of
+//!   arcs)
+//! - for each segment, 20 bytes
+//! - for each direction in which a segment can be driven, 8 bytes
+//! - its names
+//! - the grid, in which most segments are in one or two cells
+//!
+//! These are measurements of two real graphs (release build, Apple
+//! M-series):
 //!
 //! | Graph | Points | Segments | Box | In memory | Per km² | File |
 //! |---|---|---|---|---|---|---|
 //! | A European capital's center, all two-way | 94,000 | 97,000 | 97 km² | 7.4 MB | 77 KB | 2.1 MB |
 //! | An Asian business district and around, with names | 50,000 | 55,000 | 92 km² | 4.2 MB | 46 KB | 1.2 MB |
 //!
-//! So a dense city takes about 80 bytes a point, or 50 to 80 KB of memory
-//! per km² of its box; a city of 1,000 km² fits in under 100 MB. One-way
-//! streets take less (one arc instead of two). Reading the first file takes
-//! about 30 ms, a route across it about half a millisecond, and snapping a
-//! point to a street a few microseconds near the streets (more for a point
-//! kilometers away, which searches outwards). The graph is read-only once
-//! built, so one copy behind an `Arc` serves every thread.
+//! Thus a dense city takes about 80 bytes a point, or 50 to 80 KB of
+//! memory per km² of its box. A city of 1,000 km² fits in under 100 MB.
+//! One-way streets take less (one arc instead of two).
+//!
+//! It takes about 30 ms to read the first file, and about half a
+//! millisecond to find a route across it. To snap a point to a street
+//! takes a few microseconds near the streets. It takes more for a point
+//! kilometers away, because the search goes outwards. The graph is
+//! read-only after it is built, so one copy behind an `Arc` serves every
+//! thread.
 //!
 //! # Map data and its license
 //!
 //! The data comes from OpenStreetMap, (c) OpenStreetMap contributors,
-//! under the Open Database License (ODbL). An application that shows
-//! routes or streets from it credits OpenStreetMap where it shows them, and
-//! a graph file it hands out is a database under the same license.
+//! under the Open Database License (ODbL). If an application shows routes
+//! or streets from it, it must credit OpenStreetMap where it shows them.
+//! If it gives a graph file to others, that file is a database under the
+//! same license.
 //!
 //! # Features
 //!
@@ -292,12 +330,14 @@
 //!
 //! # Not included
 //!
-//! Turn restrictions (no left turn here), turn costs, traffic by the time
-//! of day, ferries, routes for walking or cycling (their profiles' access
-//! rules differ from cars'; [`osm::Speeds`] only chooses classes), routes
-//! through several stops, isochrones, and contraction hierarchies or other
-//! precomputation for country-sized graphs: A* over a city is fast
-//! enough.
+//! - turn restrictions (such as no left turn) and turn costs
+//! - traffic by the time of day
+//! - ferries
+//! - routes for walking or cycling. The access rules of their profiles
+//!   differ from those of cars, and [`osm::Speeds`] only chooses classes.
+//! - routes through several stops, and isochrones
+//! - contraction hierarchies or other precomputation for country-sized
+//!   graphs. A* over a city is fast enough.
 
 #![warn(missing_docs, clippy::pedantic)]
 #![allow(

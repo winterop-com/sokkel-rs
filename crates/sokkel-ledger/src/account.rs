@@ -6,14 +6,14 @@ use std::borrow::Cow;
 ///
 /// The program chooses its accounts: an enum, a struct, or plain strings
 /// such as `seller:42:earnings`. Storage keeps an account as its
-/// [`key`](AccountKey::key), so the key must be stable (renaming one is a
-/// data migration) and [`from_key`](AccountKey::from_key) must read every
-/// key it writes back to the same account.
+/// [`key`](AccountKey::key). The key must be stable, because a new name
+/// for one is a data migration. [`from_key`](AccountKey::from_key) must
+/// read every key that storage writes back to the same account.
 ///
-/// An account holds money in any number of currencies, each balance kept
-/// apart: an account and a currency together are what has a balance.
-/// Choosing keys that share a prefix (`seller:`) lets storage list the
-/// balances of a group of accounts at once.
+/// An account holds money in any number of currencies. Each balance is
+/// separate: an account and a currency together have a balance. If keys
+/// share a prefix (`seller:`), storage can list the balances of a group of
+/// accounts in one query.
 ///
 /// ```
 /// use std::borrow::Cow;
@@ -59,7 +59,8 @@ pub trait AccountKey: Sized {
     /// ```
     fn key(&self) -> Cow<'_, str>;
 
-    /// The account `key` names, or `None` when it names none of this type.
+    /// The account that `key` names, or `None` when it names none of this
+    /// type.
     ///
     /// ```
     /// use sokkel_ledger::AccountKey;
@@ -83,7 +84,8 @@ impl AccountKey for String {
 /// A type whose values say what moved money: a sale, a refund, a payout.
 ///
 /// Storage keeps a kind as its [`name`](EntryKind::name), which must be
-/// stable, and reads it back with [`from_name`](EntryKind::from_name).
+/// stable. It reads the kind back with
+/// [`from_name`](EntryKind::from_name).
 ///
 /// ```
 /// use sokkel_ledger::EntryKind;
@@ -123,7 +125,8 @@ pub trait EntryKind: Sized {
     /// ```
     fn name(&self) -> &str;
 
-    /// The kind `name` names, or `None` when it names none of this type.
+    /// The kind that `name` names, or `None` when it names none of this
+    /// type.
     ///
     /// ```
     /// use sokkel_ledger::EntryKind;

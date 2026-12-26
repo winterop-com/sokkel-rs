@@ -8,9 +8,9 @@ use std::sync::Arc;
 use http::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// The `type` of a problem that names no type of its own: by RFC 9457,
-/// the status then says what kind of problem it is, and the stable `code`
-/// says which.
+/// The `type` of a problem that names no type of its own. By RFC 9457, the
+/// status then says what kind of problem it is. The stable `code` says
+/// which one.
 ///
 /// ```
 /// use sokkel_problems::{ABOUT_BLANK, Problem};
@@ -22,8 +22,9 @@ pub const ABOUT_BLANK: &str = "about:blank";
 /// The cause kept with a problem: logged, never sent.
 type Cause = Arc<dyn Error + Send + Sync + 'static>;
 
-/// An error an HTTP API answers with: a status, a stable code a client
-/// branches on, and a message for people, sent as an RFC 9457 problem.
+/// An error that an HTTP API answers with, sent as an RFC 9457 problem. It
+/// has a status, a stable code that a client branches on, and a message
+/// for people.
 ///
 /// The body is `application/problem+json`:
 ///
@@ -37,21 +38,21 @@ type Cause = Arc<dyn Error + Send + Sync + 'static>;
 /// }
 /// ```
 ///
-/// - `code` is the contract: stable, machine-readable, one status per
-///   code. A client branches on it and may show its own words for it.
-/// - `detail` is for people, may name a field or a count, and may change
-///   wording at any time.
-/// - `type`, `title` and `status` are RFC 9457's: `type` is
-///   [`ABOUT_BLANK`] unless set with [`Problem::with_type`], and `title` is
+/// - `code` is stable and machine-readable, with one status per code. A
+///   client branches on it, and can show its own words for it.
+/// - `detail` is for people, and can name a field or a count. The words
+///   can change at any time.
+/// - `type`, `title` and `status` are RFC 9457's. `type` is
+///   [`ABOUT_BLANK`] unless set with [`Problem::with_type`]. `title` is
 ///   then the status's reason phrase.
-/// - `errors` lists what is wrong with each field, when there is more
-///   than one thing ([`Problem::with_field_error`]); `instance` names
-///   this occurrence ([`Problem::with_instance`]). Both are left out when
-///   unset.
+/// - `errors` lists what is wrong with each field, when there is more than
+///   one thing ([`Problem::with_field_error`]). It is left out when unset.
+/// - `instance` names this occurrence ([`Problem::with_instance`]). It is
+///   left out when unset.
 ///
-/// A cause ([`Problem::with_cause`]) is kept for the log and never sent: a
-/// server error is logged with it when the problem becomes a response, and
-/// the caller reads only the problem's own words.
+/// A cause ([`Problem::with_cause`]) is kept for the log and never sent.
+/// When the problem becomes a response, a server error is logged with its
+/// cause. The caller reads only the problem's own words.
 ///
 /// ```
 /// use http::StatusCode;
@@ -97,10 +98,10 @@ struct More {
 
 /// What is wrong with one field of a request, in a problem's `errors`.
 ///
-/// `pointer` is a JSON Pointer (RFC 6901) into the request body, written
-/// as a URI fragment as RFC 9457's own example does: `#/email`,
-/// `#/items/2/quantity`. A field outside the body (a query parameter, a
-/// header) may be named however the API documents it.
+/// `pointer` is a JSON Pointer (RFC 6901) into the request body:
+/// `#/email`, `#/items/2/quantity`. It is written as a URI fragment, as in
+/// RFC 9457's own example. For a field outside the body (a query
+/// parameter, a header), use the name that the API documents.
 ///
 /// ```
 /// use sokkel_problems::FieldError;
@@ -147,7 +148,8 @@ impl FieldError {
         }
     }
 
-    /// The same, with a stable code a client can branch on or translate.
+    /// The same, with a stable code that a client can branch on or
+    /// translate.
     ///
     /// ```
     /// use sokkel_problems::FieldError;
@@ -184,7 +186,7 @@ impl Problem {
         }
     }
 
-    /// 400: the request breaks a rule; `code` says which.
+    /// 400: the request breaks a rule. `code` says which.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -196,8 +198,8 @@ impl Problem {
         Problem::new(StatusCode::BAD_REQUEST, code, detail)
     }
 
-    /// 401 `unauthorized`: no one is signed in, or the credentials sent
-    /// are no longer good.
+    /// 401 `unauthorized`: no one is signed in, or the credentials that
+    /// were sent are no longer good.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -208,7 +210,7 @@ impl Problem {
         Problem::new(StatusCode::UNAUTHORIZED, "unauthorized", "Sign in first.")
     }
 
-    /// 403 `forbidden`: the caller is known, and may not do this.
+    /// 403 `forbidden`: the caller is known, but may not do this.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -223,7 +225,8 @@ impl Problem {
         )
     }
 
-    /// 404 `not_found`: no such thing, or not one the caller may see.
+    /// 404 `not_found`: there is no such thing, or the caller may not see
+    /// it.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -235,7 +238,7 @@ impl Problem {
         Problem::new(StatusCode::NOT_FOUND, "not_found", detail)
     }
 
-    /// 409: the request clashes with what is there now.
+    /// 409: the request conflicts with what is there now.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -247,8 +250,8 @@ impl Problem {
         Problem::new(StatusCode::CONFLICT, code, detail)
     }
 
-    /// 410: what was asked for existed and is gone for good, such as an
-    /// download link that expired.
+    /// 410: what was asked for existed, but no longer exists. An example
+    /// is a download link that expired.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -260,8 +263,8 @@ impl Problem {
         Problem::new(StatusCode::GONE, code, detail)
     }
 
-    /// 422: the request was read, and what it asks is not valid; usually
-    /// with an error per field.
+    /// 422: the request was read, but what it asks is not valid. It
+    /// usually has an error per field.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -275,7 +278,7 @@ impl Problem {
         Problem::new(StatusCode::UNPROCESSABLE_ENTITY, code, detail)
     }
 
-    /// 429: too many requests of this kind; wait.
+    /// 429: too many requests of this kind. The client must wait.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -291,7 +294,7 @@ impl Problem {
     }
 
     /// 500 `internal`: the server failed. Say why with
-    /// [`with_cause`](Problem::with_cause): the cause is logged, and the
+    /// [`with_cause`](Problem::with_cause). The cause is logged, and the
     /// caller is told only that something went wrong.
     ///
     /// ```
@@ -309,8 +312,9 @@ impl Problem {
         )
     }
 
-    /// 503 `unavailable`: the server cannot answer now (starting, stopping,
-    /// a dependency away), and a retry later may work.
+    /// 503 `unavailable`: the server cannot answer now, and a retry later
+    /// can work. The server starts or stops, or a dependency is not
+    /// available.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -325,10 +329,10 @@ impl Problem {
         )
     }
 
-    /// The same problem with `cause` kept as its source: logged with a
-    /// server error, available through [`cause`](Problem::cause) and
-    /// [`Error::source`], and never sent. Any error converts, and so does a
-    /// `String` or a `&str`.
+    /// The same problem with `cause` kept as its source. The cause is
+    /// logged with a server error, and never sent.
+    /// [`cause`](Problem::cause) and [`Error::source`] give it. Any error
+    /// converts, and so does a `String` or a `&str`.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -346,8 +350,9 @@ impl Problem {
     }
 
     /// The same problem with a `title` of its own, in place of the
-    /// status's reason phrase. RFC 9457 asks that a title not change from
-    /// one occurrence to the next, so set it with a [`type`](Problem::with_type).
+    /// status's reason phrase. By RFC 9457, a title must not change from
+    /// one occurrence to the next. Thus set it with a
+    /// [`type`](Problem::with_type).
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -363,7 +368,7 @@ impl Problem {
     }
 
     /// The same problem with a `type`: a URI that names the kind of
-    /// problem and, where it resolves, documents it.
+    /// problem. If the URI resolves, it documents the kind.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -377,8 +382,9 @@ impl Problem {
         self
     }
 
-    /// The same problem with an `instance`: a URI naming this occurrence,
-    /// such as the path that was asked for or an id to quote to support.
+    /// The same problem with an `instance`: a URI that names this
+    /// occurrence. It can be the path that was asked for, or an id to give
+    /// to support.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -441,7 +447,7 @@ impl Problem {
         self.status
     }
 
-    /// The stable code a client branches on, such as `not_found`.
+    /// The stable code that a client branches on, such as `not_found`.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -504,7 +510,7 @@ impl Problem {
         self.more.as_ref().and_then(|m| m.instance.as_deref())
     }
 
-    /// What is wrong with each field, if anything was said.
+    /// What is wrong with each field, if there is anything.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -526,13 +532,14 @@ impl Problem {
         self.more.as_ref().and_then(|m| m.cause.as_deref())
     }
 
-    /// The same problem, logged now if it is a server error, and not again
-    /// when it becomes a response.
+    /// The same problem. If it is a server error, it is logged now, and
+    /// not again when it becomes a response.
     ///
-    /// A problem is logged when it is answered; one made where it may never
-    /// be answered (in a background task, or converted from an error deep
-    /// in code that may drop it) is logged here instead, where it happens,
-    /// so it is not lost. Client errors are not logged.
+    /// A problem is usually logged when it is answered. Some problems are
+    /// possibly never answered. They are made in a background task, or
+    /// converted from an error deep in code that can drop them. Log such a
+    /// problem here, where it occurs, so that it is not lost. Client
+    /// errors are not logged.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -546,8 +553,9 @@ impl Problem {
         self
     }
 
-    /// Whether this problem was logged already (see [`log_now`](Problem::log_now)),
-    /// so answering it does not log it again.
+    /// Whether this problem was already logged (see
+    /// [`log_now`](Problem::log_now)). If so, its answer does not log it
+    /// again.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -583,8 +591,8 @@ impl Problem {
         self.more().logged = true;
     }
 
-    /// Whether this is the server's failure (a 5xx status) rather than the
-    /// caller's: logged when it becomes a response.
+    /// Whether this is a failure of the server (a 5xx status), and not of
+    /// the caller. It is then logged when it becomes a response.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -598,8 +606,8 @@ impl Problem {
 }
 
 impl fmt::Display for Problem {
-    /// The status, code and detail, and the cause if there is one: for
-    /// logs, never for the caller.
+    /// The status, code and detail, and the cause if there is one. It is
+    /// for logs, never for the caller.
     ///
     /// ```
     /// use sokkel_problems::Problem;
@@ -674,8 +682,8 @@ impl Serialize for Problem {
 
 impl<'de> Deserialize<'de> for Problem {
     /// Reads a problem back, as a client or a test does. A title equal to
-    /// the status's reason phrase, and a type of `about:blank`, read as
-    /// unset; the cause is never there to read.
+    /// the status's reason phrase, and a type of `about:blank`, are read
+    /// as unset. The cause is never there to read.
     ///
     /// ```
     /// use sokkel_problems::Problem;

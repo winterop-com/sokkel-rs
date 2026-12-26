@@ -20,13 +20,13 @@ const REST: Duration = Duration::from_millis(500);
 pub struct Answer {
     /// The object.
     pub value: Value,
-    /// Whether the same words may be answered with it again. A plugin whose answer is of the moment
-    /// prints `"cache": false`. Keeping answers is the app's own affair.
+    /// Whether the app can use this answer again for the same words. A plugin whose answer is true
+    /// only now prints `"cache": false`. The app itself must keep the answers.
     pub cache: bool,
 }
 
 impl Answer {
-    /// The answer in the app's own shape.
+    /// The answer as a type of the app.
     pub fn read<T: DeserializeOwned>(self) -> Result<T, Error> {
         serde_json::from_value(self.value).map_err(|error| Error::Unreadable(error.to_string()))
     }

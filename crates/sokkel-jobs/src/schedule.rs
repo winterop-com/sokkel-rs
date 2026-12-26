@@ -11,8 +11,8 @@ use crate::Error;
 /// When a recurring job runs, in UTC.
 ///
 /// - [`Schedule::every`]: at whole multiples of an interval since the Unix
-///   epoch, so `every(1 hour)` runs on the hour and every process agrees
-///   on the times.
+///   epoch. Thus `every(1 hour)` runs on the hour, and every process
+///   agrees on the times.
 /// - [`Schedule::cron`]: a five-field cron expression.
 ///
 /// ```
@@ -67,13 +67,20 @@ impl Schedule {
 
     /// Run when a cron expression matches, in UTC.
     ///
-    /// Five fields: minute (0-59), hour (0-23), day of the month (1-31),
-    /// month (1-12) and day of the week (0-7, where 0 and 7 are Sunday).
-    /// Each field is `*`, a number, a range `a-b`, a step `*/n` or `a-b/n`,
-    /// or a list of those separated by commas. When both the day of the
-    /// month and the day of the week are restricted, either matching is
-    /// enough, as in Vixie cron. `@hourly`, `@daily`, `@weekly`, `@monthly`
-    /// and `@yearly` are accepted too. Names of months and days are not.
+    /// The five fields are:
+    ///
+    /// - minute (0-59)
+    /// - hour (0-23)
+    /// - day of the month (1-31)
+    /// - month (1-12)
+    /// - day of the week (0-7, where 0 and 7 are Sunday)
+    ///
+    /// Each field is `*`, a number, a range `a-b`, a step `*/n` or
+    /// `a-b/n`, or a list of those separated by commas. If both the day of
+    /// the month and the day of the week are restricted, one match is
+    /// sufficient, as in Vixie cron. `@hourly`, `@daily`, `@weekly`,
+    /// `@monthly` and `@yearly` are also accepted. Names of months and
+    /// days are not.
     ///
     /// ```
     /// use chrono::{TimeZone, Utc};
@@ -97,9 +104,9 @@ impl Schedule {
         })
     }
 
-    /// The first run strictly after `after`; `None` if there is none
-    /// within the next five years (a cron date that never comes, such as
-    /// the 30th of February).
+    /// The first run strictly after `after`. `None` if there is none
+    /// within the next five years. An example is a cron date that never
+    /// comes, such as the 30th of February.
     pub fn next_after(&self, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
         match &self.timing {
             Timing::Every(millis) => {
@@ -113,7 +120,7 @@ impl Schedule {
 }
 
 /// How a schedule is stored: `every <n>s`, `every <n>ms` or
-/// `cron <expression>`; [`FromStr`] reads it back.
+/// `cron <expression>`. [`FromStr`] reads it back.
 ///
 /// ```
 /// use sokkel_jobs::Schedule;

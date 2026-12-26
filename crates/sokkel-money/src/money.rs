@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::Currency;
 use crate::minor::{self, NoWeights};
 
-/// Two amounts in different currencies were added, compared or taken
-/// from each other: a bug in the caller, never a rate to convert at.
+/// Two amounts in different currencies were added, compared or subtracted.
+/// This is a bug in the caller, never a rate to convert at.
 ///
 /// ```
 /// use sokkel_money::{Currency, CurrencyMismatch, Money};
@@ -33,14 +33,14 @@ impl std::error::Error for CurrencyMismatch {}
 
 /// An amount of money: minor units of a currency.
 ///
-/// A value object: two amounts are equal when both parts are, and
+/// It is a value object: two amounts are equal when both parts are, and
 /// arithmetic gives new amounts. Amounts in two currencies are never
-/// added, taken from each other or compared: those methods return a
+/// added, subtracted or compared. Those methods return a
 /// [`CurrencyMismatch`] instead. Sums saturate at the ends of `i64` (about
-/// 92 quadrillion minor units) rather than wrap.
+/// 92 quadrillion minor units), and do not wrap.
 ///
-/// In JSON it is `{"minor": 12900, "currency": "NOK"}`: an integer, so no
-/// reader turns it into a float on the way.
+/// In JSON it is `{"minor": 12900, "currency": "NOK"}`. The amount is an
+/// integer, so no reader turns it into a float.
 ///
 /// ```
 /// use sokkel_money::{Currency, Money};
@@ -81,7 +81,7 @@ impl Money {
         Money { minor, currency }
     }
 
-    /// Nothing, in `currency`.
+    /// Zero, in `currency`.
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};
@@ -93,8 +93,8 @@ impl Money {
         Money::new(0, currency)
     }
 
-    /// Every amount in `amounts` added up, starting from zero in
-    /// `currency`; refused if any is in another currency.
+    /// The sum of every amount in `amounts`, from zero in `currency`. It
+    /// is refused if any is in another currency.
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};
@@ -123,7 +123,7 @@ impl Money {
         }
     }
 
-    /// This and `other` together.
+    /// The sum of this and `other`.
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};
@@ -152,7 +152,7 @@ impl Money {
         Ok(Money::new(self.minor.saturating_sub(other.minor), currency))
     }
 
-    /// This, `times` over: a unit price times a quantity.
+    /// This multiplied by `times`: a unit price times a quantity.
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};
@@ -229,7 +229,7 @@ impl Money {
         })
     }
 
-    /// Whether this is nothing.
+    /// Whether this is zero.
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};
@@ -253,7 +253,7 @@ impl Money {
         self.minor > 0
     }
 
-    /// Whether this is less than zero: owed rather than held.
+    /// Whether this is less than zero: money owed, not held.
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};
@@ -265,7 +265,7 @@ impl Money {
         self.minor < 0
     }
 
-    /// This amount, the other way: what goes out instead of in.
+    /// This amount with the other sign: what goes out instead of in.
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};
@@ -292,7 +292,7 @@ impl Money {
     }
 
     /// `basis_points` of this (10 000 is all of it), rounded half away
-    /// from zero; see [`share_bp`](crate::share_bp).
+    /// from zero. See [`share_bp`](crate::share_bp).
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};
@@ -307,7 +307,7 @@ impl Money {
     }
 
     /// This, rounded to the nearest multiple of `step` minor units (half
-    /// away from zero); a step of 1 or less leaves it as it is. A price
+    /// away from zero). A step of 1 or less leaves it as it is. A price
     /// rounded to whole kroner is `rounded_to(100)`.
     ///
     /// ```
@@ -322,8 +322,8 @@ impl Money {
     }
 
     /// This divided in proportion to `weights`, in parts that always add
-    /// back up to it; see [`allocate`](crate::allocate) for how the units
-    /// left over are given out.
+    /// back up to it. [`allocate`](crate::allocate) says which parts get
+    /// the units left over.
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};
@@ -341,9 +341,9 @@ impl Money {
             .collect())
     }
 
-    /// This divided into `parts` equal parts, as equal as whole minor units
-    /// allow: the earlier parts take one unit more when it does not divide
-    /// evenly. Refused for zero parts.
+    /// This divided into `parts` equal parts, as equal as whole minor
+    /// units allow. If it does not divide evenly, the earlier parts have
+    /// one unit more. Zero parts are refused.
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};
@@ -360,9 +360,9 @@ impl Money {
 
 impl fmt::Display for Money {
     /// The amount in major units with the currency's decimals and code,
-    /// such as "129.00 NOK" or "85000 VND": for logs and messages. Writing
-    /// money for people (grouping, symbols, the reader's language) is the
-    /// job of the app that shows it.
+    /// such as "129.00 NOK" or "85000 VND", for logs and messages. The app
+    /// that shows money must write it for people (grouping, symbols, the
+    /// reader's language).
     ///
     /// ```
     /// use sokkel_money::{Currency, Money};

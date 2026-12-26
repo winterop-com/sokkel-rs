@@ -7,16 +7,17 @@
  */
 
 /**
- * A signed-in session: the account it belongs to, as the server described it, and its bearer token.
- * A session the server keeps in an `HttpOnly` cookie, which no script can read, has no token here:
- * the browser sends the cookie, and the page keeps only who is signed in.
+ * A signed-in session: the account that it belongs to, as the server described it, and its bearer
+ * token. The server can keep a session in an `HttpOnly` cookie, which no script can read. Such a
+ * session has no token here. The browser sends the cookie, and the page keeps only who is signed
+ * in.
  */
 export interface Session<Me> {
     token?: string
     me: Me
 }
 
-/** Where a {@link SessionStore} keeps the session; `localStorage` by default. */
+/** Where a {@link SessionStore} keeps the session. The default is `localStorage`. */
 export interface SessionStorage {
     getItem(key: string): string | null
     setItem(key: string, value: string): void
@@ -25,20 +26,20 @@ export interface SessionStorage {
 
 /** How {@link createSessionStore} keeps a session. */
 export interface SessionStoreOptions<Me> {
-    /** The storage key; one per app, so two apps on one origin keep their own sessions. */
+    /** The storage key. Use one per app, so that two apps on one origin keep their own sessions. */
     key: string
-    /** The account's id in `me`; `me.id` by default. */
+    /** The account's id in `me`. The default is `me.id`. */
     idOf?: (me: Me) => string
     /**
-     * Where it is kept; the browser's `localStorage` by default, and memory alone where there is none.
-     * With the default, the store follows a change that another tab of the browser makes.
+     * Where it is kept. The default is the browser's `localStorage`, or only memory where there is
+     * none. With the default, the store follows a change that another tab of the browser makes.
      */
     storage?: SessionStorage
 }
 
 /**
- * The session of one app, read from storage and kept there on every change. A store on the browser's
- * `localStorage` reads it again when another tab changes it, and tells the listeners.
+ * The session of one app, read from storage and kept there on every change. If another tab changes
+ * the browser's `localStorage`, a store on it reads the session again and tells the listeners.
  */
 export interface SessionStore<Me> {
     /** The session now, or null when signed out. */
@@ -46,19 +47,23 @@ export interface SessionStore<Me> {
     /** Keeps a new session, or signs out with null, and tells the listeners. */
     set(next: Session<Me> | null): void
     /**
-     * Keeps `me`, as the server just told it, for the account signed in now. An answer that comes back
-     * after signing out, or in as someone else, is the last account's and is dropped. Says whether it was kept.
+     * Keeps `me`, as the server sent it, for the account signed in now. An answer can come after a
+     * sign-out, or after another account signed in. Such an answer belongs to the last account and
+     * is dropped. Returns whether `me` was kept.
      */
     keep(me: Me): boolean
-    /** The id of the account signed in now, or null: taken when a request starts, it tells whether its answer is still wanted. */
+    /**
+     * The id of the account signed in now, or null. Take it when a request starts, to know later
+     * whether its answer is still wanted.
+     */
     accountNow(): string | null
-    /** Keeps the session under another key from now on, reading what is kept there. */
+    /** Keeps the session under another key from now on, and reads what is kept there. */
     setKey(key: string): void
-    /** Calls `listener` on every change of the session. Gives back a function that stops it. */
+    /** Calls `listener` on every change of the session. Returns a function that stops it. */
     subscribe(listener: () => void): () => void
     /**
-     * Calls `listener` when the signed-in account changes: signing in, out, or in as someone else, so
-     * an app can clear what it fetched. Gives back a function that stops it.
+     * Calls `listener` when the signed-in account changes: a sign-in, a sign-out, or a sign-in as
+     * another account. An app can then clear what it fetched. Returns a function that stops it.
      */
     onAccountChange(listener: () => void): () => void
 }
@@ -156,7 +161,10 @@ export function createSessionStore<Me>(options: SessionStoreOptions<Me>): Sessio
     }
 }
 
-/** What a new session is on, for the label a server keeps with it: the browser's `userAgent`, cut to 120 characters. */
+/**
+ * The device of a new session, for the label that a server keeps with it. It is the browser's
+ * `userAgent`, cut to 120 characters.
+ */
 export function deviceLabel(): string {
     return typeof navigator === 'undefined' ? '' : navigator.userAgent.slice(0, 120)
 }

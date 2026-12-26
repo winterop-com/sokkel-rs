@@ -24,7 +24,7 @@ use serde::Serialize;
 /// assert_eq!(origin.to_string(), "environment variable APP_PORT");
 /// ```
 ///
-/// How each kind reads:
+/// The text of each kind:
 ///
 /// ```
 /// use sokkel_settings::Origin;
@@ -66,7 +66,8 @@ pub enum Origin {
         /// The 1-based line of the key, when the parser reports it.
         line: Option<usize>,
     },
-    /// A variable of the process environment (or of the map given in its place).
+    /// A variable of the process environment (or of the map given
+    /// instead).
     Env {
         /// The variable's name.
         var: String,
@@ -85,10 +86,11 @@ pub enum Origin {
         /// The file's path.
         path: PathBuf,
     },
-    /// A provider added with [`Builder::provider`](crate::Builder::provider),
-    /// or a value built in code.
+    /// A provider added with
+    /// [`Builder::provider`](crate::Builder::provider), or a value built
+    /// in code.
     Custom {
-        /// The name the provider gave.
+        /// The name that the provider gave.
         name: String,
     },
 }
@@ -155,8 +157,8 @@ pub enum ValueKind {
     Int(i64),
     /// A floating-point number.
     Float(f64),
-    /// A string. Environment variables, `.env` entries and secret files are
-    /// always strings; they are converted to the field's type when the
+    /// A string. Environment variables, `.env` entries and secret files
+    /// are always strings. They convert to the type of the field when the
     /// settings are deserialized.
     String(String),
     /// A list.
@@ -165,10 +167,11 @@ pub enum ValueKind {
     Map(Map),
 }
 
-/// A node of the value tree, with the [`Origin`] it came from.
+/// A node of the value tree, with the [`Origin`] that it came from.
 ///
-/// You need it only to write a custom [`Provider`](crate::Provider) or to
-/// inspect the merged layers with [`Builder::layers`](crate::Builder::layers).
+/// You need it only to write a custom [`Provider`](crate::Provider), or to
+/// inspect the merged layers with
+/// [`Builder::layers`](crate::Builder::layers).
 ///
 /// ```
 /// use sokkel_settings::{Origin, Value};
@@ -200,7 +203,7 @@ impl Value {
         Self { kind, origin }
     }
 
-    /// An empty map: the root of a provider's layer.
+    /// An empty map, to use as the root of a provider's layer.
     ///
     /// ```
     /// use sokkel_settings::{Origin, Value};
@@ -213,9 +216,9 @@ impl Value {
         Self::new(ValueKind::Map(Map::new()), origin)
     }
 
-    /// A string. Text converts to the field's type when the settings
-    /// load, as environment variables do: `"9000"` fills a `u16`, `"yes"` a
-    /// `bool`, `"a, b"` a `Vec<String>`.
+    /// A string. Text converts to the type of the field when the settings
+    /// load, as environment variables do. `"9000"` fills a `u16`, `"yes"`
+    /// a `bool`, and `"a, b"` a `Vec<String>`.
     ///
     /// ```
     /// use sokkel_settings::{Origin, Value};
@@ -227,8 +230,8 @@ impl Value {
         Self::new(ValueKind::String(value.into()), origin)
     }
 
-    /// Converts anything serde can serialize into a value tree, every node
-    /// with the given origin.
+    /// Converts anything that serde can serialize into a value tree. Every
+    /// node has the given origin.
     ///
     /// ```
     /// use sokkel_settings::{Origin, Value};
@@ -353,9 +356,9 @@ impl Value {
             }
     }
 
-    /// Puts a value at a dotted key path, such as `database.url`, creating
-    /// the maps on the way. A value already there is merged with it, the new
-    /// one winning.
+    /// Puts a value at a dotted key path, such as `database.url`, and
+    /// makes the maps that the path needs. If there is a value already,
+    /// the two are merged. The new one overrides the old one.
     ///
     /// ```
     /// use sokkel_settings::{Origin, Value};
@@ -387,9 +390,9 @@ impl Value {
         }
     }
 
-    /// Lays `upper` over this value: maps merge key by key, and anything
-    /// else in `upper` replaces what was here, origin and all. Lists are
-    /// replaced whole, not concatenated.
+    /// Merges `upper` over this value. Maps merge key by key. Anything
+    /// else in `upper` replaces what was here, with its origin. A list
+    /// replaces the whole list, and is not added to it.
     ///
     /// ```
     /// use sokkel_settings::{Origin, Value};
@@ -496,7 +499,7 @@ impl Value {
 }
 
 /// Values display in TOML's inline syntax: `"text"`, `8080`, `[1, 2]`,
-/// `{ a = 1 }`. TOML has no null; it displays as `null`.
+/// `{ a = 1 }`. TOML has no null, so a null displays as `null`.
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {

@@ -1,8 +1,8 @@
-//! The HTTP server side, for axum: a span and metrics for each request,
-//! after OpenTelemetry's HTTP semantic conventions.
+//! The HTTP server side, for axum: a span and metrics for each request, by
+//! OpenTelemetry's HTTP semantic conventions.
 //!
-//! [`HttpLayer`] goes on a `Router` with `Router::layer`, so it sees the
-//! route each request matched:
+//! Put [`HttpLayer`] on a `Router` with `Router::layer`, so that it sees
+//! the route that each request matched:
 //!
 //! ```
 //! use axum::Router;
@@ -15,22 +15,23 @@
 //!     .layer(HttpLayer::new(HttpMetrics::new(&meter)));
 //! ```
 //!
-//! For each request it:
+//! For each request, it does these things:
 //!
-//! - opens a server span named for the method and the route's template
-//!   (`GET /items/{id}`), never the path sent, so names stay few; a path
-//!   no route takes is named for its method alone;
-//! - gives it `http.request.method`, `http.route`, `url.path` and
-//!   `http.response.status_code`;
-//! - continues the caller's trace when the request carries a W3C
-//!   `traceparent` (with the propagator [`init`](crate::init) installs),
-//!   and otherwise stays under the span it runs in;
-//! - marks it failed, with `error.type`, on a 5xx answer; a 4xx is the
-//!   caller's mistake and is not;
-//! - records `http.server.request.duration` (seconds, a histogram) and
+//! - It opens a server span with the name of the method and the route's
+//!   template (`GET /items/{id}`). The name never has the path that was
+//!   sent, so there are few names. If no route matches the path, the name
+//!   is only the method.
+//! - It gives the span `http.request.method`, `http.route`, `url.path` and
+//!   `http.response.status_code`.
+//! - It continues the caller's trace when the request has a W3C
+//!   `traceparent` (with the propagator that [`init`](crate::init)
+//!   installs). If not, the span is a child of the span that it runs in.
+//! - It marks the span as failed, with `error.type`, on a 5xx answer. A
+//!   4xx answer is the caller's mistake, and does not mark it.
+//! - It records `http.server.request.duration` (seconds, a histogram) and
 //!   `http.server.active_requests`, with the method, the status, the route
-//!   and `url.scheme`; a method outside the standard ones is `_OTHER`, so a
-//!   client cannot make up new series.
+//!   and `url.scheme`. A method that is not a standard one is `_OTHER`, so
+//!   a client cannot make new series.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -50,8 +51,8 @@ use tracing::Instrument;
 use tracing::field::Empty;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
-/// Bucket boundaries for durations of requests, in seconds, as the HTTP
-/// semantic conventions advise.
+/// The bucket boundaries for the durations of requests, in seconds, as the
+/// HTTP semantic conventions advise.
 pub const REQUEST_SECONDS: [f64; 14] = [
     0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
 ];
@@ -84,8 +85,9 @@ impl std::fmt::Debug for HttpMetrics {
 
 impl HttpMetrics {
     /// `http.server.request.duration` and `http.server.active_requests`,
-    /// made from `meter`. A test passes a meter of its own, from a provider
-    /// with an in-memory exporter, to read what was recorded.
+    /// made from `meter`. A test can give a meter of its own to read what
+    /// was recorded. That meter comes from a provider with an in-memory
+    /// exporter.
     ///
     /// ```
     /// use opentelemetry::metrics::MeterProvider as _;
@@ -117,7 +119,7 @@ impl HttpMetrics {
 
 /// The tower layer that observes each request: a server span and the HTTP
 /// metrics. Put it on a `Router` with `Router::layer`, after the routes,
-/// so it sees which route matched.
+/// so that it sees which route matched.
 ///
 /// ```
 /// use axum::Router;
@@ -135,7 +137,7 @@ pub struct HttpLayer {
 }
 
 impl HttpLayer {
-    /// A layer recording with `metrics`.
+    /// A layer that records with `metrics`.
     ///
     /// ```
     /// use sokkel_telemetry::http::{HttpLayer, HttpMetrics};
@@ -159,7 +161,8 @@ impl<S> Layer<S> for HttpLayer {
     }
 }
 
-/// The service [`HttpLayer`] wraps around each route. Not made directly.
+/// The service that [`HttpLayer`] puts around each route. You do not make
+/// it directly.
 ///
 /// ```
 /// use axum::Router;

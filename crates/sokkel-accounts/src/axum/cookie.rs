@@ -19,7 +19,8 @@ const KEEP_FOR: Duration = Duration::from_secs(400 * 24 * 60 * 60);
 /// The longest client name a request may give.
 const CLIENT_NAME_MAX: usize = 32;
 
-/// When a browser sends the cookie with a request another site started.
+/// When a browser sends the cookie with a request that another site
+/// started.
 ///
 /// ```
 /// use sokkel_accounts::axum::SameSite;
@@ -28,12 +29,12 @@ const CLIENT_NAME_MAX: usize = 32;
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SameSite {
-    /// Sent when another site's link is followed (a top-level `GET`), not
-    /// with its forms, frames or scripts.
+    /// Sent when a person follows a link from another site (a top-level
+    /// `GET`), but not with the forms, frames or scripts of that site.
     #[default]
     Lax,
-    /// Never sent with a request another site started, a followed link
-    /// included.
+    /// Never sent with a request that another site started. This includes
+    /// a followed link.
     Strict,
 }
 
@@ -56,7 +57,7 @@ impl SameSite {
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Secure {
-    /// Always: for a server only ever reached over HTTPS.
+    /// Always: for a server that is reached only over HTTPS.
     Always,
     /// Never: for plain HTTP, such as development by IP address.
     Never,
@@ -66,25 +67,33 @@ pub enum Secure {
     FromRequest,
 }
 
-/// The cookie a browser's session is kept in: its name, the attributes it
-/// is set with, and which requests it counts on.
+/// The cookie that keeps the session of a browser: its name, its
+/// attributes, and which requests it counts on.
 ///
-/// By default a cookie counts only on a request that names its client in
-/// a header ([`CLIENT_HEADER`](SessionCookie::CLIENT_HEADER), `X-Client`),
-/// and that name picks the cookie: `session_web` for `X-Client: web`, so
-/// each app in one browser keeps its own session. A page on another site
-/// cannot send that header without the server's consent (a CORS preflight
-/// it grants), so a request such a page forges never carries a session,
-/// as long as the server grants no such consent: see the
-/// [crate guide](crate#cookies-and-cross-site-requests).
+/// By default, a cookie counts only on a request that names its client in
+/// a header ([`CLIENT_HEADER`](SessionCookie::CLIENT_HEADER), `X-Client`).
+/// That name picks the cookie: `session_web` for `X-Client: web`. Thus
+/// each app in one browser keeps its own session.
+///
+/// A page on another site cannot send that header unless the server
+/// consents (a CORS preflight that it grants). Thus a request that such a
+/// page forges never carries a session, as long as the server grants no
+/// such consent. See the [crate
+/// guide](crate#cookies-and-cross-site-requests).
+///
 /// [`without_client_header`](SessionCookie::without_client_header) makes
-/// it one cookie that counts on every request, for a server that relies
-/// on [`CrossSiteGuard`](super::CrossSiteGuard) alone.
+/// it one cookie that counts on every request. Use it for a server that
+/// relies on [`CrossSiteGuard`](super::CrossSiteGuard) alone.
 ///
-/// The cookie is `HttpOnly`, so no script reads it; `SameSite=Lax` by
-/// default; `Path=/` by default; `Secure` when the request came over HTTPS
-/// by default; kept 400 days (the server's
-/// [`SessionPolicy`](crate::SessionPolicy) decides when the session ends).
+/// The cookie has these attributes:
+///
+/// - `HttpOnly`, so no script reads it
+/// - `SameSite=Lax` by default
+/// - `Path=/` by default
+/// - `Secure` when the request came over HTTPS, by default
+/// - a `Max-Age` of 400 days by default (the server's
+///   [`SessionPolicy`](crate::SessionPolicy) decides when the session
+///   ends)
 ///
 /// ```
 /// use axum::http::{HeaderMap, HeaderValue, header::COOKIE};
@@ -116,7 +125,7 @@ pub struct SessionCookie {
 }
 
 impl SessionCookie {
-    /// The header a client names itself in by default: `x-client`.
+    /// The header in which a client names itself by default: `x-client`.
     ///
     /// ```
     /// use sokkel_accounts::axum::SessionCookie;
@@ -125,9 +134,9 @@ impl SessionCookie {
     /// ```
     pub const CLIENT_HEADER: &'static str = "x-client";
 
-    /// A session cookie named `name` (each client's is `name_<client>`),
-    /// with the defaults above. A name is letters, digits, `_` and `-`;
-    /// with any other, no cookie is read or set.
+    /// A session cookie named `name`, with the defaults above. The cookie
+    /// of each client is `name_<client>`. A name has letters, digits, `_`
+    /// and `-`. With any other character, no cookie is read or set.
     ///
     /// ```
     /// use axum::http::HeaderMap;
@@ -150,7 +159,7 @@ impl SessionCookie {
         }
     }
 
-    /// The header a client names itself in, instead of `X-Client`.
+    /// The header in which a client names itself, instead of `X-Client`.
     ///
     /// ```
     /// use axum::http::{HeaderMap, HeaderName};
@@ -166,8 +175,8 @@ impl SessionCookie {
         self
     }
 
-    /// One cookie, `name`, counting on every request: no header picks it.
-    /// A forged request from another site then carries the session, so
+    /// One cookie, `name`, that counts on every request. No header picks
+    /// it. A forged request from another site then carries the session, so
     /// guard the routes with [`CrossSiteGuard`](super::CrossSiteGuard).
     ///
     /// ```
@@ -184,8 +193,8 @@ impl SessionCookie {
         self
     }
 
-    /// The only client names that count; any well-formed name (letters,
-    /// digits, `_` and `-`, at most 32) by default.
+    /// The only client names that count. By default, any well-formed name
+    /// counts (letters, digits, `_` and `-`, at most 32).
     ///
     /// ```
     /// use axum::http::HeaderMap;
@@ -205,9 +214,9 @@ impl SessionCookie {
         self
     }
 
-    /// The paths the browser sends the cookie to: `/` by default. An API
-    /// under `/api` keeps it there, away from every other path of its
-    /// host.
+    /// The paths that the browser sends the cookie to: `/` by default. For
+    /// an API under `/api`, set that path. The browser then does not send
+    /// the cookie to other paths of the host.
     ///
     /// ```
     /// use sokkel_accounts::axum::SessionCookie;
@@ -221,7 +230,7 @@ impl SessionCookie {
         self
     }
 
-    /// When the browser sends it with a request another site started:
+    /// When the browser sends it with a request that another site started:
     /// [`SameSite::Lax`] by default.
     ///
     /// ```
@@ -251,9 +260,8 @@ impl SessionCookie {
     }
 
     /// How long the browser keeps it (`Max-Age`, in whole seconds): 400
-    /// days by default. The session may end sooner, by the server's
-    /// policy or by signing out, and a cookie for an ended session is
-    /// answered `401`.
+    /// days by default. The session can end sooner, by the server's policy
+    /// or by sign-out. A cookie for an ended session is answered `401`.
     ///
     /// ```
     /// use std::time::Duration;
@@ -268,8 +276,8 @@ impl SessionCookie {
         self
     }
 
-    /// The client a request names in the client header, if it names one
-    /// that counts; none without a client header.
+    /// The client that a request names in the client header, if that
+    /// client counts. None without a client header.
     ///
     /// ```
     /// use axum::http::HeaderMap;
@@ -289,9 +297,9 @@ impl SessionCookie {
         self.counts(client).then_some(client)
     }
 
-    /// The name of the cookie a request's session is in: the named
-    /// client's, or the one cookie without a client header. None for a
-    /// request that names no client that counts.
+    /// The name of the cookie that has the session of a request. It is the
+    /// cookie of the named client, or the one cookie without a client
+    /// header. None for a request that names no client that counts.
     ///
     /// ```
     /// use axum::http::HeaderMap;
@@ -310,9 +318,9 @@ impl SessionCookie {
         }
     }
 
-    /// The session token in a request's cookie: the cookie
-    /// [`cookie_name`](SessionCookie::cookie_name) names, when it is
-    /// there and not empty.
+    /// The session token in the cookie of a request. The cookie is the one
+    /// that [`cookie_name`](SessionCookie::cookie_name) names. None when
+    /// it is not there or is empty.
     ///
     /// ```
     /// use axum::http::{HeaderMap, HeaderValue, header::COOKIE};
@@ -328,16 +336,17 @@ impl SessionCookie {
         cookie_token(headers, &self.cookie_name(headers)?)
     }
 
-    /// The session token in a WebSocket handshake's cookie, taken only
-    /// when the handshake's `Origin` names its `Host` ([`same_origin`]):
-    /// a page on another host, a sibling under the same domain included,
-    /// cannot open a socket with the session. A browser sets no header of
-    /// a page's choosing on a handshake, so the client is named some other
-    /// way, such as in the query (`client`); without a client header it is
-    /// ignored.
+    /// The session token in the cookie of a WebSocket handshake. It is
+    /// taken only when the handshake's `Origin` names its `Host`
+    /// ([`same_origin`]). Thus a page on another host cannot open a socket
+    /// with the session. This includes a sibling under the same domain.
     ///
-    /// A proxy in front must pass `Host` on as the browser sent it, or
-    /// every handshake is refused its cookie.
+    /// A page cannot make a browser set a header on a handshake. Thus the
+    /// client is named some other way, such as in the query (`client`).
+    /// Without a client header, `client` is ignored.
+    ///
+    /// A proxy in front must pass `Host` on as the browser sent it. If it
+    /// does not, no handshake gets its cookie.
     ///
     /// ```
     /// use axum::http::{HeaderMap, HeaderValue, header::{COOKIE, HOST, ORIGIN}};
@@ -369,11 +378,11 @@ impl SessionCookie {
         cookie_token(headers, &name)
     }
 
-    /// A new session handed to the client: for a request whose cookie is
+    /// Hands a new session to the client. If the cookie of the request is
     /// known (it names a client, or there is no client header), the token
-    /// goes into the cookie and none is left for the answer; for any other
-    /// (a script, an app keeping its own token), the token stays for the
-    /// answer and no cookie is set.
+    /// goes into the cookie. None is then left for the answer. For any
+    /// other request (a script, an app that keeps its own token), the
+    /// token stays for the answer and no cookie is set.
     ///
     /// ```
     /// use axum::http::{HeaderMap, HeaderValue};
@@ -404,9 +413,9 @@ impl SessionCookie {
         }
     }
 
-    /// The `Set-Cookie` that keeps `token` in the request's cookie; none
-    /// for a request whose cookie is not known. As a part of an axum
-    /// answer it adds the header, or nothing.
+    /// The `Set-Cookie` that keeps `token` in the cookie of the request.
+    /// None for a request whose cookie is not known. As a part of an axum
+    /// answer, it adds the header, or nothing.
     ///
     /// ```
     /// use axum::http::{HeaderMap, HeaderValue, header::ORIGIN};
@@ -424,8 +433,8 @@ impl SessionCookie {
         self.header(headers, token, self.max_age.as_secs())
     }
 
-    /// The `Set-Cookie` that ends the request's cookie, for signing out
-    /// (which ends the session too); none for a request whose cookie is
+    /// The `Set-Cookie` that ends the cookie of the request, for sign-out
+    /// (which also ends the session). None for a request whose cookie is
     /// not known.
     ///
     /// ```
@@ -483,9 +492,9 @@ impl SessionCookie {
     }
 }
 
-/// A `Set-Cookie` header to send, or none: from
+/// A `Set-Cookie` header to send, or none. It comes from
 /// [`SessionCookie::set`], [`clear`](SessionCookie::clear) or
-/// [`hand_over`](SessionCookie::hand_over). As a part of an axum answer
+/// [`hand_over`](SessionCookie::hand_over). As a part of an axum answer,
 /// it appends the header, or adds nothing.
 ///
 /// ```

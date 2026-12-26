@@ -59,14 +59,14 @@ pub struct JobInfo {
     pub max_attempts: i32,
 }
 
-/// What a worker did with a job, for metrics: see [`Worker::on_event`].
+/// What a worker did with a job, for metrics. See [`Worker::on_event`].
 ///
-/// Each job's events are also logged with `tracing`, inside a `job` span
-/// with the job's `id`, `kind`, `queue` and `attempt`.
+/// The events of each job are also logged with `tracing`, inside a `job`
+/// span with the job's `id`, `kind`, `queue` and `attempt`.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Event<'a> {
-    /// The worker claimed the job and is starting its handler.
+    /// The worker claimed the job and starts its handler.
     Started {
         /// The job.
         job: &'a JobInfo,
@@ -89,7 +89,7 @@ pub enum Event<'a> {
         /// How long until the next attempt.
         delay: Duration,
     },
-    /// The handler failed on the last attempt, or gave up: the job is
+    /// The handler failed on the last attempt, or gave up. The job is
     /// failed.
     Failed {
         /// The job.
@@ -99,14 +99,14 @@ pub enum Event<'a> {
         /// What went wrong.
         error: &'a str,
     },
-    /// The job stopped being this worker's while it ran: it was
-    /// cancelled, or its lease ran out. Its outcome is not recorded.
+    /// The job stopped being this worker's while it ran: it was cancelled,
+    /// or its lease ran out. Its outcome is not recorded.
     LeaseLost {
         /// The job.
         job: &'a JobInfo,
     },
-    /// The worker shut down before the job finished, aborted it and put
-    /// it back in its queue.
+    /// The worker shut down before the job finished. It aborted the job
+    /// and put it back in its queue.
     Released {
         /// The job.
         job: &'a JobInfo,
@@ -127,12 +127,12 @@ impl Event<'_> {
     }
 }
 
-/// Runs jobs: claims them from its queues, calls their handlers with the
-/// shared state, retries failures, keeps the leases of long jobs, and
+/// Runs jobs. It claims them from its queues, calls their handlers with
+/// the shared state, retries failures, keeps the leases of long jobs, and
 /// enqueues recurring jobs.
 ///
-/// Build it with the pool and the state, register the kinds it runs, then
-/// [`run`](Worker::run) it until a shutdown signal, or
+/// Build it with the pool and the state, and register the kinds that it
+/// runs. Then [`run`](Worker::run) it until a shutdown signal, or
 /// [`start`](Worker::start) it and keep the [`RunningWorker`]. Any number
 /// of workers, in one process or many, can share the tables.
 ///
@@ -208,8 +208,8 @@ impl<S> fmt::Debug for Worker<S> {
 }
 
 impl<S> Worker<S> {
-    /// How many jobs of a queue run at once when [`queue`](Worker::queue)
-    /// does not say.
+    /// How many jobs of a queue run at the same time when
+    /// [`queue`](Worker::queue) does not say.
     pub const DEFAULT_CONCURRENCY: usize = 4;
 
     /// The queues served and how many of each run at once.
@@ -225,7 +225,7 @@ impl<S> Worker<S> {
 }
 
 impl<S: Clone + Send + Sync + 'static> Worker<S> {
-    /// A worker on `pool`, giving `state` to every handler. It runs
+    /// A worker on `pool`, which gives `state` to every handler. It runs
     /// nothing until kinds are [registered](Worker::register).
     pub fn new(pool: PgPool, state: S) -> Self {
         let suffix = Uuid::now_v7().simple().to_string();
@@ -270,26 +270,27 @@ impl<S: Clone + Send + Sync + 'static> Worker<S> {
         self
     }
 
-    /// Serve this queue, running at most `concurrency` of its jobs at once
-    /// (at least one). Jobs in it of kinds this worker has not registered
-    /// are left for a worker that has.
+    /// Serve this queue, and run at most `concurrency` of its jobs at the
+    /// same time (at least one). Some jobs in it can be of kinds that this
+    /// worker has not registered. They are left for a worker that has.
     pub fn queue(mut self, name: impl Into<String>, concurrency: usize) -> Self {
         self.queues.insert(name.into(), concurrency.max(1));
         self
     }
 
-    /// Enqueue `job` on a schedule, under a name unique among the
-    /// database's schedules.
+    /// Enqueue `job` on a schedule, under a name that is unique among the
+    /// schedules of the database.
     ///
-    /// The schedule is written to the database when the worker starts,
-    /// replacing any of the same name; if its timing changed, its next run
-    /// is worked out again. From then on any running worker enqueues its
-    /// runs, whether or not it declared it: each run is enqueued once,
-    /// however many workers run, and runs missed while none was up
-    /// collapse into one. A run is enqueued even if the previous one is
-    /// still going.
+    /// The worker writes the schedule to the database when it starts, and
+    /// replaces any schedule of the same name. If its timing changed, its
+    /// next run is computed again. From then on, any running worker
+    /// enqueues its runs, whether or not it declared the schedule. Each
+    /// run is enqueued once, however many workers run. Runs missed while
+    /// no worker was up become one run.
     ///
-    /// Removing the call does not remove the schedule; see
+    /// A run is enqueued even if the previous one still runs.
+    ///
+    /// If you remove the call, the schedule stays. See
     /// [`admin::unschedule`](crate::admin::unschedule).
     // By value, as `enqueue` takes a job: the job is what is scheduled.
     #[allow(clippy::needless_pass_by_value)]
@@ -315,45 +316,47 @@ impl<S: Clone + Send + Sync + 'static> Worker<S> {
         self
     }
 
-    /// The worker's name, kept on the jobs it runs (`locked_by`). Defaults
-    /// to `worker-<pid>-<random>`; a name must be unique among running
-    /// workers.
+    /// The worker's name, kept on the jobs that it runs (`locked_by`). The
+    /// default is `worker-<pid>-<random>`. A name must be unique among
+    /// running workers.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
     }
 
-    /// How long a claimed job is the worker's without word from it
-    /// (default 30 seconds). The worker renews the lease every third of
-    /// it while the handler runs; a job whose lease runs out (its worker
-    /// died) is queued again. Shorter finds dead workers sooner, and costs
-    /// more renewals.
+    /// How long a claimed job stays the worker's without a renewal
+    /// (default 30 seconds). The worker renews the lease every third of it
+    /// while the handler runs. A job whose lease runs out (its worker
+    /// died) is queued again. A shorter lease finds dead workers sooner,
+    /// and costs more renewals.
     pub fn lease(mut self, lease: Duration) -> Self {
         self.lease = lease.max(Duration::from_millis(30));
         self
     }
 
-    /// How often an idle worker looks for due jobs without being woken
-    /// (default 5 seconds), and how often it enqueues recurring jobs and
-    /// takes back expired leases. `NOTIFY` wakes it at once for new jobs,
-    /// and it sleeps until a job scheduled for later is due, so this is
-    /// the fallback for a lost notification.
+    /// How often an idle worker looks for due jobs when nothing wakes it
+    /// (default 5 seconds). It is also how often it enqueues recurring
+    /// jobs and takes back expired leases.
+    ///
+    /// `NOTIFY` wakes the worker at once for new jobs, and it sleeps until
+    /// a scheduled job is due. Thus this interval is only for a lost
+    /// notification.
     pub fn poll_interval(mut self, interval: Duration) -> Self {
         self.poll_interval = interval.max(Duration::from_millis(10));
         self
     }
 
-    /// How long [`RunningWorker::shutdown`] waits for running jobs before
-    /// aborting them and putting them back in their queues (default 30
-    /// seconds).
+    /// How long [`RunningWorker::shutdown`] waits for running jobs
+    /// (default 30 seconds). After that, it aborts them and puts them back
+    /// in their queues.
     pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
         self.shutdown_timeout = timeout;
         self
     }
 
-    /// Call `hook` for every [`Event`]: count jobs started, succeeded,
-    /// retried and failed, time them. It runs on the worker's tasks, so
-    /// it should be quick.
+    /// Call `hook` for every [`Event`]. Use it to count the jobs that
+    /// start, succeed, retry and fail, and to time them. It runs on the
+    /// worker's tasks, so it must be quick.
     ///
     /// ```
     /// use sokkel_jobs::{Event, Worker};
@@ -409,10 +412,11 @@ impl<S: Clone + Send + Sync + 'static> Worker<S> {
         Ok(())
     }
 
-    /// Start the worker in the background: write its schedules, listen
-    /// for new jobs, and run its queues. Fails when the database cannot
-    /// be reached or a scheduled job does not serialize; once started, a
-    /// database error is logged and retried, never fatal.
+    /// Start the worker in the background. It writes its schedules,
+    /// listens for new jobs, and runs its queues. The start fails when the
+    /// database cannot be reached or a scheduled job does not serialize.
+    /// After the start, a database error is logged and retried, and never
+    /// stops the worker.
     pub async fn start(self) -> Result<RunningWorker, Error> {
         self.declare_schedules().await?;
         let shared = self.shared();
@@ -454,7 +458,7 @@ impl<S: Clone + Send + Sync + 'static> Worker<S> {
     /// Start, run until `signal` resolves, then shut down gracefully.
     ///
     /// A container and a service manager stop a program with SIGTERM, and
-    /// a terminal with Ctrl-C. Make the signal resolve at both:
+    /// a terminal stops it with Ctrl-C. Make the signal resolve for both:
     ///
     /// ```no_run
     /// # async fn run(pool: sqlx::PgPool) -> Result<(), sokkel_jobs::Error> {
@@ -487,12 +491,12 @@ impl<S: Clone + Send + Sync + 'static> Worker<S> {
         running.shutdown().await
     }
 
-    /// Run every job that is due now, and every job those enqueue, until
-    /// none is due; return how many ran. Recurring jobs that are due are
-    /// enqueued first, and expired leases taken back.
+    /// Run every job that is due now, and every job that those enqueue,
+    /// until none is due. Return how many ran. First, it enqueues
+    /// recurring jobs that are due and takes back expired leases.
     ///
-    /// For tests and one-off scripts: nothing runs in the background, and
-    /// a job retried for later is left queued.
+    /// It is for tests and one-off scripts. Nothing runs in the
+    /// background, and a job retried for later stays queued.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -553,9 +557,9 @@ impl<S: Clone + Send + Sync + 'static> Worker<S> {
     }
 }
 
-/// A started worker. [`shutdown`](RunningWorker::shutdown) it to stop
-/// gracefully; dropping it stops claiming but leaves running jobs to
-/// finish on their own.
+/// A started worker. To stop it gracefully, call
+/// [`shutdown`](RunningWorker::shutdown). If you drop it, it stops the
+/// claims, but running jobs continue and finish by themselves.
 pub struct RunningWorker {
     shared: Arc<dyn Stoppable>,
     tasks: Vec<JoinHandle<()>>,
@@ -576,10 +580,13 @@ impl RunningWorker {
         self.shared.name()
     }
 
-    /// Stop gracefully: claim nothing more, tell running handlers to stop
-    /// ([`JobContext::is_stopping`]), wait for them up to the shutdown
-    /// timeout, then abort the rest and put them back in their queues
-    /// with the attempt not counted.
+    /// Stop gracefully:
+    ///
+    /// 1. Claim nothing more.
+    /// 2. Tell running handlers to stop ([`JobContext::is_stopping`]).
+    /// 3. Wait for them up to the shutdown timeout.
+    /// 4. Abort the rest and put them back in their queues. That attempt
+    ///    does not count.
     pub async fn shutdown(mut self) -> Result<(), Error> {
         let deadline = Instant::now() + self.shutdown_timeout;
         self.shared.signal_stop();

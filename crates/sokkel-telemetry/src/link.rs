@@ -2,15 +2,17 @@
 
 use tracing::Span;
 
-/// Link `span` to the span running now, and give it back.
+/// Link `span` to the span that is current now, and give it back.
 ///
-/// Work a request starts but does not wait for (a fetch that takes
-/// minutes, a search that outlives the request) should not be a child of
-/// the request's span: the request's trace would stay open as long as the
-/// work runs. Give the work a span of its own with `parent: None`, so it
-/// starts a trace of its own, and link it to the request's with this: a
-/// backend shows the link both ways, and the request's trace ends when the
-/// request does.
+/// A request can start work that it does not wait for, such as a fetch
+/// that takes minutes. Do not make such work a child of the request's
+/// span. If you do, the request's trace stays open as long as the work
+/// runs.
+///
+/// Give the work a span of its own with `parent: None`, so that it starts
+/// a trace of its own. Then link it to the request's span with this
+/// function. A backend shows the link in both directions, and the
+/// request's trace ends when the request does.
 ///
 /// ```
 /// use tracing::info_span;
@@ -27,10 +29,11 @@ pub fn link_to_current(span: Span) -> Span {
     span
 }
 
-/// Run `future` on the Tokio runtime in `span`, linked to the span running
-/// now: [`link_to_current`] and `tokio::spawn` in one.
+/// Run `future` on the Tokio runtime in `span`, linked to the span that is
+/// current now. It is [`link_to_current`] and `tokio::spawn` in one.
 ///
-/// Make `span` with `parent: None`, so the work starts a trace of its own.
+/// Make `span` with `parent: None`, so that the work starts a trace of its
+/// own.
 ///
 /// ```
 /// use tracing::info_span;

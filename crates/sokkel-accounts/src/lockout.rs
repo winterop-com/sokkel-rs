@@ -27,8 +27,8 @@ pub struct LockoutPolicy {
 }
 
 impl LockoutPolicy {
-    /// `max_failures` failures within `window` lock a key. At least one
-    /// failure is needed; zero counts as one.
+    /// `max_failures` failures within `window` lock a key. The minimum is
+    /// one failure: zero counts as one.
     ///
     /// ```
     /// use std::time::Duration;
@@ -71,12 +71,14 @@ impl Default for LockoutPolicy {
 
 /// Failures counted per key, in memory, under a [`LockoutPolicy`].
 ///
-/// A key is locked while it has [`max_failures`](LockoutPolicy::max_failures)
-/// failures within the last [`window`](LockoutPolicy::window), and unlocks
-/// when the oldest of them is a window old; a success
-/// [clears](Lockout::clear) it. The caller picks the key: for signing in,
-/// the [normalized](crate::Email::normalize) email, so guessing one
-/// account's password from many addresses is stopped as well as from one.
+/// A key is locked while it has
+/// [`max_failures`](LockoutPolicy::max_failures) failures within the last
+/// [`window`](LockoutPolicy::window). It unlocks when the oldest of them
+/// is a window old. A success [clears](Lockout::clear) it.
+///
+/// The caller picks the key. For a sign-in, use the
+/// [normalized](crate::Email::normalize) email. This stops guesses at the
+/// password of one account from many addresses, and also from one.
 ///
 /// Call [`attempt`](Lockout::attempt) before the work that checks a
 /// try, such as the hash of a password. It checks the key and counts the
@@ -87,8 +89,8 @@ impl Default for LockoutPolicy {
 /// [`record_failure`](Lockout::record_failure) are two steps. Use them
 /// only where one caller at a time tries a key.
 ///
-/// Shared between threads (`&self` everywhere); put it in an `Arc`, or in
-/// the state the server shares.
+/// Threads can share it (`&self` everywhere). Put it in an `Arc`, or in
+/// the state that the server shares.
 ///
 /// Each key takes a bounded amount of memory. The lockout keeps the last
 /// `max_failures` times of a key. It keeps the SHA-256 of a key that is
@@ -96,9 +98,9 @@ impl Default for LockoutPolicy {
 /// drops the keys whose failures have all expired. It does that one time
 /// in each window, and also when the number of keys doubles.
 ///
-/// Counts live in one process: with several instances of a server, each
-/// counts its own, so a guesser spread across them gets that many more
-/// tries. Counts do not survive a restart.
+/// Counts are in one process. With several instances of a server, each
+/// counts its own. Thus a person who guesses across them gets that many
+/// more tries. Counts do not survive a restart.
 ///
 /// ```
 /// use sokkel_accounts::Lockout;

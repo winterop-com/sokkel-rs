@@ -5,10 +5,10 @@
  * @module
  */
 
-/** The media type a problem is sent as. */
+/** The media type that a problem is sent as. */
 export const PROBLEM_CONTENT_TYPE = 'application/problem+json'
 
-/** The code given to a failure whose answer was not a problem, such as a proxy's error page. */
+/** The code for a failure whose answer was not a problem, such as a proxy's error page. */
 export const UNKNOWN_CODE = 'unknown'
 
 /** What is wrong with one field of a request, in a problem's `errors`. */
@@ -22,8 +22,8 @@ export interface FieldError {
 }
 
 /**
- * An error the server answered with. `Code` is the app's union of the codes its API documents; it
- * is `string` when the app does not name them.
+ * An error that the server answered with. `Code` is the app's union of the codes that its API
+ * documents. It is `string` when the app does not name them.
  *
  * @example
  * ```ts
@@ -32,7 +32,10 @@ export interface FieldError {
  * ```
  */
 export interface Problem<Code extends string = string> {
-    /** A URI naming the kind of problem; `about:blank` when the status and `code` say it all. */
+    /**
+     * A URI that names the kind of problem. It is `about:blank` when the status and `code` say
+     * everything.
+     */
     type: string
     /** A short summary of the kind of problem. */
     title: string
@@ -40,9 +43,9 @@ export interface Problem<Code extends string = string> {
     status: number
     /** What went wrong, in words for people. Show it; do not parse it. */
     detail: string
-    /** Stable and machine-readable, such as `not_found`: what a client branches on. */
+    /** Stable and machine-readable, such as `not_found`. A client branches on it. */
     code: Code
-    /** A URI naming this occurrence of the problem. */
+    /** A URI that names this occurrence of the problem. */
     instance?: string
     /** What is wrong with each field of the request, when the problem is in fields. */
     errors?: FieldError[]
@@ -55,8 +58,9 @@ function isFieldError(value: unknown): value is FieldError {
 }
 
 /**
- * Whether `value` has a problem's shape: `type`, `title`, `status`, `detail` and `code`, and, when
- * present, `instance` and well-formed `errors`. It does not check that the code is one the app knows.
+ * Whether `value` has a problem's shape. It must have `type`, `title`, `status`, `detail` and
+ * `code`. If it has `instance` and `errors`, they must be well-formed. This does not check that the
+ * app knows the code.
  *
  * @example
  * ```ts
@@ -79,8 +83,8 @@ export function isProblem(value: unknown): value is Problem {
 }
 
 /**
- * The problem a response carries, or null when it succeeded or its body is not a problem. The body is
- * read from a clone, so the response can still be read after.
+ * The problem in a response, or null when the response succeeded or its body is not a problem. The
+ * body is read from a clone, so you can still read the response after that.
  *
  * @example
  * ```ts
@@ -102,8 +106,8 @@ export async function problemOf<Code extends string = string>(response: Response
 }
 
 /**
- * The problem for a failed answer whose body was not one: code {@link UNKNOWN_CODE}, the status's
- * text as its title, and a detail naming the status.
+ * The problem for a failed answer whose body was not one. It has the code {@link UNKNOWN_CODE}, the
+ * status's text as its title, and a detail that names the status.
  *
  * @example
  * ```ts
@@ -115,9 +119,10 @@ export function unknownProblem(status: number, statusText = ''): Problem<typeof 
 }
 
 /**
- * A problem as an `Error`, for a `throw` a query layer can catch: `instanceof ProblemError`, then
- * `code` to branch on and `message` to show. The message is the problem's `detail` unless another is
- * given, such as the code's words in the reader's language ({@link problemWords}).
+ * A problem as an `Error`, for a `throw` that a query layer can catch. Check
+ * `instanceof ProblemError`, then branch on `code` and show `message`. The message is the problem's
+ * `detail`, unless another is given. Another can be the code's words in the reader's language
+ * ({@link problemWords}).
  *
  * @example
  * ```ts
@@ -156,9 +161,10 @@ export class ProblemError<Code extends string = string> extends Error {
 }
 
 /**
- * A function that gives a problem's words in `language`: the code's own words from `table` when it
- * has them, or else the server's `detail`, which can name a field or a count. A language missing from
- * the table, such as the one the server writes in, always shows the detail.
+ * A function that gives a problem's words in `language`. They are the code's own words from `table`
+ * when it has them. If not, they are the server's `detail`, which can name a field or a count. A
+ * language that is not in the table, such as the one that the server writes in, always shows the
+ * detail.
  *
  * @example
  * ```ts

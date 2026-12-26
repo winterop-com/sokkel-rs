@@ -12,8 +12,8 @@ use crate::value::Value;
 #[cfg(any(feature = "toml", feature = "yaml"))]
 use crate::value::{Map, Origin, ValueKind};
 
-/// A config file format, chosen by the file's extension. Both formats give
-/// every value its file and line, for errors and the listing.
+/// A config file format, chosen by the extension of the file. Both formats
+/// give every value its file and line, for errors and the listing.
 ///
 /// ```
 /// use sokkel_settings::Format;
@@ -22,8 +22,8 @@ use crate::value::{Map, Origin, ValueKind};
 /// assert_eq!(Format::Yaml.to_string(), "YAML");
 /// ```
 ///
-/// A file whose format's feature is off is refused with a message that
-/// names the feature, rather than read as something else.
+/// A file is refused if the feature of its format is off. The message
+/// names the feature. The file is not read as another format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Format {
@@ -34,7 +34,7 @@ pub enum Format {
 }
 
 impl Format {
-    /// The format a path's extension names, if any.
+    /// The format that the extension of a path names, if any.
     ///
     /// ```
     /// use sokkel_settings::Format;

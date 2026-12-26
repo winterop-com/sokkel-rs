@@ -5,8 +5,8 @@ use std::sync::LazyLock;
 use sqlx::SqlSafeStr;
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 
-/// The table that records which of this crate's migrations ran, apart
-/// from the application's own `_sqlx_migrations`.
+/// The table that records which of this crate's migrations ran. The
+/// application's own `_sqlx_migrations` is a different table.
 ///
 /// ```
 /// assert_eq!(sokkel_accounts::postgres::MIGRATIONS_TABLE, "_sokkel_accounts_migrations");
@@ -23,10 +23,10 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[(
 )];
 
 /// The tables (`sokkel_accounts`, `sokkel_account_sessions`,
-/// `sokkel_accounts_claim`) as a sqlx [`Migrator`], recording what ran in
-/// its own table ([`MIGRATIONS_TABLE`]) so its versions never collide with
-/// the application's. Run it beside the application's own, in either
-/// order:
+/// `sokkel_accounts_claim`) as a sqlx [`Migrator`]. It records what ran in
+/// its own table ([`MIGRATIONS_TABLE`]), so its versions never collide
+/// with the application's. Run it beside the application's own migrations,
+/// in either order:
 ///
 /// ```no_run
 /// # async fn start(pool: sqlx::PgPool) -> Result<(), sqlx::migrate::MigrateError> {
@@ -35,17 +35,17 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[(
 /// # Ok(()) }
 /// ```
 ///
-/// In tests with `#[sqlx::test]`, pass it as the migrator, or run it at the
-/// top of a test that uses the application's:
+/// In tests with `#[sqlx::test]`, pass it as the migrator. If a test uses
+/// the application's migrator, run it at the top of the test:
 ///
 /// ```no_run
 /// #[sqlx::test(migrator = "sokkel_accounts::postgres::MIGRATOR")]
 /// async fn signs_in(pool: sqlx::PgPool) { /* ... */ }
 /// ```
 ///
-/// An application's tables that belong to an account (a profile, an
-/// address book) reference `sokkel_accounts (id)`, so the application's
-/// migrations that make them run after this one.
+/// Some tables of an application belong to an account (a profile, an
+/// address book) and refer to `sokkel_accounts (id)`. The migrations that
+/// make such tables must run after this one.
 pub static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| {
     let mut migrator = Migrator::with_migrations(
         MIGRATIONS
