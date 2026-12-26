@@ -9,6 +9,6 @@
         "check": "bun run --filter '*' check"
     },
     "devDependencies": {
-        "oxlint": "1.98.0"
+        "oxlint": "1.99.0"
     }
 }
