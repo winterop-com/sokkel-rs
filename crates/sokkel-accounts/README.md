@@ -115,7 +115,8 @@ async fn start(pool: sqlx::PgPool) -> Result<(), Error> {
 - **The lockout** counts wrong passwords per normalized email. If there are 5
   within 15 minutes (both are parameters), that email is locked, whatever the
   password. The lock ends when the oldest of them is 15 minutes old. A
-  success clears the count.
+  success clears the count. A sign-in counts from its start, so sign-ins that
+  run at the same time cannot pass the limit.
 - **Roles** are the application's: a type that implements `Role` (stable
   names, and which roles imply which). A `RoleSet` holds the roles of an
   account, with `grant`, `revoke` and `allows`. The application's checks

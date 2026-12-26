@@ -9,7 +9,8 @@ its first day. `project/` is the project itself, with placeholders for its name.
 
 - **The server** (`crates/<name>-server`):
   - axum, with every route described by utoipa and registered with `routes!`
-  - the OpenAPI document and its reference at `/api/docs`
+  - the OpenAPI document, and its reference at `/api/docs` (off by default, on in `make server`
+    and `make demo`)
   - Postgres through sqlx, with a first migration
   - accounts from `sokkel-accounts`: sign up, sign in with the lockout, sign out, who is signed in,
     roles, `grant`

@@ -223,6 +223,11 @@
 //! assert!(!lockout.is_locked_at(&key, start + Duration::from_secs(600)));
 //! ```
 //!
+//! Where tries can arrive at the same time, call
+//! [`attempt`](Lockout::attempt) before the work that checks a try. It
+//! checks the key and counts the try in one step, and its [`Attempt`]
+//! takes how the try ended. Signing in does this.
+//!
 //! # Roles
 //!
 //! The application defines its roles as a type implementing [`Role`]: each
@@ -736,7 +741,7 @@ pub mod doc_support;
 #[cfg(any(feature = "postgres", feature = "access-tokens"))]
 pub use account_id::AccountId;
 pub use email::{Email, EmailError};
-pub use lockout::{Lockout, LockoutPolicy};
+pub use lockout::{Attempt, Lockout, LockoutPolicy};
 pub use password::{
     HashError, HashingPolicy, Password, PasswordError, PasswordRules, hash_password, needs_rehash,
     verify_password, verify_password_or_dummy,

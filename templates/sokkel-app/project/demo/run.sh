@@ -17,6 +17,8 @@ export DATABASE_URL="${base%/*}/app_name_demo"
 api_port="${DEMO_API_PORT:-8080}"
 web_port="${DEMO_WEB_PORT:-5173}"
 export APP_NAME_SERVER__LISTEN="127.0.0.1:$api_port"
+# The API reference is off by default (docs/development.md). The demo turns it on.
+export APP_NAME_SERVER__API_REFERENCE=true
 # Where the web app's dev server hands /api: the demo's server.
 export APP_NAME_API="http://127.0.0.1:$api_port"
 export APP_NAME_WEB_PORT="$web_port"

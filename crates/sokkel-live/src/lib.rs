@@ -312,6 +312,13 @@
 //! A [`socket::Refusal`] or a [`socket::Reply`] can close with any other
 //! code; 4000 to 4999 are the application's.
 //!
+//! A message from a client can have 64 KiB at most
+//! ([`max_message`](socket::Socket::max_message)). The server does not
+//! keep a larger message in memory: the connection ends, with no close
+//! code. [`upgrade`](socket::Socket::upgrade) sets the limit. A handler
+//! that calls [`serve`](socket::Socket::serve) sets the limits on its
+//! `WebSocketUpgrade`.
+//!
 //! # More than one server
 //!
 //! A hub lives in one process: a message published on one server reaches

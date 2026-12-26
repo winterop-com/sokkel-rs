@@ -7,7 +7,7 @@
 //! the answer and sends it as `Authorization: Bearer`, which comes first
 //! when both are sent.
 
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use sokkel_accounts::RoleSet;
@@ -23,6 +23,10 @@ use super::extract::Json;
 use crate::access::Access;
 use crate::state::AppState;
 
+/// The most bytes the body of a request to these routes can have. An
+/// email, a password and a label need far less.
+const BODY_MAX: usize = 16 * 1024;
+
 /// The account routes.
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -30,6 +34,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(sign_in))
         .routes(routes!(sign_out))
         .routes(routes!(me))
+        .layer(DefaultBodyLimit::max(BODY_MAX))
 }
 
 /// An email and a password, to sign up or in with.

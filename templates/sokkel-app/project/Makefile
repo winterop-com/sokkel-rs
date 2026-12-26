@@ -19,7 +19,9 @@ db-stop: ## Stop Postgres, keeping its data
 migrate: db ## Make the database if it is not there and apply the migrations
 	cargo run -q -p app-name-server --bin app-name -- migrate
 
+# The API reference is off by default (docs/development.md). This target turns it on.
 .PHONY: server
+server: export APP_NAME_SERVER__API_REFERENCE ?= true
 server: db ## Run the server on 127.0.0.1:8080 (API reference at /api/docs)
 	cargo run -p app-name-server --bin app-name -- serve
 

@@ -508,12 +508,17 @@ pub struct Socket<F: Feed> {
     ping_every: Option<Duration>,
     recheck_every: Option<Duration>,
     behind: Behind,
+    max_message: usize,
 }
+
+/// The default of [`Socket::max_message`]: 64 KiB.
+const MAX_MESSAGE: usize = 64 * 1024;
 
 impl<F: Feed> Socket<F> {
     /// A connection to `feed`, receiving from `hub`, with the defaults: 10
     /// seconds for the hello and for each write, a ping every 30 seconds,
     /// and a client that falls behind closed. The caller is not rechecked.
+    /// A message from the client can have 64 KiB at most.
     ///
     /// ```
     /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
@@ -536,6 +541,7 @@ impl<F: Feed> Socket<F> {
             ping_every: Some(Duration::from_secs(30)),
             recheck_every: None,
             behind: Behind::Close,
+            max_message: MAX_MESSAGE,
         }
     }
 
@@ -640,8 +646,33 @@ impl<F: Feed> Socket<F> {
         self
     }
 
+    /// The largest message that the client can send, in bytes. The
+    /// default is 64 KiB. The same number limits each frame of a message.
+    ///
+    /// [`upgrade`](Socket::upgrade) sets the limit on the connection. The
+    /// server does not keep a larger message in memory: the connection
+    /// ends. The limit does not apply to what the server sends.
+    ///
+    /// ```
+    /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
+    /// # struct Quiet;
+    /// # impl Feed for Quiet {
+    /// #     type Topic = u8; type Message = u8; type Caller = ();
+    /// #     async fn authenticate(&self, _: Option<&str>) -> Result<(), Refusal<u8>> { Ok(()) }
+    /// #     async fn topics(&self, _: &()) -> Vec<u8> { vec![] }
+    /// #     fn encode(&self, _: Outgoing<'_, u8, u8>) -> Option<String> { None }
+    /// # }
+    /// let socket = Socket::new(Hub::default(), Quiet).max_message(1024 * 1024);
+    /// # let _ = socket;
+    /// ```
+    pub fn max_message(mut self, bytes: usize) -> Self {
+        self.max_message = bytes;
+        self
+    }
+
     /// Answer a WebSocket upgrade request, then [`serve`](Socket::serve)
-    /// the socket. The usual end of an axum handler.
+    /// the socket. The usual end of an axum handler. It sets
+    /// [`max_message`](Socket::max_message) on the connection.
     ///
     /// ```
     /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
@@ -660,14 +691,21 @@ impl<F: Feed> Socket<F> {
     /// }
     /// ```
     pub fn upgrade(self, ws: WebSocketUpgrade) -> Response {
-        ws.on_upgrade(move |socket| async move {
-            self.serve(socket).await;
-        })
+        ws.max_message_size(self.max_message)
+            .max_frame_size(self.max_message)
+            .on_upgrade(move |socket| async move {
+                self.serve(socket).await;
+            })
     }
 
     /// Drive an upgraded socket until it ends, and say why. For a handler
     /// that wants to log or count how connections end; otherwise use
     /// [`upgrade`](Socket::upgrade).
+    ///
+    /// The handler does the upgrade, so [`max_message`](Socket::max_message)
+    /// does not apply. Set the limits of the connection on the
+    /// `WebSocketUpgrade`, as the example shows. Without them, axum allows
+    /// a message of 64 MiB.
     ///
     /// ```
     /// # use sokkel_live::{Hub, Outgoing, socket::{Feed, Refusal, Socket}};
@@ -684,7 +722,8 @@ impl<F: Feed> Socket<F> {
     ///
     /// async fn live(State(hub): State<Hub<u8, u8>>, ws: WebSocketUpgrade) -> Response {
     ///     let socket = Socket::new(hub, Quiet);
-    ///     ws.on_upgrade(|s| async move {
+    ///     let limit = 64 * 1024;
+    ///     ws.max_message_size(limit).max_frame_size(limit).on_upgrade(|s| async move {
     ///         if let Ended::Behind { missed } = socket.serve(s).await {
     ///             eprintln!("a client fell {missed} messages behind");
     ///         }

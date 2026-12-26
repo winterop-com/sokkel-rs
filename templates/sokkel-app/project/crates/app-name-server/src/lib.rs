@@ -155,8 +155,9 @@ pub fn api_doc() -> utoipa::openapi::OpenApi {
     split().1
 }
 
-/// The whole service: the API under `/api`, its reference at `/api/docs`,
-/// and the web app's build at `/` ([`web::apps`]), behind the guard
+/// The whole service: the API under `/api`, its reference at `/api/docs`
+/// when `server.api_reference` is on, and the web app's build at `/`
+/// ([`web::apps`]), behind the guard
 /// against requests another site causes (the web app's session rides on
 /// a cookie, which the browser sends whatever page caused the request).
 pub fn app(state: AppState) -> Router {
@@ -166,9 +167,13 @@ pub fn app(state: AppState) -> Router {
 /// [`app`] serving `apps` as the web app: what tests serve a build of
 /// their own with.
 pub fn app_serving(state: AppState, apps: WebApps) -> Router {
-    let (router, api) = split();
+    let (mut router, api) = split();
+    // The page of the reference loads a script from another host, so the
+    // server serves it only when the settings turn it on.
+    if state.api_reference {
+        router = router.merge(Scalar::with_url("/api/docs", api.clone()));
+    }
     router
-        .merge(Scalar::with_url("/api/docs", api.clone()))
         .route(
             "/api/openapi.json",
             axum::routing::get(move || async move { axum::Json(api) }),

@@ -5,6 +5,10 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use sha2::{Digest, Sha256};
+
+use crate::Email;
+
 /// How many failures lock a key, and for how long they count.
 ///
 /// The default is 5 failures within 15 minutes.
@@ -74,13 +78,23 @@ impl Default for LockoutPolicy {
 /// the [normalized](crate::Email::normalize) email, so guessing one
 /// account's password from many addresses is stopped as well as from one.
 ///
-/// Check before trying, and do not count a failure while locked: the
-/// lock then lifts on time however many guesses keep arriving.
+/// Call [`attempt`](Lockout::attempt) before the work that checks a
+/// try, such as the hash of a password. It checks the key and counts the
+/// try in one step, so tries that arrive at the same time cannot pass the
+/// limit. Then tell the [`Attempt`] how the try ended.
+///
+/// [`is_locked`](Lockout::is_locked) and
+/// [`record_failure`](Lockout::record_failure) are two steps. Use them
+/// only where one caller at a time tries a key.
 ///
 /// Shared between threads (`&self` everywhere); put it in an `Arc`, or in
-/// the state the server shares. Memory is bounded per key (the last
-/// `max_failures` times), and keys whose failures have all expired are
-/// swept as new ones arrive.
+/// the state the server shares.
+///
+/// Each key takes a bounded amount of memory. The lockout keeps the last
+/// `max_failures` times of a key. It keeps the SHA-256 of a key that is
+/// longer than an email address can be. When a count arrives, the lockout
+/// drops the keys whose failures have all expired. It does that one time
+/// in each window, and also when the number of keys doubles.
 ///
 /// Counts live in one process: with several instances of a server, each
 /// counts its own, so a guesser spread across them gets that many more
@@ -90,10 +104,12 @@ impl Default for LockoutPolicy {
 /// use sokkel_accounts::Lockout;
 ///
 /// let lockout = Lockout::default(); // 5 failures in 15 minutes
-/// for _ in 0..5 {
-///     assert!(!lockout.is_locked("ada@example.org"));
-///     lockout.record_failure("ada@example.org");
+/// let mut tries = 0;
+/// while let Ok(attempt) = lockout.attempt("ada@example.org") {
+///     attempt.failed(); // a wrong password
+///     tries += 1;
 /// }
+/// assert_eq!(tries, 5);
 /// assert!(lockout.is_locked("ada@example.org"));
 /// assert!(!lockout.is_locked("grace@example.org"));
 /// assert!(lockout.retry_after("ada@example.org").is_some());
@@ -110,13 +126,157 @@ pub struct Lockout {
 #[derive(Debug, Default)]
 struct State {
     /// Each key's latest failures, oldest first, at most `max_failures`.
-    failures: HashMap<String, VecDeque<Instant>>,
+    failures: HashMap<Kept, VecDeque<Instant>>,
     /// The number of keys at which expired ones are swept next.
     sweep_at: usize,
+    /// When expired keys were last swept.
+    swept: Option<Instant>,
 }
 
-/// The fewest keys kept before sweeping starts.
+/// The fewest keys at which their number starts a sweep.
 const SWEEP_FLOOR: usize = 1024;
+
+/// A key as the lockout keeps it: the text, or the SHA-256 of a text that
+/// is longer than an email address can be. Thus no key is large.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Kept {
+    Text(String),
+    Digest([u8; 32]),
+}
+
+impl Kept {
+    fn of(key: &str) -> Kept {
+        if key.len() <= Email::MAX_LEN {
+            Kept::Text(key.to_owned())
+        } else {
+            Kept::Digest(Sha256::digest(key.as_bytes()).into())
+        }
+    }
+}
+
+impl State {
+    /// How long from `now` until `key` unlocks, or none when it is not
+    /// locked at `now`.
+    fn retry_after(&self, policy: LockoutPolicy, key: &Kept, now: Instant) -> Option<Duration> {
+        let failures = self.failures.get(key)?;
+        if failures.len() < policy.max_failures {
+            return None;
+        }
+        let oldest = *failures.front()?;
+        let unlocks = oldest + policy.window;
+        (unlocks > now).then(|| unlocks - now)
+    }
+
+    /// Count one failure for `key` at `now`, and sweep expired keys when
+    /// a sweep is due.
+    fn count(&mut self, policy: LockoutPolicy, key: Kept, now: Instant) {
+        let failures = self.failures.entry(key).or_default();
+        failures.push_back(now);
+        while failures.len() > policy.max_failures {
+            failures.pop_front();
+        }
+        let a_window_passed = self
+            .swept
+            .is_none_or(|swept| now.saturating_duration_since(swept) >= policy.window);
+        if a_window_passed || self.failures.len() >= self.sweep_at {
+            self.failures
+                .retain(|_, times| times.back().is_some_and(|t| now < *t + policy.window));
+            self.sweep_at = (self.failures.len() * 2).max(SWEEP_FLOOR);
+            self.swept = Some(now);
+        }
+    }
+}
+
+/// One try that a [`Lockout`] counted, from [`Lockout::attempt`].
+///
+/// Tell it how the try ended:
+///
+/// - [`failed`](Attempt::failed) keeps the count.
+/// - [`succeeded`](Attempt::succeeded) clears the key.
+/// - A drop without an answer takes the count back. Thus a try that an
+///   error stopped, such as a database error, is not a failure.
+///
+/// ```
+/// use std::time::Duration;
+/// use sokkel_accounts::{Lockout, LockoutPolicy};
+///
+/// let lockout = Lockout::new(LockoutPolicy::new(1, Duration::from_secs(60)));
+///
+/// // An error stops the try before it has an answer: no count.
+/// let attempt = lockout.attempt("ada@example.org");
+/// assert!(attempt.is_ok());
+/// drop(attempt);
+/// assert!(!lockout.is_locked("ada@example.org"));
+///
+/// // A wrong password: the count stays.
+/// if let Ok(attempt) = lockout.attempt("ada@example.org") {
+///     attempt.failed();
+/// }
+/// assert!(lockout.is_locked("ada@example.org"));
+/// ```
+#[derive(Debug)]
+#[must_use = "a dropped attempt takes its count back: call `failed` or `succeeded`"]
+pub struct Attempt<'a> {
+    lockout: &'a Lockout,
+    key: Kept,
+    at: Instant,
+    /// Whether the try has its answer, so a drop leaves the count.
+    answered: bool,
+}
+
+impl Attempt<'_> {
+    /// The try failed: its count stays until it is a window old.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use sokkel_accounts::{Lockout, LockoutPolicy};
+    ///
+    /// let lockout = Lockout::new(LockoutPolicy::new(1, Duration::from_secs(60)));
+    /// if let Ok(attempt) = lockout.attempt("k") {
+    ///     attempt.failed();
+    /// }
+    /// assert!(lockout.attempt("k").is_err());
+    /// ```
+    pub fn failed(mut self) {
+        self.answered = true;
+    }
+
+    /// The try succeeded: the lockout forgets every count of the key, as
+    /// [`Lockout::clear`] does.
+    ///
+    /// ```
+    /// use sokkel_accounts::Lockout;
+    ///
+    /// let lockout = Lockout::default();
+    /// lockout.record_failure("k");
+    /// if let Ok(attempt) = lockout.attempt("k") {
+    ///     attempt.succeeded();
+    /// }
+    /// assert_eq!(lockout.retry_after("k"), None);
+    /// ```
+    pub fn succeeded(mut self) {
+        self.answered = true;
+        self.lockout.state().failures.remove(&self.key);
+    }
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        if self.answered {
+            return;
+        }
+        let mut state = self.lockout.state();
+        let Some(times) = state.failures.get_mut(&self.key) else {
+            return;
+        };
+        if let Some(index) = times.iter().rposition(|t| *t == self.at) {
+            times.remove(index);
+        }
+        if times.is_empty() {
+            state.failures.remove(&self.key);
+        }
+    }
+}
 
 impl Lockout {
     /// A lockout with no failures yet, under `policy`.
@@ -134,6 +294,7 @@ impl Lockout {
             state: Mutex::new(State {
                 failures: HashMap::new(),
                 sweep_at: SWEEP_FLOOR,
+                swept: None,
             }),
         }
     }
@@ -203,14 +364,62 @@ impl Lockout {
     /// assert_eq!(lockout.retry_after_at("k", t + Duration::from_secs(20)), Some(Duration::from_secs(40)));
     /// ```
     pub fn retry_after_at(&self, key: &str, now: Instant) -> Option<Duration> {
-        let state = self.state();
-        let failures = state.failures.get(key)?;
-        if failures.len() < self.policy.max_failures {
-            return None;
+        self.state().retry_after(self.policy, &Kept::of(key), now)
+    }
+
+    /// Count one try for `key` now, unless the key is locked. The check
+    /// and the count are one step. Of the tries that arrive at the same
+    /// time, only as many as the policy allows get an [`Attempt`]. The
+    /// others get the time until the key unlocks.
+    ///
+    /// Call it before the work that checks the try. A try counts as a
+    /// failure until its [`Attempt`] says how it ended.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use sokkel_accounts::{Lockout, LockoutPolicy};
+    ///
+    /// let lockout = Lockout::new(LockoutPolicy::new(2, Duration::from_secs(60)));
+    /// // Three tries start before one of them has an answer.
+    /// let first = lockout.attempt("ada@example.org");
+    /// let second = lockout.attempt("ada@example.org");
+    /// let third = lockout.attempt("ada@example.org");
+    /// assert!(first.is_ok() && second.is_ok());
+    /// assert!(third.is_err_and(|retry_after| retry_after <= Duration::from_secs(60)));
+    /// ```
+    pub fn attempt(&self, key: &str) -> Result<Attempt<'_>, Duration> {
+        self.attempt_at(key, Instant::now())
+    }
+
+    /// Count one try for `key` at `now`, unless the key is locked at
+    /// `now`.
+    ///
+    /// ```
+    /// use std::time::{Duration, Instant};
+    /// use sokkel_accounts::{Lockout, LockoutPolicy};
+    ///
+    /// let lockout = Lockout::new(LockoutPolicy::new(1, Duration::from_secs(60)));
+    /// let t = Instant::now();
+    /// if let Ok(attempt) = lockout.attempt_at("k", t) {
+    ///     attempt.failed();
+    /// }
+    /// let locked = lockout.attempt_at("k", t + Duration::from_secs(20));
+    /// assert_eq!(locked.err(), Some(Duration::from_secs(40)));
+    /// assert!(lockout.attempt_at("k", t + Duration::from_secs(60)).is_ok());
+    /// ```
+    pub fn attempt_at(&self, key: &str, now: Instant) -> Result<Attempt<'_>, Duration> {
+        let key = Kept::of(key);
+        let mut state = self.state();
+        if let Some(retry_after) = state.retry_after(self.policy, &key, now) {
+            return Err(retry_after);
         }
-        let oldest = *failures.front()?;
-        let unlocks = oldest + self.policy.window;
-        (unlocks > now).then(|| unlocks - now)
+        state.count(self.policy, key.clone(), now);
+        Ok(Attempt {
+            lockout: self,
+            key,
+            at: now,
+            answered: false,
+        })
     }
 
     /// Count one failure for `key` now.
@@ -240,19 +449,7 @@ impl Lockout {
     /// assert!(!lockout.is_locked_at("k", t + Duration::from_secs(60)));
     /// ```
     pub fn record_failure_at(&self, key: &str, now: Instant) {
-        let policy = self.policy;
-        let mut state = self.state();
-        let failures = state.failures.entry(key.to_owned()).or_default();
-        failures.push_back(now);
-        while failures.len() > policy.max_failures {
-            failures.pop_front();
-        }
-        if state.failures.len() >= state.sweep_at {
-            state
-                .failures
-                .retain(|_, times| times.back().is_some_and(|t| now < *t + policy.window));
-            state.sweep_at = (state.failures.len() * 2).max(SWEEP_FLOOR);
-        }
+        self.state().count(self.policy, Kept::of(key), now);
     }
 
     /// Forget `key`'s failures, after a success.
@@ -265,7 +462,7 @@ impl Lockout {
     /// lockout.clear("k");
     /// ```
     pub fn clear(&self, key: &str) {
-        self.state().failures.remove(key);
+        self.state().failures.remove(&Kept::of(key));
     }
 
     /// The state; a panic while it was held does not lose it.
@@ -340,6 +537,58 @@ mod tests {
         lockout.record_failure_at("new", t + 16 * MINUTE);
         let state = lockout.state();
         assert_eq!(state.failures.len(), 1);
-        assert!(state.failures.contains_key("new"));
+        assert!(state.failures.contains_key(&Kept::of("new")));
+    }
+
+    #[test]
+    fn expired_keys_are_swept_when_there_are_few() {
+        let lockout = Lockout::default();
+        let t = Instant::now();
+        for i in 0..10 {
+            lockout.record_failure_at(&format!("old{i}"), t);
+        }
+        lockout.record_failure_at("new", t + 16 * MINUTE);
+        assert_eq!(lockout.state().failures.len(), 1);
+    }
+
+    #[test]
+    fn a_long_key_is_not_kept_as_text() {
+        let lockout = Lockout::default();
+        let long = "a".repeat(100_000);
+        for _ in 0..5 {
+            lockout.record_failure(&long);
+        }
+        assert!(lockout.is_locked(&long));
+        // Another long key has its own count.
+        assert!(!lockout.is_locked(&"a".repeat(100_001)));
+        // The debug text shows all that the lockout keeps.
+        assert!(format!("{lockout:?}").len() < 10_000);
+    }
+
+    #[test]
+    fn tries_at_the_same_time_do_not_pass_the_limit() {
+        let lockout = Lockout::default();
+        let tries: Vec<_> = (0..20).map(|_| lockout.attempt("a")).collect();
+        assert_eq!(tries.iter().filter(|t| t.is_ok()).count(), 5);
+        assert_eq!(tries.iter().filter(|t| t.is_err()).count(), 15);
+    }
+
+    #[test]
+    fn a_try_without_an_answer_is_not_a_failure() {
+        let lockout = Lockout::default();
+        for _ in 0..20 {
+            assert!(lockout.attempt("a").is_ok());
+        }
+        assert!(lockout.state().failures.is_empty());
+    }
+
+    #[test]
+    fn a_success_clears_the_failures_of_a_key() {
+        let lockout = Lockout::default();
+        for _ in 0..4 {
+            lockout.attempt("a").unwrap().failed();
+        }
+        lockout.attempt("a").unwrap().succeeded();
+        assert!(lockout.state().failures.is_empty());
     }
 }

@@ -59,6 +59,33 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 `"@winterop-com/sokkel-api": "0.9.0"`, and point the `@winterop-com` scope at
 `https://npm.pkg.github.com`.
 
+## Unreleased
+
+The sign-in lockout and the live connections have new limits. An app can see two changes in
+behavior: the limit on a message from a client, and sign-ins that run at the same time. There are no
+migrations. `@winterop-com/sokkel-api` did not change.
+
+- **`sokkel-live`'s `Socket::upgrade` limits a message from a client to 64 KiB.** The same number
+  limits each frame. The connection of a larger message ends. `Socket::max_message(bytes)` changes
+  the limit. A handler that calls `Socket::serve` does the upgrade itself: set `max_message_size`
+  and `max_frame_size` on its `WebSocketUpgrade`.
+- **`sokkel-accounts`' `Accounts::sign_in` counts a sign-in from its start.** The check of the
+  lockout and the count are one step. Thus sign-ins for one email that run at the same time cannot
+  pass the limit, and the sign-ins above the limit get `Error::LockedOut`. A success clears the
+  count. A sign-in that a database error stops does not count. `Accounts::claim` counts a wrong
+  setup code in the same way.
+- **`Lockout::attempt(key)`** checks a key and counts a try in one step. It gives an `Attempt`:
+  `failed` keeps the count, `succeeded` clears the key, and a drop without an answer takes the count
+  back. Where tries can arrive at the same time, use it in place of `is_locked` and
+  `record_failure`.
+- **A `Lockout` keeps less.** It keeps the SHA-256 of a key that is longer than an email address
+  can be (254 bytes). It drops the keys whose failures have all expired one time in each window.
+- **The template serves the API reference (`/api/docs`) only when `server.api_reference` is on.**
+  The page loads a script from a public CDN, so it is off by default. `make server` and
+  `make demo` turn it on. The account routes of the template refuse a body over 16 KiB. Only new
+  projects get these. For an older project, copy them from the template's `config.rs`, `state.rs`,
+  `lib.rs` and `http/account.rs`.
+
 ## Upgrading to 0.9.0
 
 There is a new crate, [`sokkel-plugins`](crates/sokkel-plugins): plugins for an app, as programs in

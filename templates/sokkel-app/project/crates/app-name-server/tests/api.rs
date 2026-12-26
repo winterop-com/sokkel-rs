@@ -6,6 +6,7 @@
 
 mod common;
 
+use app_name_server::{AppState, app, config, migrate};
 use axum::http::StatusCode;
 use common::Client;
 use serde_json::json;
@@ -79,6 +80,53 @@ async fn repeated_wrong_passwords_lock_the_email(db: PgPool) {
     assert_eq!(locked.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(locked.body["code"], "locked_out");
     assert!(locked.headers.contains_key("retry-after"));
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_account_request_with_a_large_body_is_refused(db: PgPool) {
+    let c = Client::new(db).await;
+    let large = c
+        .post(
+            "/api/auth/sign-up",
+            None,
+            json!({
+                "email": "ada@example.org",
+                "password": "a long enough password",
+                "label": "a".repeat(20_000),
+            }),
+        )
+        .await;
+    assert_eq!(large.status, StatusCode::BAD_REQUEST, "{}", large.body);
+    assert_eq!(large.body["code"], "bad_request");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_api_reference_is_off_by_default(db: PgPool) {
+    let c = Client::new(db).await;
+    let page = c.get("/api/docs", None).await;
+    assert_eq!(page.status, StatusCode::NOT_FOUND);
+    // The document of the API is always served.
+    let document = c.get("/api/openapi.json", None).await;
+    assert_eq!(document.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_setting_turns_the_api_reference_on(db: PgPool) {
+    migrate(&db).await.unwrap();
+    let server = config::Server {
+        listen: "127.0.0.1:0".to_owned(),
+        secure_cookies: false,
+        allowed_hosts: Vec::new(),
+        api_reference: true,
+    };
+    let c = Client {
+        app: app(AppState::new(db.clone()).with_server(&server)),
+        db,
+    };
+    let page = c.get("/api/docs", None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    let kind = page.headers["content-type"].to_str().unwrap();
+    assert!(kind.starts_with("text/html"), "{kind}");
 }
 
 #[sqlx::test(migrations = false)]

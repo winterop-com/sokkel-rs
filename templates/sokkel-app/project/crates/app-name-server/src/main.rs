@@ -150,7 +150,11 @@ async fn main() -> anyhow::Result<()> {
             let db = pool(&settings).await?;
             migrate(&db).await?;
             let listener = tokio::net::TcpListener::bind(&addr).await?;
-            tracing::info!("listening on http://{addr} (API reference at /api/docs)");
+            if settings.server.api_reference {
+                tracing::info!("listening on http://{addr} (API reference at /api/docs)");
+            } else {
+                tracing::info!("listening on http://{addr}");
+            }
             let state = AppState::new(db).with_server(&settings.server);
             let live = state.live.clone();
             axum::serve(listener, app(state))
