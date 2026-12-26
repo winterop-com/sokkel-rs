@@ -68,6 +68,9 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
   waits for it before it exits.** Before, the server could exit before a live feed had sent its close
   frame. The app then saw a lost connection, not 1001. For an older project, copy the `select!` at
   the end of `main.rs`.
+- **`sokkel-plugins` always gives `Error::Cancelled` for a cancelled call, and `Error::TimedOut` for
+  a call without an answer in time.** Before, a plugin that waited for another plugin could answer
+  first with the error as text, and the app received that as a good answer.
 
 ## Upgrading to 0.11.0
 

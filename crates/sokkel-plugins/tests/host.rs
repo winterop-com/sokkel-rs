@@ -54,6 +54,14 @@ fn main() {
             "a_call_shares_the_time_and_the_cancelling",
             a_call_shares_the_time_and_the_cancelling,
         ),
+        (
+            "an_answer_after_the_cancelling_is_none",
+            an_answer_after_the_cancelling_is_none,
+        ),
+        (
+            "an_answer_after_the_time_is_none",
+            an_answer_after_the_time_is_none,
+        ),
     ];
     for (name, test) in tests.iter().filter(|(name, _)| {
         only.as_ref()
@@ -82,6 +90,13 @@ fn plugin() {
                 std::fs::write(file, "cancelled").map_err(|error| error.to_string())?;
             }
             Ok(Value::Null)
+        }
+        "until" => {
+            let file = request.params.as_str().unwrap_or_default();
+            while !Path::new(file).exists() && !asked.is_cancelled() {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            Ok(json!("done"))
         }
         "big" => Ok(json!("x".repeat(5000))),
         "garbage" => {
@@ -515,4 +530,40 @@ fn a_call_shares_the_time_and_the_cancelling() {
         assert_eq!(answer, Err(Error::Cancelled));
     });
     assert!(seen(&mark));
+}
+
+/// The plugin answers right after the cancelling, before the host looks again.
+fn an_answer_after_the_cancelling_is_none() {
+    let (folder, plugins) = plugins(Settings::default(), &[("a", session(json!({})))]);
+    for round in 0..20 {
+        let (cancel, file) = (Cancel::new(), folder.path().join(format!("go-{round}")));
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(20));
+                cancel.cancel();
+                std::fs::write(&file, "go").unwrap();
+            });
+            let answer = plugins.call("a", "until", json!(file), &cancel);
+            assert_eq!(answer, Err(Error::Cancelled), "round {round}");
+        });
+    }
+}
+
+/// `b` runs out of time, and `a` answers with that, before the host looks again.
+fn an_answer_after_the_time_is_none() {
+    let time = Duration::from_millis(60);
+    let settings = Settings {
+        limits: Limits {
+            time,
+            ..Limits::default()
+        },
+        ..Settings::default()
+    };
+    let a = session(json!({"calls": ["b.slow"]}));
+    let b = session(json!({"offers": [{"name": "slow"}]}));
+    let (_folder, plugins) = plugins(settings, &[("a", a), ("b", b)]);
+    for round in 0..20 {
+        let answer = call(&plugins, "pass", pass("b", "slow", Value::Null));
+        assert_eq!(answer, Err(Error::TimedOut(time)), "round {round}");
+    }
 }
