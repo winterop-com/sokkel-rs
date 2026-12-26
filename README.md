@@ -44,8 +44,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.9.0", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.9.0" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.10.0", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.10.0" }
 ```
 
 To try a change to the crates in a product before the change has a tag, point Cargo at a checkout:
@@ -56,20 +56,47 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is. Depend on
-`"@winterop-com/sokkel-api": "0.9.0"`, and point the `@winterop-com` scope at
+`"@winterop-com/sokkel-api": "0.10.0"`, and point the `@winterop-com` scope at
 `https://npm.pkg.github.com`.
 
 ## Unreleased
 
-The sign-in lockout and the live connections have new limits. An app can see these changes in
-behavior:
+An app can see these changes in behavior:
 
-- the limit on a message from a client
-- sign-ins that run at the same time
 - the limit on the length of a relayed topic
 - a session store that follows the other tabs of the browser
 
 There are no migrations.
+
+- **`sokkel-live`'s `PgRelay` announces a topic of at most 2000 bytes as JSON.** The limit was 7900
+  bytes, but Postgres refuses a row of the interest table above about 2700 bytes. The relay does not
+  announce a longer topic, and its hub does not receive that topic from the other processes. If the
+  database can never keep a topic, the relay gives that announcement up. It tries an announcement
+  again only after a fault that can go away. Thus one topic cannot hold the announcements after it.
+- **`@winterop-com/sokkel-api`'s `connectLive` gives a topic a new count after `unsubscribe` and
+  `subscribe`.** The last `seq` of the old subscription does not apply to the new one. Thus the
+  feed does not take the first message of the new subscription as a gap.
+- **`@winterop-com/sokkel-api`'s `createSessionStore` follows the other tabs of the browser.** A
+  store on the default `localStorage` reads the session again when another tab changes it, and
+  calls its listeners. Thus a tab does not continue as an account that signed out in another tab. A
+  store with a `storage` of its own does not do this.
+- **The template's server stops at SIGTERM and at Ctrl-C, and the stop has a time limit.** The
+  setting `server.stop_seconds` (25 by default) is the time that the open requests get. After it,
+  the server stops and cuts the connections that are still open. The examples and the docs of
+  `sokkel-jobs` show a shutdown signal for Ctrl-C and SIGTERM.
+- **The template's `signOut` keeps the session when the server does not confirm the sign-out.** It
+  throws, and the app shows the failure. A 204 or a 401 ends the session on the page, as before.
+  The API package of the template has a test of this, which `bun test` runs.
+- **The template's CI pins its actions by commit hash, and its token can only read the contents.**
+  Bun comes from npm. Only new projects get the changes of the template. For an older project, copy them
+  from the template's `main.rs`, `config.rs`, `web/packages/api`, `web/apps/app/src/App.tsx`,
+  `words.ts` and `.github/workflows/ci.yaml`.
+
+## Upgrading to 0.10.0
+
+The sign-in lockout and the live connections have new limits. An app can see two changes in
+behavior: the limit on a message from a client, and sign-ins that run at the same time. There are no
+migrations. `@winterop-com/sokkel-api` did not change.
 
 - **`sokkel-live`'s `Socket::upgrade` limits a message from a client to 64 KiB.** The same number
   limits each frame. The connection of a larger message ends. `Socket::max_message(bytes)` changes
@@ -91,29 +118,6 @@ There are no migrations.
   `make demo` turn it on. The account routes of the template refuse a body over 16 KiB. Only new
   projects get these. For an older project, copy them from the template's `config.rs`, `state.rs`,
   `lib.rs` and `http/account.rs`.
-- **`sokkel-live`'s `PgRelay` announces a topic of at most 2000 bytes as JSON.** The limit was 7900
-  bytes, but Postgres refuses a row of the interest table above about 2700 bytes. The relay does not
-  announce a longer topic, and its hub does not receive that topic from the other processes. If the
-  database can never keep a topic, the relay gives that announcement up. It tries an announcement
-  again only after a fault that can go away. Thus one topic cannot hold the announcements after it.
-- **`@winterop-com/sokkel-api`'s `connectLive` gives a topic a new count after `unsubscribe` and
-  `subscribe`.** The last `seq` of the old subscription does not apply to the new one. Thus the
-  feed does not take the first message of the new subscription as a gap.
-- **`@winterop-com/sokkel-api`'s `createSessionStore` follows the other tabs of the browser.** A
-  store on the default `localStorage` reads the session again when another tab changes it, and
-  calls its listeners. Thus a tab does not continue as an account that signed out in another tab. A
-  store with a `storage` of its own does not do this.
-- **The template's server stops at SIGTERM and at Ctrl-C, and the stop has a time limit.** The
-  setting `server.stop_seconds` (25 by default) is the time that the open requests get. After it,
-  the server stops and cuts the connections that are still open. The examples and the docs of
-  `sokkel-jobs` show a shutdown signal for Ctrl-C and SIGTERM.
-- **The template's `signOut` keeps the session when the server does not confirm the sign-out.** It
-  throws, and the app shows the failure. A 204 or a 401 ends the session on the page, as before.
-  The API package of the template has a test of this, which `bun test` runs.
-- **The template's CI pins its actions by commit hash, and its token can only read the contents.**
-  Bun comes from npm. Only new projects get these three changes. For an older project, copy them
-  from the template's `main.rs`, `config.rs`, `web/packages/api`, `web/apps/app/src/App.tsx`,
-  `words.ts` and `.github/workflows/ci.yaml`.
 
 ## Upgrading to 0.9.0
 
