@@ -59,6 +59,12 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 `"@winterop-com/sokkel-api": "0.11.0"`, and point the `@winterop-com` scope at
 `https://npm.pkg.github.com`.
 
+## Unreleased
+
+- **The template's server listens for the stop signals before it opens its port.** Before, a signal
+  in the first moment could end the server without the clean stop, and the test of the stop could
+  fail on a busy computer. For an older project, copy `shutdown_signal` and its call from `main.rs`.
+
 ## Upgrading to 0.11.0
 
 An app can see these changes in behavior:
