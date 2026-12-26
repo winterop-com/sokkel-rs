@@ -331,9 +331,9 @@ guess to turn a typed price into minor units.
 
 `createTracer` records OpenTelemetry spans for the page load, its uncaught errors, the interactions
 of the person and every API call. It sends them in batches as OTLP over HTTP (JSON) to `url`. When
-you give it to `createApiClient`, it puts a W3C `traceparent` on each request, so the server's work
-for a call joins the trace of the call. The calls made while an interaction runs (`tracer.run`) are
-its children.
+you give it to `createApiClient`, it puts a W3C `traceparent` on each request. Thus the server's
+work for a call joins the trace of the call. The calls made while an interaction runs (`tracer.run`)
+are its children.
 
 ```ts
 const tracer = createTracer({ url: import.meta.env.VITE_OTLP_TRACES_URL, service: 'shop', version: '1.4.0' })
