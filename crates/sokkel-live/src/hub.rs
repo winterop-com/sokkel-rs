@@ -138,6 +138,8 @@ struct Shared<T, M> {
     state: Mutex<State<T, M>>,
     capacity: usize,
     closed: AtomicBool,
+    /// Wakes [`Hub::drained`] when the last subscription ends.
+    empty: Notify,
     /// The [`Hub`] handles alive; the hub closes when the last is dropped.
     handles: AtomicUsize,
     /// With a relay: sends each message published here to the hubs of the
@@ -329,6 +331,35 @@ impl<T: Topic, M: Clone + Send + 'static> Hub<T, M> {
         self.shared.close();
     }
 
+    /// Waits until no subscription is left. A server that shuts down calls
+    /// it after [`close`](Hub::close) and before it exits.
+    ///
+    /// A web server does not wait for its WebSockets when it stops. Without
+    /// this wait, the program can end before a socket has sent its close
+    /// frame. Give the wait a time limit, because a subscriber can be slow.
+    ///
+    /// ```
+    /// # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+    /// let hub = sokkel_live::Hub::<&str, u32>::new(8);
+    /// let sub = hub.subscribe(["a"]);
+    /// hub.close();
+    /// drop(sub);
+    /// hub.drained().await;
+    /// assert_eq!(hub.subscriptions(), 0);
+    /// # });
+    /// ```
+    pub async fn drained(&self) {
+        loop {
+            let mut empty = std::pin::pin!(self.shared.empty.notified());
+            // Listens before the check, so no end between the two is lost.
+            empty.as_mut().enable();
+            if self.subscriptions() == 0 {
+                return;
+            }
+            empty.await;
+        }
+    }
+
     /// Whether the hub is closed.
     ///
     /// ```
@@ -478,6 +509,7 @@ impl<T: Topic, M: Clone + Send + 'static> Shared<T, M> {
             }),
             capacity: capacity.max(1),
             closed: AtomicBool::new(false),
+            empty: Notify::new(),
             handles: AtomicUsize::new(1),
             outbound,
             watcher,
@@ -800,6 +832,9 @@ impl<T: Topic, M> Drop for Subscription<T, M> {
             }
         }
         state.queues.remove(&self.id);
+        if state.queues.is_empty() {
+            self.shared.empty.notify_waiters();
+        }
     }
 }
 
@@ -943,6 +978,25 @@ mod tests {
         drop(other);
         assert_eq!(sub.recv().await.unwrap().message, 1);
         assert_eq!(sub.recv().await, Err(RecvError::Closed));
+    }
+
+    #[tokio::test]
+    async fn drained_waits_for_the_last_subscription() {
+        let hub = Hub::<&str, u32>::new(8);
+        // Nothing to wait for.
+        hub.drained().await;
+        let (first, last) = (hub.subscribe(["a"]), hub.subscribe([]));
+        hub.close();
+        drop(first);
+        let short = Duration::from_millis(20);
+        let early = tokio::time::timeout(short, hub.drained()).await;
+        assert!(early.is_err(), "one subscription is left");
+        tokio::spawn(async move {
+            tokio::time::sleep(short).await;
+            drop(last);
+        });
+        let end = tokio::time::timeout(Duration::from_secs(2), hub.drained()).await;
+        assert!(end.is_ok(), "the last end wakes the wait");
     }
 
     #[tokio::test]

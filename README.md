@@ -64,6 +64,10 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 - **The template's server listens for the stop signals before it opens its port.** Before, a signal
   in the first moment could end the server without the clean stop, and the test of the stop could
   fail on a busy computer. For an older project, copy `shutdown_signal` and its call from `main.rs`.
+- **`sokkel-live`'s `Hub::drained` waits until no subscription is left, and the template's server
+  waits for it before it exits.** Before, the server could exit before a live feed had sent its close
+  frame. The app then saw a lost connection, not 1001. For an older project, copy the `select!` at
+  the end of `main.rs`.
 
 ## Upgrading to 0.11.0
 

@@ -189,6 +189,7 @@ async fn main() -> anyhow::Result<()> {
             }
             let state = AppState::new(db).with_server(&settings.server);
             let live = state.live.clone();
+            let feeds = state.live.clone();
             let limit = Duration::from_secs(settings.server.stop_seconds);
             // Tells the time limit that the stop started.
             let (started, stop_started) = tokio::sync::oneshot::channel::<()>();
@@ -202,7 +203,13 @@ async fn main() -> anyhow::Result<()> {
                 })
                 .into_future();
             tokio::select! {
-                served = served => served?,
+                // The server does not wait for the live feeds, so this does:
+                // each one sends its close frame first.
+                served = async {
+                    served.await?;
+                    feeds.drained().await;
+                    anyhow::Ok(())
+                } => served?,
                 // A connection that does not end must not hold the stop
                 // (`server.stop_seconds`). The return from main cuts it.
                 () = async {
