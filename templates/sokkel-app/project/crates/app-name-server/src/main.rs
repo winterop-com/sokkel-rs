@@ -96,21 +96,31 @@ async fn pool(settings: &Settings) -> anyhow::Result<sqlx::PgPool> {
         .context("connecting to the database")
 }
 
-/// Resolves at Ctrl-C, and at SIGTERM, which a container or a service
-/// manager sends to stop a program.
-async fn shutdown_signal() {
+/// Listens for Ctrl-C, and for SIGTERM, which a container or a service
+/// manager sends to stop a program. The future resolves at the first one.
+///
+/// It listens from the call on, not from the first poll. A signal that
+/// comes before that ends the program at once.
+fn shutdown_signal() -> std::io::Result<impl Future<Output = ()>> {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
-        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let mut terminate = signal(SignalKind::terminate())?;
+        Ok(async move {
             tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
+                _ = interrupt.recv() => {}
                 _ = terminate.recv() => {}
             }
-            return;
-        }
+        })
     }
-    let _ = tokio::signal::ctrl_c().await;
+    #[cfg(windows)]
+    {
+        let mut interrupt = tokio::signal::windows::ctrl_c()?;
+        Ok(async move {
+            let _ = interrupt.recv().await;
+        })
+    }
 }
 
 #[tokio::main]
@@ -168,6 +178,9 @@ async fn main() -> anyhow::Result<()> {
             let addr = settings.server.listen.clone();
             let db = pool(&settings).await?;
             migrate(&db).await?;
+            // Before the port opens: from its first answer on, the server
+            // stops cleanly.
+            let stop = shutdown_signal()?;
             let listener = tokio::net::TcpListener::bind(&addr).await?;
             if settings.server.api_reference {
                 tracing::info!("listening on http://{addr} (API reference at /api/docs)");
@@ -181,7 +194,7 @@ async fn main() -> anyhow::Result<()> {
             let (started, stop_started) = tokio::sync::oneshot::channel::<()>();
             let served = axum::serve(listener, app(state))
                 .with_graceful_shutdown(async move {
-                    shutdown_signal().await;
+                    stop.await;
                     // Open live feeds close (1001, `closing`), so the apps
                     // reconnect to the next server rather than hold this one.
                     live.close();
