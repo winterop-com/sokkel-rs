@@ -249,6 +249,14 @@ impl Session {
             break Err(why);
         };
         lock(&self.state).used = Some(Instant::now());
+        // A plugin that waits for another one can hear of the cancelling, or of the end of the
+        // time, before the loop above looks. What it answers then is not an answer.
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if answer.is_ok() && Instant::now() >= until {
+            return Err(Error::TimedOut(self.limits.time));
+        }
         answer
     }
 
