@@ -8,7 +8,7 @@ import { inLanguage, type Translation } from '@app-name/api'
 const ENGLISH = {
     app: 'App Name',
     door: {
-        eyebrow: 'Welcome to',
+        eyebrow: 'Welcome to App Name',
         signInDescription: 'Sign in with your email and password.',
         signUpTitle: 'Make an account',
         signUpDescription: 'An email and a password of at least 10 characters.',

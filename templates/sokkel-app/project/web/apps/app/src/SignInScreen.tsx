@@ -28,11 +28,12 @@ export function SignInScreen() {
             name={WORDS.app}
             eyebrow={W.eyebrow}
             method="password"
+            identifier="email"
             server={false}
             description={up ? W.signUpDescription : W.signInDescription}
             busy={busy}
             error={error}
-            words={up ? { title: W.signUpTitle, user: W.email, submit: W.signUp, busy: W.signingUp } : { user: W.email }}
+            words={up ? { title: W.signUpTitle, email: W.email, submit: W.signUp, busy: W.signingUp } : { email: W.email }}
             onSubmit={(values) => {
                 setError(undefined)
                 setBusy(true)
