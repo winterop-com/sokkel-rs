@@ -90,3 +90,4 @@ jobs:
       # The script makes and drops its database with Bun.
       - run: npm install -g "bun@$(cat .bun-version)"
       - run: scripts/test-template.sh --rust-only
+      - run: scripts/test-new-project.sh

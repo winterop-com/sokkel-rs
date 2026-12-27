@@ -59,6 +59,13 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 `"@winterop-com/sokkel-api": "0.11.1"`, and point the `@winterop-com` scope at
 `https://npm.pkg.github.com`.
 
+## Unreleased
+
+- **`scripts/new-project.sh` makes a project that depends on the newest release**: a `tag` for each
+  crate, and the same version of `@winterop-com/sokkel-api`. Before, the project read both by path from
+  a checkout, so each change there reached it. `SOKKEL_PATH` still gives that. A project that exists
+  does not change; `docs/development.md` in a new project tells how to move to a new version.
+
 ## Upgrading to 0.11.1
 
 There are no migrations, and no change of an API that exists.

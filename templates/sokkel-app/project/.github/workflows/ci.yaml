@@ -30,13 +30,15 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # sokkel:path {
       # Cargo.toml reads the sokkel crates by path from a checkout beside
-      # this one, until they are published (docs/development.md). The
-      # SOKKEL_TOKEN secret is a token that may read their repository.
+      # this one (docs/development.md). The SOKKEL_TOKEN secret is a token
+      # that may read their repository.
       - name: The sokkel crates, where Cargo.toml looks for them
         env:
           GH_TOKEN: ${{ secrets.SOKKEL_TOKEN }}
         run: gh repo clone @SOKKEL_REPOSITORY@ "@SOKKEL_DIR@" -- --depth 1
+      # sokkel:path }
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
@@ -63,12 +65,14 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # sokkel:path {
       # web/packages/api reads @winterop-com/sokkel-api by path from the
-      # same checkout as the crates, until it is published.
+      # same checkout as the crates.
       - name: The sokkel packages, where package.json looks for them
         env:
           GH_TOKEN: ${{ secrets.SOKKEL_TOKEN }}
         run: gh repo clone @SOKKEL_REPOSITORY@ "@SOKKEL_DIR@" -- --depth 1
+      # sokkel:path }
       # Bun comes from npm, which the runner has, so no action installs it.
       - run: npm install -g bun
       - name: Install

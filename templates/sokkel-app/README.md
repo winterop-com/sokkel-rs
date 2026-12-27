@@ -85,20 +85,29 @@ the result, because the format follows the name.
 ### Where the sokkel crates and sokkel-api come from
 
 The crates live in this repository, sokkel-rs, and are not on crates.io. `@winterop-com/sokkel-api`
-(`web/packages/sokkel-api`) is published to GitHub Packages. The new project depends on both by path,
-from this checkout. The script writes the paths into the project's `Cargo.toml` and
-`web/packages/api/package.json` (a `file:` dependency).
+(`web/packages/sokkel-api`) is published to GitHub Packages. The new project depends on a release of
+both:
 
-The paths are relative to the project (`../<this checkout>/crates/sokkel-...` for a project made
-beside this checkout). They are absolute when the two share nothing but the root. `SOKKEL_PATH`
-names another checkout. The CI of the project clones the repository to the same place (the
-`SOKKEL_TOKEN` secret reads it). This works for a project kept beside this one.
+- a git dependency with a `tag` for each crate, in the project's `Cargo.toml`
+- the same version of sokkel-api, in `web/packages/api/package.json`
 
-Bun copies a `file:` package into `node_modules` when it installs. Thus a change to sokkel-api
-reaches the project at its next `make web`. Cargo reads the changes of the crates at the next build.
+The script takes the newest release that this checkout knows, so run `git fetch --tags` first.
+`SOKKEL_VERSION=0.12.0` names another one. The script reads the template at the same tag. Thus the
+project never needs a change that is not released. The oldest release that a project can depend on
+in this way is 0.12.0.
 
-A project can also depend on released versions. The project's `docs/development.md` tells what
-changes then.
+To work on the libraries and a project together, give a checkout:
+
+```sh
+SOKKEL_PATH=. scripts/new-project.sh my-app ../my-app
+```
+
+The project then depends on both by path, and the script uses the template of this checkout. The
+paths are relative to the project (`../<this checkout>/crates/sokkel-...` for a project made beside
+this checkout). They are absolute when the two share nothing but the root. The CI of the project
+clones the repository to the same place (the `SOKKEL_TOKEN` secret reads it). Bun copies a `file:`
+package into `node_modules` when it installs. Thus a change to sokkel-api reaches the project at its
+next `make web`. Cargo reads the changes of the crates at the next build.
 
 ## What to change first
 
@@ -113,7 +122,7 @@ changes then.
 3. **The roles.** `access.rs` has `member` and `admin`. Name what the people of your product may do.
 4. **The mark and the words.** Change the icon of the rail and of the sign-in screen (`NotebookPen`)
    and the art. Change everything that the app says, in `words.ts`.
-5. **CI.** Add the `SOKKEL_TOKEN` secret. After the sokkel-ui packages grant the repository access,
+5. **CI.** If the project reads sokkel by path, add the `SOKKEL_TOKEN` secret. After the sokkel-ui packages grant the repository access,
    set the `SOKKEL_PACKAGES` variable to `granted`. This turns the `web` job on.
 6. **The first decision.** Add the product's own reasons to `docs/decisions.md`.
 
@@ -123,6 +132,7 @@ changes then.
 directory. It then runs the project's `make check` against the local Postgres, in a fresh database
 that it drops afterwards. `--rust-only` leaves out the web half. The build is kept in
 `target/template`. The first run takes about five minutes, and later runs take less than a minute.
+`scripts/test-new-project.sh` then checks a project that depends on a release.
 
 `make template-refresh` (`scripts/refresh-template.sh`) writes the generated files of the template:
 the example settings files, `openapi.json`, `schema.d.ts`, `Cargo.lock` and `bun.lock`. Run it after
