@@ -65,6 +65,8 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
   crate, and the same version of `@winterop-com/sokkel-api`. Before, the project read both by path from
   a checkout, so each change there reached it. `SOKKEL_PATH` still gives that. A project that exists
   does not change; `docs/development.md` in a new project tells how to move to a new version.
+- **The template's web app is on sokkel-ui 0.46.8.** Before, it was on 0.41.4. The sign-in screen asks for an
+  email address with `identifier="email"`, and its first line has the name of the app.
 
 ## Upgrading to 0.11.1
 
