@@ -44,8 +44,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.0", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.0" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.1", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.1" }
 ```
 
 To try a change to the crates in a product before the change has a tag, point Cargo at a checkout:
@@ -56,10 +56,12 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is. Depend on
-`"@winterop-com/sokkel-api": "0.11.0"`, and point the `@winterop-com` scope at
+`"@winterop-com/sokkel-api": "0.11.1"`, and point the `@winterop-com` scope at
 `https://npm.pkg.github.com`.
 
-## Unreleased
+## Upgrading to 0.11.1
+
+There are no migrations, and no change of an API that exists.
 
 - **The template's server listens for the stop signals before it opens its port.** Before, a signal
   in the first moment could end the server without the clean stop, and the test of the stop could
