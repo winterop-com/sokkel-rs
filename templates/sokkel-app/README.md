@@ -92,9 +92,9 @@ both:
 - the same version of sokkel-api, in `web/packages/api/package.json`
 
 The script takes the newest release that this checkout knows, so run `git fetch --tags` first.
-`SOKKEL_VERSION=0.12.0` names another one. The script reads the template at the same tag. Thus the
-project never needs a change that is not released. The oldest release that a project can depend on
-in this way is 0.12.0.
+`SOKKEL_VERSION=<version>` names another one. The script reads the template at the same tag. Thus the
+project never needs a change that is not released. The template of 0.11.1 and older releases cannot do
+this, and the script then stops with a message.
 
 To work on the libraries and a project together, give a checkout:
 

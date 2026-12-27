@@ -13,7 +13,7 @@
 # The project depends on the newest release of the sokkel crates and of the
 # web client package @winterop-com/sokkel-api, by its version. The template
 # is read at the same tag, so the two always fit together. SOKKEL_VERSION
-# names another release, such as 0.12.0.
+# names another release by its version.
 #
 # With SOKKEL_PATH, the project reads both by path from that checkout, and
 # the template is the one beside this script. Use it to work on the
@@ -159,7 +159,8 @@ find "$dest" -type f | while IFS= read -r file; do
     fi
 done
 # At a release: a tag for the crates, a version for sokkel-api. The lock
-# files get their new entries from cargo and bun, which keep the rest.
+# files get their new entries from cargo and bun. cargo keeps the rest. bun
+# also takes newer versions of other packages, inside their ranges.
 if [ -z "$sokkel" ]; then
     for file in Cargo.toml web/packages/api/package.json web/bun.lock; do
         LC_ALL=C sed \

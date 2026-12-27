@@ -60,6 +60,10 @@ name = "socket"
 required-features = ["axum"]
 
 [[test]]
+name = "wire"
+required-features = ["axum"]
+
+[[test]]
 name = "relay"
 required-features = ["postgres"]
 
