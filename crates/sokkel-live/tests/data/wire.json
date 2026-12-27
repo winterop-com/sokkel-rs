@@ -1,0 +1,25 @@
+{
+    "$description": "The live feed as text on the wire. The tests of sokkel-live (tests/wire.rs) and of the TypeScript client (web/packages/sokkel-api/src/live.wire.test.ts) both read this file, so a change on one side alone fails a test. `text` is the exact text of a WebSocket frame.",
+    "client": [
+        { "name": "auth", "text": "{\"kind\":\"auth\",\"payload\":{\"token\":\"secret\"}}" },
+        { "name": "join", "text": "{\"kind\":\"join\",\"payload\":{\"topic\":\"room:lobby\"}}" },
+        { "name": "leave", "text": "{\"kind\":\"leave\",\"payload\":{\"topic\":\"room:lobby\"}}" },
+        { "name": "ping", "text": "{\"kind\":\"ping\"}" }
+    ],
+    "server": [
+        { "name": "ready", "topic": null, "seq": null, "text": "{\"topic\":null,\"seq\":null,\"kind\":\"ready\",\"payload\":{\"account_id\":\"a-1\"}}" },
+        { "name": "first", "topic": "room:lobby", "seq": 1, "text": "{\"topic\":\"room:lobby\",\"seq\":1,\"kind\":\"said\",\"payload\":{\"by\":\"ada\",\"text\":\"Hei på deg\"}}" },
+        { "name": "no payload", "topic": "room:lobby", "seq": 2, "text": "{\"topic\":\"room:lobby\",\"seq\":2,\"kind\":\"emptied\"}" },
+        { "name": "direct", "topic": null, "seq": null, "text": "{\"topic\":null,\"seq\":null,\"kind\":\"said\",\"payload\":{\"by\":\"grace\",\"text\":\"\\\"quoted\\\"\\nand a new line\"}}" },
+        { "name": "other topic", "topic": "room:quay", "seq": 41, "text": "{\"topic\":\"room:quay\",\"seq\":41,\"kind\":\"said\",\"payload\":{\"by\":\"ada\",\"text\":\"\"}}" }
+    ],
+    "gap": { "name": "gap", "topic": "room:lobby", "seq": 4, "text": "{\"topic\":\"room:lobby\",\"seq\":4,\"kind\":\"emptied\"}" },
+    "refused": { "name": "refused", "topic": null, "seq": null, "text": "{\"topic\":null,\"seq\":null,\"kind\":\"error\",\"payload\":{\"code\":\"unauthorized\",\"message\":\"Sign in first.\"}}" },
+    "closes": [
+        { "name": "normal", "code": 1000, "reason": "", "together": false },
+        { "name": "closing", "code": 1001, "reason": "closing", "together": true },
+        { "name": "silent", "code": 1001, "reason": "silent", "together": true },
+        { "name": "unauthorized", "code": 1008, "reason": "unauthorized", "together": false },
+        { "name": "behind", "code": 1013, "reason": "behind", "together": true }
+    ]
+}

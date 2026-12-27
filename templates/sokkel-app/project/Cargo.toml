@@ -10,9 +10,16 @@ publish = false
 [workspace.dependencies]
 app-name-domain = { path = "crates/app-name-domain" }
 
+# sokkel:path {
 # The sokkel crates, by path from a checkout of the repository that holds
-# them, beside this one. scripts/new-project.sh wrote the path; how it
-# changes once the crates are published is in docs/development.md.
+# them, beside this one. scripts/new-project.sh wrote the path; how to
+# depend on a release instead is in docs/development.md.
+# sokkel:path }
+# sokkel:release {
+# The sokkel crates, at a release. All of them, and @winterop-com/sokkel-api
+# in web/packages/api, have the same version: change them together
+# (docs/development.md).
+# sokkel:release }
 sokkel-accounts = { path = "@SOKKEL_CRATES@/sokkel-accounts" }
 sokkel-live = { path = "@SOKKEL_CRATES@/sokkel-live" }
 sokkel-problems = { path = "@SOKKEL_CRATES@/sokkel-problems", features = ["utoipa"] }

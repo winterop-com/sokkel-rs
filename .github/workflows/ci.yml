@@ -80,6 +80,9 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # test-new-project.sh makes a release from a clone. Cargo cannot read a tag from a clone of one commit.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
@@ -90,3 +93,4 @@ jobs:
       # The script makes and drops its database with Bun.
       - run: npm install -g "bun@$(cat .bun-version)"
       - run: scripts/test-template.sh --rust-only
+      - run: scripts/test-new-project.sh

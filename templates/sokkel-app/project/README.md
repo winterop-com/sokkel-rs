@@ -9,8 +9,10 @@ You need:
 
 - Rust (stable), [Bun](https://bun.sh) and Docker
 - the GitHub CLI (`gh`), signed in
+<!-- sokkel:path { -->
 - a checkout of the sokkel crates where `Cargo.toml` looks for them (see
   [docs/development.md](docs/development.md))
+<!-- sokkel:path } -->
 
 ```sh
 make db        # Postgres in Docker, on 127.0.0.1:54330

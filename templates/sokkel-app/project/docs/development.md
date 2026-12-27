@@ -15,6 +15,7 @@ every change follows are in `AGENTS.md`.
 
 ### The sokkel crates and sokkel-api
 
+<!-- sokkel:path { -->
 The server depends on the `sokkel-*` crates by path, from a checkout of their repository beside this
 one. The paths are in `Cargo.toml`'s `[workspace.dependencies]`. `scripts/new-project.sh` wrote them
 when the project was made. `@winterop-com/sokkel-api`, the generic half of the web client, comes
@@ -28,14 +29,32 @@ when it installs, so its changes arrive with the next `make web`.
 In CI, the `rust` and `web` jobs clone that repository to the same place first. The `SOKKEL_TOKEN`
 secret is a token that may read it.
 
-You can also depend on released versions. If you do, these things change:
+You can also depend on a release. If you do, these things change:
 
 - The path of each crate becomes a git dependency on their repository with a `tag`. The crates are
   not on crates.io.
-- `@winterop-com/sokkel-api` gets a version and comes from GitHub Packages, as sokkel-ui does.
-- Remove the CI step that clones the repository.
+- `@winterop-com/sokkel-api` gets the same version and comes from GitHub Packages, as sokkel-ui does.
+- Remove the CI steps that clone the repository.
 
 Nothing else changes: the names and APIs are the same.
+<!-- sokkel:path } -->
+<!-- sokkel:release { -->
+The server depends on the `sokkel-*` crates at a release: a git dependency with a `tag`, in
+`Cargo.toml`'s `[workspace.dependencies]`. The crates are not on crates.io.
+`@winterop-com/sokkel-api`, the generic half of the web client, comes from GitHub Packages, as
+sokkel-ui does. Its version is in `web/packages/api/package.json`.
+
+All crates and sokkel-api have one version. To move to a new one:
+
+1. Read "Upgrading to" for the new version in the README of sokkel-rs.
+2. Change the `tag` of each crate in `Cargo.toml`.
+3. Change the version of `@winterop-com/sokkel-api` in `web/packages/api/package.json`.
+4. Run `make web`, and then `make check`.
+5. Commit `Cargo.lock` and `web/bun.lock` with the change.
+
+To try a change of the libraries before its release, add a `[patch]` section with the path of your
+checkout to `Cargo.toml`. Remove it before you commit.
+<!-- sokkel:release } -->
 
 ### sokkel-ui and GitHub Packages
 

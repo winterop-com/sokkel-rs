@@ -53,6 +53,7 @@ check: versions-check fmt-check lint doc test web-check ## Everything CI runs
 .PHONY: template-check
 template-check: db ## Make a project from templates/sokkel-app and run its make check (not part of check)
 	scripts/test-template.sh
+	scripts/test-new-project.sh
 
 .PHONY: template-refresh
 template-refresh: ## Write templates/sokkel-app's generated files again (settings examples, API types, locks)
