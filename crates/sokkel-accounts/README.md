@@ -291,9 +291,9 @@ module:
 
 ```toml
 # The central service
-sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.2", features = ["access-tokens"] }
+sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.3", features = ["access-tokens"] }
 # A service that only checks tokens: no Postgres from this crate
-sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.2", default-features = false, features = ["axum", "access-tokens"] }
+sokkel-accounts = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.3", default-features = false, features = ["axum", "access-tokens"] }
 ```
 
 - **The token** is a compact JWS signed with EdDSA (Ed25519).
