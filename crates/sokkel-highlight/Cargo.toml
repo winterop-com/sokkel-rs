@@ -1,0 +1,13 @@
+[package]
+name = "sokkel-highlight"
+version.workspace = true
+description = "Finds the comments, strings, numbers and words of source code that get a color, in 28 languages and formats, with one small reader and no dependencies"
+keywords = ["syntax", "highlighting", "color", "code", "lexer"]
+categories = ["text-processing", "parser-implementations"]
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
