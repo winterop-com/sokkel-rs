@@ -4,11 +4,12 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 /// The text is not an email address. An address has a name, an `@` and a
-/// domain with a dot, in at most [`Email::MAX_LEN`] bytes.
+/// domain with a dot, in at most [`Email::MAX_LEN`] bytes. It has no
+/// control character, and no space inside.
 ///
 /// ```
 /// use sokkel_accounts::{Email, EmailError};
@@ -30,6 +31,11 @@ pub struct EmailError;
 /// `ada@example.org` cannot have two accounts. Show the owner the address
 /// as typed ([`as_str`](Email::as_str)).
 ///
+/// [`parse`](Email::parse), `FromStr` and `TryFrom` check a new address.
+/// Serde reads an address as [`parse_stored`](Email::parse_stored) does,
+/// because JSON between services can have the address of an account that
+/// exists.
+///
 /// ```
 /// use sokkel_accounts::Email;
 ///
@@ -39,8 +45,8 @@ pub struct EmailError;
 /// assert_eq!(email, Email::parse("ada@example.org")?);
 /// # Ok::<(), sokkel_accounts::EmailError>(())
 /// ```
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[derive(Clone, Serialize)]
+#[serde(into = "String")]
 pub struct Email {
     given: String,
     normalized: String,
@@ -58,19 +64,49 @@ impl Email {
     pub const MAX_LEN: usize = 254;
 
     /// The address in `text`, without the spaces at the ends. It gives
-    /// [`EmailError`] when the text does not have the shape of an address.
+    /// [`EmailError`] when the text does not have the shape of an address,
+    /// or when it has a control character or a space inside. A line break
+    /// in an address can add a header to a mail.
     ///
     /// ```
     /// use sokkel_accounts::Email;
     ///
     /// assert!(Email::parse("a@b.no").is_ok());
-    /// for bad in ["", "a", "@b.no", "a@b", "a@.no"] {
+    /// for bad in ["", "a", "@b.no", "a@b", "a@.no", "a b@c.no", "a@b.no\r\nBcc: c@d.no"] {
     ///     assert!(Email::parse(bad).is_err(), "{bad}");
     /// }
     /// ```
     pub fn parse(text: &str) -> Result<Email, EmailError> {
+        if text
+            .trim()
+            .contains(|c: char| c.is_control() || c.is_whitespace())
+        {
+            return Err(EmailError);
+        }
+        Email::parse_stored(text)
+    }
+
+    /// The address in `text`, as the address of an account that exists. It
+    /// permits spaces and control characters inside, which an earlier
+    /// version of [`parse`](Email::parse) accepted. Thus an old account
+    /// can still sign in, and an administrator can find it. It refuses
+    /// U+0000, which no stored address has.
+    ///
+    /// Use [`parse`](Email::parse) for the address of a new account.
+    ///
+    /// ```
+    /// use sokkel_accounts::Email;
+    ///
+    /// assert!(Email::parse("ada lovelace@example.org").is_err());
+    /// let old = Email::parse_stored("ada lovelace@example.org")?;
+    /// assert_eq!(old.as_str(), "ada lovelace@example.org");
+    /// assert!(Email::parse_stored("not an address").is_err());
+    /// # Ok::<(), sokkel_accounts::EmailError>(())
+    /// ```
+    pub fn parse_stored(text: &str) -> Result<Email, EmailError> {
         let email = text.trim();
         let shaped = email.len() <= Email::MAX_LEN
+            && !email.contains('\0')
             && email.split_once('@').is_some_and(|(name, domain)| {
                 !name.is_empty() && domain.contains('.') && !domain.starts_with('.')
             });
@@ -178,6 +214,13 @@ impl TryFrom<String> for Email {
     }
 }
 
+impl<'de> Deserialize<'de> for Email {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Email, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Email::parse_stored(&text).map_err(serde::de::Error::custom)
+    }
+}
+
 impl From<Email> for String {
     fn from(email: Email) -> String {
         email.given
@@ -196,6 +239,23 @@ mod tests {
         for bad in ["", "a", "@b.no", "a@b", "a@.no", "  "] {
             assert_eq!(Email::parse(bad), Err(EmailError), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_email_has_no_control_character_and_no_space_in_it() {
+        for bad in [
+            "a\0@b.co",
+            "a@b.co\0",
+            "a@b.co\r\nBcc: c@d.no",
+            "a\n@b.co",
+            "a\u{7f}@b.co",
+            "a b@c.no",
+            "a@b .no",
+            "a\u{a0}b@c.no",
+        ] {
+            assert_eq!(Email::parse(bad), Err(EmailError), "{bad:?}");
+        }
+        assert!(Email::parse("j\u{f8}rgen@b\u{fc}cher.example").is_ok());
     }
 
     #[test]
@@ -228,5 +288,17 @@ mod tests {
         assert!(serde_json::from_str::<Email>("\"nope\"").is_err());
         let back: Email = serde_json::from_str("\" Ada@example.org \"").unwrap();
         assert_eq!(back.as_str(), "Ada@example.org");
+    }
+
+    #[test]
+    fn the_address_of_an_old_account_still_reads() {
+        let old = Email::parse_stored(" Ada\tLovelace@example.org ").unwrap();
+        assert_eq!(old.as_str(), "Ada\tLovelace@example.org");
+        let json = serde_json::to_string(&old).unwrap();
+        assert_eq!(serde_json::from_str::<Email>(&json).unwrap(), old);
+        assert!(Email::parse_stored("a\0@b.co").is_err());
+        assert!(serde_json::from_str::<Email>("\"a\\u0000@b.co\"").is_err());
+        assert!("a b@c.no".parse::<Email>().is_err());
+        assert!(Email::try_from("a b@c.no".to_owned()).is_err());
     }
 }

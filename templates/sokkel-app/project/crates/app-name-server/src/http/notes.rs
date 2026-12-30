@@ -102,7 +102,7 @@ async fn list(
 #[utoipa::path(post, path = "/notes", tag = "notes", request_body = NewNote, security(("bearer" = [])),
     responses(
         (status = CREATED, body = Note, description = "The note, written"),
-        (status = BAD_REQUEST, body = Problem, description = "An empty or too long title (`bad_title`), too long a text (`too_long`), or a body that does not read (`bad_request`)"),
+        (status = BAD_REQUEST, body = Problem, description = "An empty or too long title (`bad_title`), too long a text (`too_long`), a U+0000 in one of them (`bad_character`), or a body that does not read (`bad_request`)"),
     ))]
 async fn write(
     State(state): State<AppState>,

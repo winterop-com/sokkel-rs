@@ -364,17 +364,20 @@ fn delta(d: Duration) -> TimeDelta {
 pub const LABEL_CHARS: usize = 120;
 
 /// A session's label as kept. The device sends it to name itself (such as
-/// "Firefox on a Mac"). It is trimmed and cut to [`LABEL_CHARS`]
-/// characters. In a list of sessions, it says which is which.
+/// "Firefox on a Mac"). Its control characters are removed, and it is
+/// trimmed and cut to [`LABEL_CHARS`] characters. In a list of sessions,
+/// it says which is which.
 ///
 /// ```
 /// use sokkel_accounts::session::label;
 ///
 /// assert_eq!(label("  Firefox on a Mac "), "Firefox on a Mac");
+/// assert_eq!(label("Fire\0fox\n"), "Firefox");
 /// ```
 #[must_use]
 pub fn label(sent: &str) -> String {
-    sent.trim().chars().take(LABEL_CHARS).collect()
+    let shown: String = sent.chars().filter(|c| !c.is_control()).collect();
+    shown.trim().chars().take(LABEL_CHARS).collect()
 }
 
 #[cfg(test)]
@@ -434,6 +437,8 @@ mod tests {
     #[test]
     fn labels_are_trimmed_and_cut() {
         assert_eq!(label(" a "), "a");
+        assert_eq!(label("\0"), "");
+        assert_eq!(label("\0 a\0b\r\n\u{1b}c \0"), "abc");
         assert_eq!(label(&"ø".repeat(200)), "ø".repeat(LABEL_CHARS));
     }
 }

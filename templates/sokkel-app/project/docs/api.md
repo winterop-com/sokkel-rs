@@ -33,8 +33,9 @@ first message is `{"type":"auth"}`.
 The server answers `{"type":"ready",...}`. It then sends a `note` message for each note of yours
 that is written after that. A refused token gets an `error` message with the code `unauthorized`,
 and the socket closes. The same occurs, within half a minute, if the session of a feed ends while
-the feed is open. Nothing is replayed: after a reconnect, fetch what is current. The messages are
-the `ServerMessage` and `ClientMessage` schemas.
+the feed is open. If the server cannot look the session up, the socket closes with 1013 and without
+an `error` message: connect again later. Nothing is replayed: after a reconnect, fetch what is
+current. The messages are the `ServerMessage` and `ClientMessage` schemas.
 
 ## Errors
 
@@ -47,6 +48,7 @@ on). Each code has one status.
 | `bad_request` | 400 | The body, query or path does not read |
 | `bad_title` | 400 | A note's title is empty or longer than 120 characters |
 | `too_long` | 400 | A note's text is longer than 2000 characters |
+| `bad_character` | 400 | A note's title or text has the character U+0000 |
 | `bad_email` | 400 | Not an email address |
 | `weak_password` | 400 | A new password is under 10 characters |
 | `unauthorized` | 401 | No session, or one that has ended |

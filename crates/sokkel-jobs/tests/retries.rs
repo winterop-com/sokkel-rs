@@ -211,3 +211,13 @@ async fn a_handler_that_panics_before_its_future_is_a_failed_attempt(pool: PgPoo
         Some("the handler panicked: broke early")
     );
 }
+
+#[sqlx::test(migrator = "sokkel_jobs::MIGRATOR")]
+async fn an_error_with_a_nul_is_recorded(pool: PgPool) {
+    let probe = Probe::default();
+    let id = enqueue(&pool, Flaky::GiveUpWithNul).await.unwrap().id();
+    worker(&pool, &probe).drain().await.unwrap();
+    let failed = job(&pool, id).await;
+    assert_eq!((failed.state, failed.attempts), (State::Failed, 1));
+    assert_eq!(failed.last_error.as_deref(), Some("no\u{fffd}such"));
+}

@@ -25,7 +25,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use utoipa::IntoParams;
 use sokkel_accounts::postgres::Caller;
-use sokkel_live::socket::{Feed, Refusal, Socket};
+use sokkel_live::socket::{Close, Feed, Refusal, Socket};
 use sokkel_live::{Hub, Outgoing};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -111,7 +111,9 @@ pub fn router() -> OpenApiRouter<AppState> {
 /// `note` message for each note of yours written from then on. A wrong or
 /// missing token gets an `error` with the code `unauthorized`, and the
 /// socket closes (1008); so does a feed whose session ends while it is
-/// open, within half a minute. The messages are the `ClientMessage` and
+/// open, within half a minute. If the server cannot look the session up,
+/// the socket closes with 1013 and no `error`: connect again later. The
+/// messages are the `ClientMessage` and
 /// `ServerMessage` schemas. A handshake whose `Origin` is not this host is
 /// refused.
 ///
@@ -170,6 +172,13 @@ fn signed_out() -> Refusal<ServerMessage> {
     })
 }
 
+/// The refusal while the database does not answer: the token may be good.
+/// It has no `unauthorized` message, which would stop the app for good.
+/// 1013 is "try again later": the app opens the feed again after a pause.
+fn unavailable() -> Refusal<ServerMessage> {
+    Refusal::new().with_close(Close::new(1013, "unavailable"))
+}
+
 impl Feed for Readers {
     /// An account: each account's changes go to its open feeds.
     type Topic = Uuid;
@@ -187,7 +196,8 @@ impl Feed for Readers {
         };
         match self.state.accounts.authenticate(&token).await {
             Ok(Some(caller)) => Ok(Reader { caller, token }),
-            Ok(None) | Err(_) => Err(signed_out()),
+            Ok(None) => Err(signed_out()),
+            Err(_) => Err(unavailable()),
         }
     }
 

@@ -165,7 +165,8 @@ async fn main() -> anyhow::Result<()> {
         Command::Grant { email, role } => {
             let role = Access::parse(&role).context("roles: member, admin")?;
             let state = AppState::new(pool(&settings).await?);
-            let email = Email::parse(&email).context("that is not an email address")?;
+            // An account that exists, whatever version made it.
+            let email = Email::parse_stored(&email).context("that is not an email address")?;
             let account = state
                 .accounts
                 .account_by_email(&email)

@@ -111,7 +111,8 @@ pub(crate) enum AfterFailure {
 }
 
 /// Record a failed attempt: queued again after `delay` while attempts are
-/// left and the handler did not give up, failed otherwise.
+/// left and the handler did not give up, failed otherwise. Postgres text
+/// cannot have a NUL, so each NUL in `error` is stored as U+FFFD.
 pub(crate) async fn fail(
     pool: &PgPool,
     claimed: &Claimed,
@@ -133,7 +134,7 @@ pub(crate) async fn fail(
     .bind(claimed.lease_id)
     .bind(give_up)
     .bind(interval(delay))
-    .bind(error)
+    .bind(error.replace('\0', "\u{fffd}"))
     .fetch_optional(pool)
     .await?;
     Ok(match row {

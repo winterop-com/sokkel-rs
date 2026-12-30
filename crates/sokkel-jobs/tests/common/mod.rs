@@ -76,6 +76,8 @@ pub enum Flaky {
     RetryAfter(u64),
     /// Gives up.
     GiveUp,
+    /// Gives up, with a NUL in the message.
+    GiveUpWithNul,
     /// Panics.
     Panic,
 }
@@ -96,6 +98,7 @@ impl Job for Flaky {
                 "rate limited",
             )),
             Flaky::GiveUp => Err(JobError::give_up("no such thing")),
+            Flaky::GiveUpWithNul => Err(JobError::give_up("no\0such")),
             Flaky::Panic => panic!("the handler broke"),
         }
     }

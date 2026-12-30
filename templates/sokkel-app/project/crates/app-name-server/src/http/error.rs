@@ -53,6 +53,7 @@ impl From<NoteError> for ApiError {
         let code = match e {
             NoteError::BadTitle => "bad_title",
             NoteError::TooLong => "too_long",
+            NoteError::BadCharacter => "bad_character",
         };
         Problem::bad_request(code, e.to_string()).into()
     }

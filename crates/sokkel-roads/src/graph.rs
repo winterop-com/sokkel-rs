@@ -456,7 +456,7 @@ impl RoadGraph {
             .max((cy - ly).abs().max((hy - cy).abs()))
             + 1;
         if let Some(m) = within_m {
-            last = last.min((m / CELL_M).floor() as i32 + 2);
+            last = last.min(((m / CELL_M).floor() as i32).saturating_add(2));
         }
         let mut best: Option<(u32, f32, f32)> = None;
         let visit = |gx: i32, gy: i32, best: &mut Option<(u32, f32, f32)>| {
