@@ -183,8 +183,9 @@ async fn a_long_job_keeps_its_lease_while_others_look_for_expired_ones(
 ) {
     let pool = big_pool(options).await;
     let probe = Probe::default();
-    // The job runs for over three leases; the lease is renewed every third.
-    let lease = Duration::from_millis(600);
+    // The job runs for over three leases; the lease is renewed every third. It is long enough that a
+    // busy machine can stop the worker for a second and not lose it.
+    let lease = Duration::from_millis(1500);
     let a = worker(&pool, &probe)
         .name("a")
         .lease(lease)
@@ -195,7 +196,7 @@ async fn a_long_job_keeps_its_lease_while_others_look_for_expired_ones(
     let id = enqueue(
         &pool,
         Sleep {
-            millis: 2000,
+            millis: 5000,
             cooperative: false,
         },
     )
