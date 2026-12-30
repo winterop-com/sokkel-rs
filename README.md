@@ -45,8 +45,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.3", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.3" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.4", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.4" }
 ```
 
 To try a change to the crates in a product before the change has a tag, point Cargo at a checkout:
@@ -57,8 +57,32 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is. Depend on
-`"@winterop-com/sokkel-api": "0.11.3"`, and point the `@winterop-com` scope at
+`"@winterop-com/sokkel-api": "0.11.4"`, and point the `@winterop-com` scope at
 `https://npm.pkg.github.com`.
+
+## Upgrading to 0.11.4
+
+There are no migrations, and no signature that exists changes. An app can see these changes:
+
+- **`Email::parse` refuses a control character and a space inside an address.** An account that exists with
+  such an address can still sign in. To find such an account in your own code, use the new
+  `Email::parse_stored`.
+- **`Accounts::sign_up` hashes the password before it takes a connection.** Many sign-ups at the same time
+  thus do not hold every connection of the pool.
+- **Text with U+0000 no longer gives a server error** in the label of a session or in the error of a job.
+- **A relay of `sokkel-live` that loses a message tells its subscribers**, as for a lost connection.
+- **`sokkel-highlight` reads long text in linear time.**
+
+A project copies the template one time, so a project that exists does not get the changes of the template.
+Do these by hand. The diff is `git diff v0.11.3 v0.11.4 -- templates/sokkel-app/project` in a checkout of this
+repository.
+
+1. **The live feed** (`http/live.rs`): when `authenticate` gives an error of the database, close the feed with
+   1013 and send no `unauthorized`. Before, the web app stopped its feed for good after a short failure of
+   the database.
+2. **The `grant` command** (`main.rs`): read the address with `Email::parse_stored`.
+3. **Text that a person writes** (`note.rs`, `http/error.rs`, `problems.ts`): refuse U+0000 with the code
+   `bad_character`. Postgres cannot keep it, and the answer was a server error.
 
 ## Upgrading to 0.11.3
 
