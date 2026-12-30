@@ -95,8 +95,13 @@
 //!
 //! The table is unlogged. Its rows are not written to the WAL or copied to
 //! replicas. The table is empty after a crash, which loses only messages
-//! in flight. If a process reads a stored message more than `keep` after
-//! it was sent, the message is gone, and the process logs that.
+//! in flight.
+//!
+//! A process cannot read a stored message if it reads more than `keep`
+//! after the message was sent, or if the query fails. The message is then
+//! lost to that process. The process logs that, and tells its hub
+//! ([`Inbox::lost`]). The notification does not name the topic, so every
+//! subscriber there misses a message.
 //!
 //! # A lost connection
 //!
@@ -961,15 +966,25 @@ async fn arrive(l: &Listening, payload: &str) {
                 .await;
         match stored {
             Ok(Some(frame)) => inbox.deliver(&frame),
+            // Its topic is in the frame that was not read, so every
+            // subscriber is told.
             Ok(None) => {
+                let subscribers = inbox.lost();
                 tracing::warn!(
                     id,
-                    "a relayed message was deleted before it was read: it was older than the relay's keep"
+                    subscribers,
+                    "a relayed message was deleted before it was read: it was older than the relay's keep, and the subscribers were told"
                 );
                 return;
             }
             Err(e) => {
-                tracing::warn!(error = %e, id, "reading a stored relayed message failed");
+                let subscribers = inbox.lost();
+                tracing::warn!(
+                    error = %e,
+                    id,
+                    subscribers,
+                    "reading a stored relayed message failed: the subscribers were told"
+                );
                 return;
             }
         }

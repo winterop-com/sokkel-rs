@@ -11,6 +11,7 @@ use sokkel_accounts::{
     HashingPolicy, LockoutPolicy, PasswordError, Role, RoleSet, SessionPolicy, SetupCode,
 };
 use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Access {
@@ -716,4 +717,98 @@ async fn migrations_have_their_own_history(pool: PgPool) {
         .await
         .unwrap();
     assert!(theirs, "the application's history table is left alone");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn text_with_a_nul_is_refused_before_the_database(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool)
+        .with_lockout_policy(LockoutPolicy::new(2, Duration::from_secs(60)));
+    let bad = "a\0@example.org";
+    let up = accounts.sign_up(bad, PASSWORD, member(), "").await;
+    assert!(matches!(up, Err(Error::BadEmail)), "{up:?}");
+    for _ in 0..2 {
+        let wrong = accounts.sign_in(bad, PASSWORD, "").await;
+        assert!(matches!(wrong, Err(Error::BadCredentials)), "{wrong:?}");
+    }
+    // Each try had an answer, so it counts.
+    let locked = accounts.sign_in(bad, PASSWORD, "").await;
+    assert!(matches!(locked, Err(Error::LockedOut { .. })), "{locked:?}");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_label_with_a_nul_signs_in(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone());
+    ada(&accounts).await;
+    let new = accounts
+        .sign_in("ada@example.org", PASSWORD, "Fire\0fox")
+        .await
+        .unwrap();
+    let label: String =
+        sqlx::query_scalar("select label from sokkel_account_sessions where token_hash = $1")
+            .bind(new.token.hash().as_bytes().as_slice())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(label, "Firefox");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_account_with_an_address_that_sign_up_now_refuses_still_signs_in(pool: PgPool) {
+    let accounts = Accounts::<Access>::new(pool.clone());
+    let id = ada(&accounts).await.account.id();
+    // As an earlier version stored it.
+    let kept = "Ada Lovelace\t@Example.org";
+    sqlx::query("update sokkel_accounts set email = $1, email_key = $2")
+        .bind(kept)
+        .bind(kept.to_lowercase())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let new = accounts.sign_in(kept, PASSWORD, "").await.unwrap();
+    assert_eq!(new.account.id(), id);
+    assert_eq!(new.account.email().as_str(), kept);
+    let read = accounts.account(id).await.unwrap().unwrap();
+    assert_eq!(read.email().as_str(), kept);
+}
+
+#[sqlx::test(migrations = false)]
+async fn signing_up_hashes_before_it_takes_a_connection(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    MIGRATOR.run(&pool).await.unwrap();
+    // A hash that takes some time: many passes over little memory.
+    let accounts = Accounts::<Access>::new(pool.clone())
+        .with_hashing_policy(HashingPolicy::new(1024, 2_000, 1));
+    let signing_up = tokio::spawn({
+        let accounts = accounts.clone();
+        async move {
+            accounts
+                .sign_up("ada@example.org", PASSWORD, member(), "")
+                .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The one connection of the pool is free while the hash runs. (If the
+    // hash is done already, it is free too.)
+    let free = pool.try_acquire();
+    assert!(free.is_some(), "the sign-up holds the only connection");
+    drop(free);
+    signing_up.await.unwrap().unwrap();
+    pool.close().await;
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn sessions_that_never_lapse_are_not_swept(pool: PgPool) {
+    let forever = SessionPolicy::new(Duration::MAX).with_max_age(Duration::MAX);
+    let accounts = Accounts::<Access>::new(pool).with_session_policy(forever);
+    let new = ada(&accounts).await;
+    assert_eq!(accounts.sweep_sessions().await.unwrap(), 0);
+    let caller = accounts.authenticate(new.token.as_str()).await.unwrap();
+    assert!(caller.is_some());
 }

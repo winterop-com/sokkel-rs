@@ -213,3 +213,16 @@ async fn the_feed_is_a_websocket(db: PgPool) {
     assert_eq!(answer.status, StatusCode::BAD_REQUEST);
     assert_eq!(answer.body["code"], "bad_request");
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_database_that_does_not_answer_refuses_no_token(db: PgPool) {
+    let c = Client::new(db).await;
+    let url = serve(&c).await;
+    let ada = c.sign_up("ada").await;
+
+    // The token is good, but nothing can look it up: no `unauthorized`,
+    // which would stop the app, only a close to try again after.
+    c.db.close().await;
+    let mut feed = open(&url, &ada).await;
+    assert_eq!(next(&mut feed).await, Err(Some(CloseCode::Again)));
+}

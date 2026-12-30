@@ -381,7 +381,7 @@ type SessionRow = (Uuid, Vec<String>, DateTime<Utc>, DateTime<Utc>);
 fn account<R: Role>((id, email, roles, created_at): AccountRow) -> Result<Account<R>> {
     Ok(Account {
         id: AccountId(id),
-        email: Email::parse(&email)
+        email: Email::parse_stored(&email)
             .map_err(|_| Error::Corrupt(format!("account {id}: the email does not read")))?,
         roles: roles_of(id, &roles)?,
         created_at,
@@ -683,14 +683,23 @@ impl<R: Role> Accounts<R> {
         roles: RoleSet<R>,
         label: &str,
     ) -> Result<NewSession<R>> {
+        // Hashed first: a sign-up that waits for its turn holds no
+        // connection.
+        let (email, hash) = self.checked_and_hashed(email, password).await?;
         let mut conn = self.pool.acquire().await?;
-        self.sign_up_in(&mut conn, email, password, roles, label)
-            .await
+        add_account_and_session(&mut conn, email, &hash, roles, label).await
     }
 
     /// [`sign_up`](Accounts::sign_up) on the caller's connection, in its
     /// transaction if it has one. Thus the application's own rows for the
     /// account (such as a profile) are written with it or not at all.
+    ///
+    /// The caller holds the connection while the password is hashed, and
+    /// while the sign-up waits for its turn to hash. Many sign-ups at the
+    /// same time can thus hold every connection of a pool. If the
+    /// application has no rows of its own to write, use
+    /// [`sign_up`](Accounts::sign_up), which hashes before it takes a
+    /// connection.
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")]
@@ -733,17 +742,20 @@ impl<R: Role> Accounts<R> {
         roles: RoleSet<R>,
         label: &str,
     ) -> Result<NewSession<R>> {
+        let (email, hash) = self.checked_and_hashed(email, password).await?;
+        add_account_and_session(conn, email, &hash, roles, label).await
+    }
+
+    /// The email and the hash of the password for a new account, both
+    /// checked. It uses no connection.
+    async fn checked_and_hashed(&self, email: &str, password: &str) -> Result<(Email, String)> {
         let email = Email::parse(email).map_err(|_| Error::BadEmail)?;
         let password = self.rules.check(password).map_err(Error::WeakPassword)?;
         let hash = self
             .hashing
             .run(move |policy| policy.hash(password.reveal()))
             .await??;
-        let mut tx = conn.begin().await?;
-        let account = add_account(&mut tx, email, &hash, roles).await?;
-        let token = open_session(&mut *tx, account.id, label).await?;
-        tx.commit().await?;
-        Ok(NewSession { token, account })
+        Ok((email, hash))
     }
 
     /// Signs a person in with their email and password, on a device
@@ -805,7 +817,7 @@ impl<R: Role> Accounts<R> {
             .sign_in
             .attempt(&key)
             .map_err(|retry_after| Error::LockedOut { retry_after })?;
-        let found: Option<AccountWithHash> = match Email::parse(email) {
+        let found: Option<AccountWithHash> = match Email::parse_stored(email) {
             Ok(email) => {
                 sqlx::query_as(
                     "select id, email, roles, created_at, password_hash
@@ -1300,12 +1312,7 @@ impl<R: Role> Accounts<R> {
         }
         // A right code is not a failure, and it does not clear the count.
         drop(attempt);
-        let email = Email::parse(email).map_err(|_| Error::BadEmail)?;
-        let password = self.rules.check(password).map_err(Error::WeakPassword)?;
-        let hash = self
-            .hashing
-            .run(move |policy| policy.hash(password.reveal()))
-            .await??;
+        let (email, hash) = self.checked_and_hashed(email, password).await?;
         let mut tx = self.pool.begin().await?;
         // Two claims at once: the second waits here until the first
         // commits, then finds the installation claimed.
@@ -1350,7 +1357,15 @@ impl<R: Role> Accounts<R> {
     /// ```
     pub async fn sweep_sessions(&self) -> Result<u64> {
         let now = Utc::now();
-        let ago = |d: Duration| now - TimeDelta::from_std(d).unwrap_or(TimeDelta::MAX);
+        // No session is older than 1970, so a time before it (or before all
+        // that chrono and Postgres can hold) sweeps nothing.
+        let ago = |d: Duration| {
+            TimeDelta::from_std(d)
+                .ok()
+                .and_then(|d| now.checked_sub_signed(d))
+                .unwrap_or(DateTime::UNIX_EPOCH)
+                .max(DateTime::UNIX_EPOCH)
+        };
         let done = sqlx::query(
             "delete from sokkel_account_sessions
              where last_used_at < $1 or ($2::timestamptz is not null and created_at < $2)",
@@ -1365,6 +1380,21 @@ impl<R: Role> Accounts<R> {
 
 /// The claim lockout's one key: wrong codes count for the whole server.
 const CLAIM_KEY: &str = "claim";
+
+/// Insert a new account and open its first session, both or neither.
+async fn add_account_and_session<R: Role>(
+    conn: &mut PgConnection,
+    email: Email,
+    hash: &str,
+    roles: RoleSet<R>,
+    label: &str,
+) -> Result<NewSession<R>> {
+    let mut tx = conn.begin().await?;
+    let account = add_account(&mut tx, email, hash, roles).await?;
+    let token = open_session(&mut *tx, account.id, label).await?;
+    tx.commit().await?;
+    Ok(NewSession { token, account })
+}
 
 /// Insert a new account; [`Error::EmailTaken`] when its email has one.
 async fn add_account<R: Role>(

@@ -3,6 +3,8 @@
 //! It is not a parser. It knows only comments, strings, numbers and words, thus one reader is sufficient for all the
 //! languages. If a file has an error or stops in the middle, the reader still gets to the end.
 
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::language::{Keys, Language, Quote};
@@ -80,7 +82,15 @@ pub fn tokens(text: &str, language: &Language) -> Vec<Token> {
         at: 0,
         before: None,
         is_line_start: true,
+        is_after_keyword: false,
         tokens: Vec::new(),
+        line_end: Next::default(),
+        brace: Next::default(),
+        parenthesis: Next::default(),
+        colon: Next::default(),
+        not_key: Next::default(),
+        brackets: OnceCell::new(),
+        regexes: RefCell::default(),
     };
     while reader.at < text.len() {
         reader.step();
@@ -98,8 +108,67 @@ fn length(text: &str, fits: impl Fn(char) -> bool) -> usize {
         .unwrap_or(text.len())
 }
 
-fn line(text: &str) -> &str {
-    &text[..text.find('\n').unwrap_or(text.len())]
+/// If a key of a data language can have this character.
+fn is_in_key(character: char) -> bool {
+    is_word(character) || "-./ \"'$@*%()".contains(character)
+}
+
+/// The next position of one thing. The reader keeps it until it is past that position, so that it does not read the
+/// same part of the text again. The position is the end of the text if the thing does not occur again.
+#[derive(Default)]
+struct Next(Cell<Option<(usize, usize)>>);
+
+impl Next {
+    /// The first position at or after `at`. `find` gives the distance to it from `at`, and is called only if the
+    /// position that was kept does not apply.
+    fn after(&self, at: usize, text: &str, find: impl FnOnce(&str) -> Option<usize>) -> usize {
+        if let Some((from, found)) = self.0.get()
+            && (from..=found).contains(&at)
+        {
+            return found;
+        }
+        let found = find(&text[at..]).map_or(text.len(), |distance| at + distance);
+        self.0.set(Some((at, found)));
+        found
+    }
+}
+
+/// The regular expressions that can start on one line, found in one pass.
+#[derive(Default)]
+struct Regexes {
+    /// The end of that line. Positions after it are not known.
+    line_end: usize,
+    /// The first and the last `/` of each. The last one on the line is the first here.
+    found: Vec<(usize, usize)>,
+}
+
+impl Regexes {
+    /// Reads the line from its end. At each position it knows where an expression ends that is open there: outside a set
+    /// (`[a/b]`) and in one.
+    fn of(text: &str, at: usize, line_end: usize) -> Self {
+        let mut found = Vec::new();
+        let (mut outside, mut outside_later) = (None, None);
+        let (mut inside, mut inside_later) = (None, None);
+        // the marks are ASCII, so the bytes of other characters are not one of them
+        for (index, byte) in text.as_bytes()[at..line_end].iter().enumerate().rev() {
+            let index = at + index;
+            let (here, here_inside) = match byte {
+                b'/' => {
+                    if let Some(end) = outside {
+                        found.push((index, end));
+                    }
+                    (Some(index), inside)
+                }
+                b'\\' => (outside_later, inside_later),
+                b'[' => (inside, inside),
+                b']' => (outside, outside),
+                _ => (outside, inside),
+            };
+            (outside, outside_later) = (here, outside);
+            (inside, inside_later) = (here_inside, inside);
+        }
+        Self { line_end, found }
+    }
 }
 
 struct Reader<'a> {
@@ -110,12 +179,36 @@ struct Reader<'a> {
     before: Option<char>,
     /// There are only spaces between the start of the line and this position.
     is_line_start: bool,
+    /// There are only spaces between a keyword and this position.
+    is_after_keyword: bool,
     tokens: Vec<Token>,
+    line_end: Next,
+    /// `}`
+    brace: Next,
+    /// `)`
+    parenthesis: Next,
+    /// A `:` with a space or nothing after it.
+    colon: Next,
+    /// A character that a key cannot have.
+    not_key: Next,
+    /// The `]` of each `[` that starts an attribute of Rust.
+    brackets: OnceCell<HashMap<usize, usize>>,
+    regexes: RefCell<Regexes>,
 }
 
 impl<'a> Reader<'a> {
     fn rest(&self) -> &'a str {
         &self.text[self.at..]
+    }
+
+    fn line_end(&self) -> usize {
+        self.line_end
+            .after(self.at, self.text, |rest| rest.find('\n'))
+    }
+
+    /// The part of the line from this position.
+    fn line(&self) -> &'a str {
+        &self.text[self.at..self.line_end()]
     }
 
     fn step(&mut self) {
@@ -130,7 +223,7 @@ impl<'a> Reader<'a> {
         }
         let found = self
             .comment(rest)
-            .or_else(|| self.line_start(rest))
+            .or_else(|| self.line_start())
             .or_else(|| self.rust(rest))
             .or_else(|| self.string(rest))
             .or_else(|| self.regex(rest))
@@ -144,6 +237,7 @@ impl<'a> Reader<'a> {
                 range: self.at..self.at + length,
             });
         }
+        self.is_after_keyword = kind == Some(Kind::Keyword);
         // the list mark of YAML can have a key after it
         self.is_line_start &= first == '-' && length == 1 && self.language.keys == Keys::Colon;
         if kind != Some(Kind::Comment) {
@@ -164,17 +258,24 @@ impl<'a> Reader<'a> {
         {
             let mut depth = 1;
             let mut at = start.len();
+            let mut next_end = rest[at..].find(end).map(|next| at + next);
             while depth > 0 {
-                let Some(next) = rest[at..].find(end) else {
+                let Some(next) = next_end else {
                     at = rest.len();
                     break;
                 };
-                match rest[at..at + next]
+                match rest[at..next]
                     .find(start)
                     .filter(|_| language.has_nested_comments)
                 {
+                    // the end is after this start, so it stays the next one
                     Some(inner) => (depth, at) = (depth + 1, at + inner + start.len()),
-                    None => (depth, at) = (depth - 1, at + next + end.len()),
+                    None => {
+                        (depth, at) = (depth - 1, next + end.len());
+                        if depth > 0 {
+                            next_end = rest[at..].find(end).map(|next| at + next);
+                        }
+                    }
                 }
             }
             return Some((Some(Kind::Comment), at));
@@ -189,15 +290,15 @@ impl<'a> Reader<'a> {
             ";" => self.is_line_start,
             _ => true,
         };
-        is_comment.then(|| (Some(Kind::Comment), line(rest).len()))
+        is_comment.then(|| (Some(Kind::Comment), self.line().len()))
     }
 
     /// A key, a section or a line for the preprocessor.
-    fn line_start(&self, rest: &str) -> Option<(Option<Kind>, usize)> {
+    fn line_start(&self) -> Option<(Option<Kind>, usize)> {
         if !self.is_line_start {
             return None;
         }
-        let line = line(rest);
+        let line = self.line();
         if self.language.has_preprocessor && line.starts_with('#') {
             let space = 1 + length(&line[1..], |character| character == ' ');
             return Some((
@@ -206,16 +307,23 @@ impl<'a> Reader<'a> {
             ));
         }
         let is_key = |key: &str| {
-            let fits = |character| is_word(character) || "-./ \"'$@*%()".contains(character);
-            !key.is_empty() && !key.starts_with("- ") && key.chars().all(fits)
+            let not_key = || {
+                self.not_key.after(self.at, self.text, |rest| {
+                    rest.find(|character| !is_in_key(character))
+                })
+            };
+            !key.is_empty() && !key.starts_with("- ") && not_key() >= self.at + key.len()
         };
         match self.language.keys {
             Keys::Colon => {
-                let at = line.char_indices().find_map(|(at, character)| {
-                    let next = line[at + character.len_utf8()..].chars().next();
-                    (character == ':' && next.is_none_or(char::is_whitespace)).then_some(at)
-                })?;
-                is_key(&line[..at]).then_some((Some(Kind::Key), at))
+                let colon = self.colon.after(self.at, self.text, |rest| {
+                    rest.match_indices(':').map(|(at, _)| at).find(|at| {
+                        let next = rest[at + 1..].chars().next();
+                        next.is_none_or(char::is_whitespace)
+                    })
+                });
+                let at = colon - self.at;
+                (at < line.len() && is_key(&line[..at])).then_some((Some(Kind::Key), at))
             }
             Keys::Equals if line.starts_with('[') => {
                 let end = line.rfind(']')? + 1;
@@ -241,16 +349,11 @@ impl<'a> Reader<'a> {
             return None;
         }
         if rest.starts_with("#[") || rest.starts_with("#![") {
-            let mut depth = 0;
-            for (at, character) in rest.char_indices() {
-                match character {
-                    '[' => depth += 1,
-                    ']' if depth == 1 => return Some((Some(Kind::Attribute), at + 1)),
-                    ']' => depth -= 1,
-                    _ => {}
-                }
-            }
-            return None;
+            let brackets = self
+                .brackets
+                .get_or_init(|| attribute_brackets(self.text, self.at));
+            let end = brackets.get(&(self.at + rest.find('[')?))?;
+            return Some((Some(Kind::Attribute), end + 1 - self.at));
         }
         if let Some(after) = rest.strip_prefix('\'') {
             let mut characters = after.chars();
@@ -258,8 +361,10 @@ impl<'a> Reader<'a> {
             if first == '\\' {
                 // the character after the backslash can be the quote
                 let skip = 2 + characters.next()?.len_utf8();
-                let end = line(&rest[skip..]).find('\'')?;
-                return Some((Some(Kind::String), skip + end + 1));
+                let end = skip + rest[skip..].find(['\'', '\n'])?;
+                return rest[end..]
+                    .starts_with('\'')
+                    .then_some((Some(Kind::String), end + 1));
             }
             if characters.next() == Some('\'') {
                 return Some((Some(Kind::String), first.len_utf8() + 2));
@@ -303,39 +408,38 @@ impl<'a> Reader<'a> {
         let is_value = self
             .before
             .is_none_or(|character| "(,=:[!&|?{};+".contains(character))
-            || self.tokens.last().is_some_and(|token| {
-                token.kind == Kind::Keyword && self.text[token.range.end..self.at].trim().is_empty()
-            });
+            || self.is_after_keyword;
         if !self.language.has_regex || !rest.starts_with('/') || !is_value {
             return None;
         }
-        let (mut is_set, mut is_escape) = (false, false);
-        for (at, character) in rest.char_indices().skip(1) {
-            match character {
-                '\n' => return None,
-                _ if is_escape => is_escape = false,
-                '\\' => is_escape = true,
-                '[' => is_set = true,
-                ']' => is_set = false,
-                '/' if !is_set => {
-                    return Some((
-                        Some(Kind::String),
-                        at + 1 + length(&rest[at + 1..], is_word),
-                    ));
-                }
-                _ => {}
-            }
+        let mut regexes = self.regexes.borrow_mut();
+        if self.at >= regexes.line_end {
+            *regexes = Regexes::of(self.text, self.at, self.line_end());
         }
-        None
+        while regexes
+            .found
+            .pop_if(|(start, _)| *start < self.at)
+            .is_some()
+        {}
+        let (_, end) = regexes
+            .found
+            .last()
+            .filter(|(start, _)| *start == self.at)?;
+        let end = end + 1 - self.at;
+        Some((Some(Kind::String), end + length(&rest[end..], is_word)))
     }
 
     fn variable(&self, rest: &str) -> Option<(Option<Kind>, usize)> {
         let after = rest
             .strip_prefix('$')
             .filter(|_| self.language.has_variables)?;
+        let close = |next: &Next, mark: char| {
+            let end = next.after(self.at, self.text, |rest| rest.find(mark));
+            (end < self.line_end()).then_some(end - self.at)
+        };
         let end = match after.chars().next()? {
-            '{' => line(after).find('}')? + 1,
-            '(' if self.language.keys == Keys::Colon => line(after).find(')')? + 1,
+            '{' => close(&self.brace, '}')?,
+            '(' if self.language.keys == Keys::Colon => close(&self.parenthesis, ')')?,
             '@' | '#' | '?' | '*' | '!' | '<' | '^' => 1,
             _ => length(after, is_word),
         };
@@ -398,6 +502,23 @@ impl<'a> Reader<'a> {
         };
         Some((kind, end))
     }
+}
+
+/// The `]` of each `[` that starts an attribute after `at`, found in one pass. An attribute without an end is not here.
+fn attribute_brackets(text: &str, at: usize) -> HashMap<usize, usize> {
+    let mut brackets = HashMap::new();
+    let mut open = Vec::new();
+    for (index, mark) in text[at..].match_indices(['[', ']']) {
+        let index = at + index;
+        if mark == "[" {
+            open.push(index);
+        } else if let Some(start) = open.pop()
+            && (text[..start].ends_with('#') || text[..start].ends_with("#!"))
+        {
+            brackets.insert(start, index);
+        }
+    }
+    brackets
 }
 
 /// The length of a string with its quotes. If it has no end, it stops at the end of the line or of the text.
@@ -556,6 +677,54 @@ mod tests {
                 (Comment, "-- x"),
             ]
         );
+    }
+
+    /// The reader must not read the same part of a text again and again. With these sizes, such a reader needs many
+    /// minutes and this one about a second, so the limit is safe on a slow computer.
+    #[test]
+    fn the_time_grows_with_the_length_of_the_text() {
+        const COUNT: usize = 600_000;
+        let many = |piece: &str| piece.repeat(COUNT);
+        let texts = [
+            ("a.rs", many("#[")),
+            ("a.rs", many("#[") + "]"),
+            ("a.rs", many("#![")),
+            ("a.rs", many("/* ")),
+            ("a.rs", many("/* ") + "*/"),
+            ("a.rs", many("'\\a' ")),
+            ("a.js", many("=/[")),
+            ("a.js", many("=/[") + "\n" + &many("=/[") + "/"),
+            ("a.js", many("=/\\")),
+            ("a.js", many("return") + &many(" ") + &many("./")),
+            ("a.js", "return".to_owned() + &many(" ") + &many("./")),
+            ("a.sh", many("${")),
+            ("a.sh", many("${a}")),
+            ("a.scss", many("$(")),
+            ("a.yaml", many("- ")),
+            ("a.yaml", many("- ") + "a: b"),
+            ("a.yaml", many("-")),
+            ("a.yaml", many("-") + "|: a"),
+            ("a.toml", many("[")),
+            ("a.json", many("\"\"") + &many(" ")),
+        ];
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut open: Vec<usize> = (0..texts.len()).collect();
+        for (index, (file, text)) in texts.into_iter().enumerate() {
+            let sender = sender.clone();
+            std::thread::spawn(move || {
+                let language = Language::find(file, &text).expect("the language");
+                let count = tokens(&text, language).len();
+                sender.send((index, count)).ok();
+            });
+        }
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while !open.is_empty() {
+            let left = limit.saturating_duration_since(std::time::Instant::now());
+            let Ok((index, _)) = receiver.recv_timeout(left) else {
+                panic!("the texts with these numbers take too long: {open:?}");
+            };
+            open.retain(|other| *other != index);
+        }
     }
 
     /// Each language gets text that has no end for its strings and comments, and characters of more than one byte.

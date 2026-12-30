@@ -381,7 +381,7 @@ impl Verifier {
 
         Ok(Claims {
             account: claims.sub,
-            email: Email::parse(&claims.email).map_err(|_| VerifyError::Malformed)?,
+            email: Email::parse_stored(&claims.email).map_err(|_| VerifyError::Malformed)?,
             name: claims.name,
             phone: claims.phone,
             roles: RoleSet::new(claims.roles.iter().filter_map(|name| R::from_name(name))),

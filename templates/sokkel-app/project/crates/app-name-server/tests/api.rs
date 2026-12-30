@@ -186,6 +186,15 @@ async fn a_refused_note_is_a_problem_with_its_code(db: PgPool) {
     assert_eq!(refused.body["code"], "bad_title");
     assert_eq!(refused.body["detail"], "A title is 1 to 120 characters.");
 
+    for note in [
+        json!({ "title": "a\0" }),
+        json!({ "title": "a", "text": "b\0" }),
+    ] {
+        let refused = c.post("/api/notes", Some(&ada), note).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+        assert_eq!(refused.body["code"], "bad_character");
+    }
+
     let unreadable = c
         .post("/api/notes", Some(&ada), json!({ "text": "no title" }))
         .await;

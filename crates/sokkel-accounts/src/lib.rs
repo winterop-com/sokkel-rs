@@ -110,8 +110,10 @@
 //! # Emails
 //!
 //! [`Email::parse`] trims an address and checks its shape: a name, an `@`
-//! and a domain with a dot, at most 254 bytes. It does not check that mail
-//! reaches the address.
+//! and a domain with a dot, at most 254 bytes. It refuses control
+//! characters, and spaces inside. It does not check that mail reaches the
+//! address. [`Email::parse_stored`] reads the address of an account that
+//! exists, which an earlier version accepted by weaker rules.
 //!
 //! The address is kept as typed, to show to its owner. Beside it is its
 //! [normalized](Email::normalized) form (lower case). Equality uses that

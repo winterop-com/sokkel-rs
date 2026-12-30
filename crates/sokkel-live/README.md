@@ -202,7 +202,9 @@ let hub: Hub<String, Message> = Hub::relayed(64, relay);
 - **Postgres specifics.** There is one channel, and the application chooses its
   name.
   - If a message is larger than `NOTIFY`'s 8000 bytes, the relay stores it in an
-    unlogged table and notifies its id. Rows are deleted after a minute.
+    unlogged table and notifies its id. Rows are deleted after a minute. If a
+    server cannot read the row, its subscribers are told as for a lost
+    connection.
   - Messages that are queued while a send runs go in one transaction, with
     `synchronous_commit` off. The reason is that Postgres commits transactions
     that notify one at a time, under one lock for the whole server.

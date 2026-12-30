@@ -142,6 +142,18 @@ describe('connectLive', () => {
         expect(sockets.at(-1)?.sent).toEqual([{ type: 'auth', token: 'secret' }])
     })
 
+    test('a close before the server is ready, with no refusal, is tried again', () => {
+        // A server that cannot look the session up closes with 1013 (try again later).
+        const live = connect({ minDelay: 100, spread: 0 })
+        sockets.at(-1)?.open()
+        sockets.at(-1)?.closedBy(1013)
+        expect(live.status()).toBe('connecting')
+        jest.advanceTimersByTime(100)
+        expect(sockets).toHaveLength(2)
+        signIn()
+        expect(live.status()).toBe('open')
+    })
+
     test('after a close every client may get at once, the first pause is spread', () => {
         const random = spyOn(Math, 'random').mockReturnValue(0.5)
         try {

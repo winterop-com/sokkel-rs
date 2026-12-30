@@ -165,7 +165,10 @@ impl State {
             return None;
         }
         let oldest = *failures.front()?;
-        let unlocks = oldest + policy.window;
+        // A window too long for the clock has no end.
+        let Some(unlocks) = oldest.checked_add(policy.window) else {
+            return Some(policy.window);
+        };
         (unlocks > now).then(|| unlocks - now)
     }
 
@@ -181,8 +184,12 @@ impl State {
             .swept
             .is_none_or(|swept| now.saturating_duration_since(swept) >= policy.window);
         if a_window_passed || self.failures.len() >= self.sweep_at {
-            self.failures
-                .retain(|_, times| times.back().is_some_and(|t| now < *t + policy.window));
+            self.failures.retain(|_, times| {
+                times.back().is_some_and(|t| {
+                    t.checked_add(policy.window)
+                        .is_none_or(|expires| now < expires)
+                })
+            });
             self.sweep_at = (self.failures.len() * 2).max(SWEEP_FLOOR);
             self.swept = Some(now);
         }
@@ -592,5 +599,15 @@ mod tests {
         }
         lockout.attempt("a").unwrap().succeeded();
         assert!(lockout.state().failures.is_empty());
+    }
+
+    #[test]
+    fn a_window_without_an_end_locks_until_cleared() {
+        let lockout = Lockout::new(LockoutPolicy::new(1, Duration::MAX));
+        lockout.attempt("a").unwrap().failed();
+        assert_eq!(lockout.retry_after("a"), Some(Duration::MAX));
+        assert!(lockout.attempt("a").is_err());
+        lockout.clear("a");
+        assert!(lockout.attempt("a").is_ok());
     }
 }

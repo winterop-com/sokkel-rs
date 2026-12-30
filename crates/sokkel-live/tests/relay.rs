@@ -272,6 +272,36 @@ async fn a_notice_of_lost_messages_on_every_topic_is_missed_by_every_subscriber(
     pool.close().await;
 }
 
+#[sqlx::test(migrator = "sokkel_live::postgres::MIGRATOR")]
+async fn a_stored_message_that_cannot_be_read_is_missed(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pool = pool(options).await;
+    let hub = relayed(&pool).await;
+    let mut sub = hub.subscribe([lobby()]);
+
+    // As another process's relay notifies a stored message. First the row
+    // is deleted already, then the read fails.
+    for prepare in [
+        "SELECT 1",
+        "ALTER TABLE sokkel_live_relay RENAME TO elsewhere",
+    ] {
+        sqlx::query(prepare).execute(&pool).await.unwrap();
+        sqlx::query("SELECT pg_notify($1, '@1:999')")
+            .bind(DEFAULT_CHANNEL)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let told = tokio::time::timeout(Duration::from_secs(5), sub.recv())
+            .await
+            .unwrap_or_else(|_| panic!("the subscriber was not told of the loss: {prepare}"));
+        assert_eq!(told, Err(RecvError::Missed(1)), "{prepare}");
+    }
+    drop((sub, hub));
+    pool.close().await;
+}
+
 /// The next frame notified on the channel within `within`, skipping what
 /// the relays tell each other.
 async fn next_frame(watch: &mut PgListener, within: Duration) -> Option<String> {

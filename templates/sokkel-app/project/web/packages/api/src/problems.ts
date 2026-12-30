@@ -12,6 +12,7 @@ export const PROBLEM_CODES = [
     'bad_request',
     'bad_title',
     'too_long',
+    'bad_character',
     'bad_email',
     'weak_password',
     'unauthorized',

@@ -266,3 +266,17 @@ fn a_route_from_or_to_the_end_of_a_one_way_street_may_turn_there() {
         r.distance_m
     );
 }
+
+#[test]
+fn a_street_is_found_within_any_distance() {
+    let t = town();
+    // 40 m south of South Street.
+    let p = ll(45.0, 7.0022).offset_m(-40.0, 0.0);
+    for within_m in [50.0, 1e12, f64::MAX, f64::INFINITY] {
+        assert_eq!(
+            t.street_near(p, within_m),
+            Some("South Street"),
+            "{within_m}"
+        );
+    }
+}

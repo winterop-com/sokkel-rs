@@ -116,7 +116,9 @@ export interface paths {
          *     `note` message for each note of yours written from then on. A wrong or
          *     missing token gets an `error` with the code `unauthorized`, and the
          *     socket closes (1008); so does a feed whose session ends while it is
-         *     open, within half a minute. The messages are the `ClientMessage` and
+         *     open, within half a minute. If the server cannot look the session up,
+         *     the socket closes with 1013 and no `error`: connect again later. The
+         *     messages are the `ClientMessage` and
          *     `ServerMessage` schemas. A handshake whose `Origin` is not this host is
          *     refused.
          *
@@ -596,7 +598,7 @@ export interface operations {
                     "application/json": components["schemas"]["Note"];
                 };
             };
-            /** @description An empty or too long title (`bad_title`), too long a text (`too_long`), or a body that does not read (`bad_request`) */
+            /** @description An empty or too long title (`bad_title`), too long a text (`too_long`), a U+0000 in one of them (`bad_character`), or a body that does not read (`bad_request`) */
             400: {
                 headers: {
                     [name: string]: unknown;
