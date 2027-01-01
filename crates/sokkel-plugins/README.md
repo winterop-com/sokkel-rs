@@ -34,6 +34,9 @@ and its plugins decide what the object holds, with one exception. `"cache": fals
 answer is only for that moment, and must not be used again. If a program ends with a status other
 than 0, it has failed. The last line that it wrote to standard error says why.
 
+A program can also print plain text, such as `git branch`. The app then reads it with
+`Plugins::output`, which adds zero or more arguments and gives the bytes.
+
 ## In the app
 
 ```rust,no_run
@@ -53,6 +56,10 @@ Every call blocks. An app with a window must ask on another thread, and use the 
 longer waits for the answer. The program is then ended together with what it started: all that is
 still in its process group. `Settings` holds the limits (10 seconds and 1 MB by default). It also
 holds the variables that a plugin gets, and those that it does not get, such as the app's tokens.
+
+With `shows_errors: true`, all that a plugin writes to standard error also goes to the standard error
+of the app. The line that ends a session because it is not a message goes there too. Use it in a
+command for the authors of plugins.
 
 The end of a session can take half a second. Thus, do not call `disable` or `end_idle`, or drop the
 last `Plugins`, on the thread of the window.

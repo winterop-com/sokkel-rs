@@ -92,6 +92,10 @@ pub struct Settings {
     pub withheld: Vec<OsString>,
     /// Folders added to the `PATH`. An app that was not started from a shell has a short one.
     pub path: Vec<PathBuf>,
+    /// Whether all that a plugin writes to standard error also goes to the standard error of the
+    /// app, and the line that ends a session because it is no message. It is for the author of a
+    /// plugin, who otherwise sees only the last line, in the [`Error`].
+    pub shows_errors: bool,
 }
 
 /// The plugins of an app: which there are, which are enabled, and how to ask them. Its clones are
@@ -191,6 +195,31 @@ impl Plugins {
         self.0.ask(id, words, &self.0.errand(cancel))
     }
 
+    /// Runs a plugin once and gives the bytes that it printed, which can be plain text. Zero or more
+    /// arguments go after those of its `run`. A program that failed is an error, as in
+    /// [`Plugins::ask`].
+    ///
+    /// ```
+    /// use sokkel_plugins::{Cancel, Plugins, Settings, in_folders};
+    ///
+    /// let folder = tempfile::tempdir().unwrap();
+    /// let lines = folder.path().join("lines");
+    /// std::fs::create_dir(&lines).unwrap();
+    /// std::fs::write(
+    ///     lines.join("plugin.json"),
+    ///     r#"{"name": "Lines", "run": ["/usr/bin/printf", "%s\\n"]}"#,
+    /// )
+    /// .unwrap();
+    ///
+    /// let plugins = Plugins::new(in_folders([folder.path()]), Settings::default());
+    /// plugins.enable("lines").unwrap();
+    /// let printed = plugins.output("lines", &["one", "two"], &Cancel::new()).unwrap();
+    /// assert_eq!(printed, b"one\ntwo\n");
+    /// ```
+    pub fn output(&self, id: &str, arguments: &[&str], cancel: &Cancel) -> Result<Vec<u8>, Error> {
+        self.0.output(id, arguments, &self.0.errand(cancel))
+    }
+
     /// Asks a plugin for something: a request in its session. If there is no session, this starts
     /// one. If a session has died, only this call starts it again. A plugin that runs once has only
     /// the method [`ASK`].
@@ -284,17 +313,16 @@ impl Inner {
     fn asked_for_manifest(&self, found: &Found) -> Result<Manifest, Error> {
         let mut command = self.command(found, &[String::new(), "manifest".to_owned()])?;
         let errand = self.errand(&Cancel::new());
-        let printed = once::output(
-            &mut command,
-            &self.settings.limits,
-            errand.until,
-            &errand.cancel,
-        )?;
+        let printed = once::output(&mut command, &self.settings, errand.until, &errand.cancel)?;
         let json = String::from_utf8_lossy(&printed);
         Manifest::parse(&json).map_err(|why| Error::Refused(format!("its manifest: {why}")))
     }
 
     fn ask(&self, id: &str, words: &str, errand: &Errand) -> Result<Answer, Error> {
+        once::answer(&self.output(id, &[words], errand)?)
+    }
+
+    fn output(&self, id: &str, arguments: &[&str], errand: &Errand) -> Result<Vec<u8>, Error> {
         let manifest = self.manifest(id)?;
         if manifest.mode != Mode::Once {
             return Err(Error::Refused(format!(
@@ -302,13 +330,8 @@ impl Inner {
             )));
         }
         let mut command = self.command(self.found(id)?, &manifest.run)?;
-        command.arg(words);
-        once::ask(
-            &mut command,
-            &self.settings.limits,
-            errand.until,
-            &errand.cancel,
-        )
+        command.args(arguments);
+        once::output(&mut command, &self.settings, errand.until, &errand.cancel)
     }
 
     fn call(
@@ -345,7 +368,7 @@ impl Inner {
         }
         let mut command = this.command(this.found(id)?, &manifest.run)?;
         let (host, from): (Weak<Self>, _) = (Arc::downgrade(this), id.to_owned());
-        let session = Session::start(&mut command, this.settings.limits, move |call, errand| {
+        let session = Session::start(&mut command, &this.settings, move |call, errand| {
             let host = host.upgrade().ok_or(Error::Cancelled)?;
             Self::pass(&host, &from, call, errand)
         })?;

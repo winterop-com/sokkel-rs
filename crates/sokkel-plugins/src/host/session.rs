@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::process::{Group, LOOK, LastWords, wait_until};
-use super::{Cancel, Limits, lock};
+use super::process::{Group, LOOK, LastWords, show, wait_until};
+use super::{Cancel, Limits, Settings, lock};
 use crate::error::Error;
 use crate::message::{CALL, Call, Message, Request};
 
@@ -49,13 +49,18 @@ pub(super) struct Session {
     state: Mutex<State>,
     group: Mutex<Group>,
     limits: Limits,
+    shows_errors: bool,
 }
 
 impl Session {
     /// Starts the program. `pass` is asked for what it wants of other plugins.
     pub fn start(
         command: &mut Command,
-        limits: Limits,
+        &Settings {
+            limits,
+            shows_errors,
+            ..
+        }: &Settings,
         pass: impl Fn(Call, Errand) -> Result<Value, Error> + Send + Sync + 'static,
     ) -> Result<Arc<Self>, Error> {
         let mut group = Group::start(command, true)?;
@@ -82,10 +87,11 @@ impl Session {
             }),
             group: Mutex::new(group),
             limits,
+            shows_errors,
         });
         let (reads, pass) = (session.clone(), Arc::new(pass));
         std::thread::spawn(move || {
-            let (words, said) = LastWords::of(err);
+            let (words, said) = LastWords::of(err, shows_errors);
             let wrong = reads.read(BufReader::new(out), &pass);
             reads.over(wrong, &words, &said);
         });
@@ -123,7 +129,12 @@ impl Session {
                 Ok(Message::Request(request)) => self.pass(request, pass),
                 // a call ends with the request it was made for, never by itself
                 Ok(Message::Cancel { .. }) => {}
-                Err(_) => return Some("it printed a line that is no message".to_owned()),
+                Err(_) => {
+                    if self.shows_errors {
+                        show(&[line.trim_ascii_end(), b"\n"].concat());
+                    }
+                    return Some("it printed a line that is no message".to_owned());
+                }
             }
         }
     }

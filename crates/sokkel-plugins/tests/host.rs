@@ -17,6 +17,9 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("plugin") {
         return plugin();
     }
+    if std::env::args().nth(1).as_deref() == Some("app") {
+        return app();
+    }
     let only = std::env::args().nth(1).filter(|arg| !arg.starts_with('-'));
     let mut failed = 0;
     let tests: &[(&str, fn())] = &[
@@ -27,6 +30,11 @@ fn main() {
         ),
         ("the_words_are_one_argument", the_words_are_one_argument),
         ("what_goes_wrong_once_is_said", what_goes_wrong_once_is_said),
+        ("output_is_what_was_printed", output_is_what_was_printed),
+        (
+            "errors_are_shown_when_asked_for",
+            errors_are_shown_when_asked_for,
+        ),
         (
             "once_ends_with_all_it_started",
             once_ends_with_all_it_started,
@@ -272,6 +280,61 @@ fn what_goes_wrong_once_is_said() {
         plugins.ask("a", "", &Cancel::new()),
         Err(Error::NotStarted(_))
     ));
+}
+
+fn output_is_what_was_printed() {
+    let mut settings = Settings::default();
+    settings.limits.bytes = 1000;
+    let print = r#"[ "$1" = fail ] && { echo no >&2; exit 2; }; [ "$1" = much ] && yes | head -c 3000
+        printf '%s:%s\n\377' "$#" "$2""#;
+    let (_folder, plugins) = plugins(settings, &[("a", once(print)), ("s", session(json!({})))]);
+    let output = |id: &str, arguments: &[&str]| plugins.output(id, arguments, &Cancel::new());
+    // none is not the same as an empty one
+    assert_eq!(output("a", &[]).unwrap(), b"0:\n\xff");
+    assert_eq!(output("a", &[""]).unwrap(), b"1:\n\xff");
+    assert_eq!(
+        output("a", &["x", "a b $(id)"]).unwrap(),
+        b"2:a b $(id)\n\xff"
+    );
+    assert_eq!(output("a", &["fail"]), Err(Error::Ended("no".into())));
+    assert!(matches!(output("a", &["much"]), Err(Error::Unreadable(_))));
+    assert!(matches!(output("s", &[]), Err(Error::Refused(_))));
+    let cancel = Cancel::new();
+    cancel.cancel();
+    assert_eq!(plugins.output("a", &[], &cancel), Err(Error::Cancelled));
+    plugins.disable("a");
+    assert!(matches!(output("a", &[]), Err(Error::NotEnabled(_))));
+}
+
+/// The app this program is for [`errors_are_shown_when_asked_for`]: what it writes to standard error
+/// is what its plugins wrote.
+fn app() {
+    let settings = Settings {
+        shows_errors: std::env::args().nth(2).as_deref() == Some("shows"),
+        ..Settings::default()
+    };
+    let once = once("echo one >&2; echo two >&2; echo '{}'");
+    let (_folder, plugins) = plugins(settings, &[("a", session(json!({}))), ("b", once)]);
+    plugins.ask("b", "", &Cancel::new()).unwrap();
+    call(&plugins, "die", Value::Null).unwrap_err();
+    call(&plugins, "garbage", Value::Null).unwrap_err();
+}
+
+fn errors_are_shown_when_asked_for() {
+    let run = |shows: &str| {
+        let own = std::env::current_exe().unwrap();
+        let ran = std::process::Command::new(own)
+            .args(["app", shows])
+            .output();
+        let ran = ran.unwrap();
+        assert!(ran.status.success());
+        String::from_utf8(ran.stderr).unwrap()
+    };
+    assert_eq!(
+        run("shows"),
+        "one\ntwo\nfirst\nit is too hot\nhello there\n"
+    );
+    assert_eq!(run("hides"), "");
 }
 
 fn once_ends_with_all_it_started() {

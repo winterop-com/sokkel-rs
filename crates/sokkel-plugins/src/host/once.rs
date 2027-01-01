@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::process::{Group, LOOK, LastWords};
-use super::{Cancel, Limits};
+use super::{Cancel, Settings};
 use crate::error::Error;
 
 /// How long what a program printed may take to arrive once it has ended.
@@ -35,7 +35,11 @@ impl Answer {
 /// Runs a program to its end and gives what it printed.
 pub(super) fn output(
     command: &mut Command,
-    limits: &Limits,
+    Settings {
+        limits,
+        shows_errors,
+        ..
+    }: &Settings,
     until: Instant,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, Error> {
@@ -53,7 +57,7 @@ pub(super) fn output(
         let _ = out.take(most as u64 + 1).read_to_end(&mut bytes);
         let _ = send.send(bytes);
     });
-    let (words, said) = LastWords::of(err);
+    let (words, said) = LastWords::of(err, *shows_errors);
     while !group.has_ended() {
         // what is not waited for ends with the group, as it goes out of scope
         if cancel.is_cancelled() {
@@ -66,6 +70,10 @@ pub(super) fn output(
     }
     // whatever it started and left goes with it, and lets go of its output
     let status = group.end();
+    if *shows_errors {
+        // all of it is shown before the answer
+        let _ = said.recv_timeout(REST);
+    }
     let printed = printed
         .recv_timeout(REST)
         .map_err(|_| Error::Ended("it left something running".to_owned()))?;
@@ -79,15 +87,10 @@ pub(super) fn output(
     Ok(printed)
 }
 
-pub(super) fn ask(
-    command: &mut Command,
-    limits: &Limits,
-    until: Instant,
-    cancel: &Cancel,
-) -> Result<Answer, Error> {
-    let printed = output(command, limits, until, cancel)?;
+/// What a program printed, as an answer.
+pub(super) fn answer(printed: &[u8]) -> Result<Answer, Error> {
     let value: Value =
-        serde_json::from_slice(&printed).map_err(|error| Error::Unreadable(error.to_string()))?;
+        serde_json::from_slice(printed).map_err(|error| Error::Unreadable(error.to_string()))?;
     if !value.is_object() {
         return Err(Error::Unreadable("it is no JSON object".to_owned()));
     }
