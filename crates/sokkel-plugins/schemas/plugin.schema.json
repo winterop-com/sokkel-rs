@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "The common part of a plugin.json",
+  "type": "object",
+  "required": ["name", "run"],
+  "properties": {
+    "$schema": { "type": "string", "description": "The address of a schema, for an editor. No app reads it." },
+    "name": { "type": "string", "minLength": 1, "description": "The name of the plugin, for a person." },
+    "version": { "type": "string", "description": "The version, as the author writes it." },
+    "description": { "type": "string", "description": "What the plugin does, in a sentence." },
+    "run": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string" },
+      "description": "The program and its first arguments. If the program starts with ./, it is in the folder of the plugin."
+    },
+    "mode": {
+      "enum": ["once", "session"],
+      "description": "once starts the program for each question. This is the default. session keeps it open, with one JSON object on each line."
+    },
+    "protocol": { "enum": [1], "description": "The version of the protocol. The default is 1." },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "What the plugin uses, and why, for example {\"network\": \"Asks a server\"}. The app shows it before a person enables the plugin."
+    },
+    "offers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "description": "The name to call it by." },
+          "description": { "type": "string", "description": "What it does, in a sentence." }
+        }
+      },
+      "description": "What other plugins can ask of this one."
+    },
+    "calls": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?\\..+$" },
+      "description": "What this plugin asks of other plugins, as an id and a method, for example github.search."
+    }
+  },
+  "additionalProperties": { "description": "The section for one app, by the name of the app." }
+}

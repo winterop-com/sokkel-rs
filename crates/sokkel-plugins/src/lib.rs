@@ -50,6 +50,11 @@
 //! A call shares the time limit and the cancellation of the request that it is made for. It never
 //! leads back to a plugin that already asks. A plugin that runs once can be asked, but cannot ask.
 //!
+//! # Help for the authors
+//!
+//! [`MANIFEST_SCHEMA`] is a JSON Schema of the common part of a `plugin.json`. An app adds its own
+//! section, and an editor then shows the keys and marks a mistake.
+//!
 //! # What this does not do
 //!
 //! A plugin runs as the person who enabled it, with access to all that they have access to.
@@ -78,7 +83,7 @@ pub use host::{
     ASK, Answer, Cancel, Found, Limits, Origin, Plugins, Settings, common_folder, in_folders,
     on_path,
 };
-pub use manifest::{Manifest, Method, Mode, PROTOCOL, is_id};
+pub use manifest::{MANIFEST_SCHEMA, Manifest, Method, Mode, PROTOCOL, is_id};
 pub use message::{CALL, Call, LINE_LIMIT, Message, NOT_ENABLED, Request};
 #[cfg(feature = "plugin")]
 pub use plugin::{Asked, CallError, serve, serve_on};

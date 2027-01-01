@@ -80,6 +80,11 @@ last `Plugins`, on the thread of the window.
 Any other key is a section for one app. The key is the app's name, and the app reads the section
 with `Manifest::section`. The other apps never see it, so one plugin can serve several apps.
 
+[`schemas/plugin.schema.json`](schemas/plugin.schema.json) is a JSON Schema of these keys, for an
+editor. It is also in the crate, as the text `MANIFEST_SCHEMA`. It accepts all other keys, because
+each app has its own section. An app adds the schema of its section to `properties`, and gives the
+full schema to the authors of its plugins. `Manifest::parse` does not use it.
+
 ## A session
 
 With `"mode": "session"` the program continues to run. Each line on its standard input and output is
