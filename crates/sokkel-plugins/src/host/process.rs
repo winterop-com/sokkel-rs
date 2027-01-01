@@ -1,6 +1,6 @@
 //! A program and all it starts, as one group that is ended together.
 
-use std::io::Read;
+use std::io::{Read, Write, stderr};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -90,12 +90,16 @@ pub(super) struct LastWords {
 
 impl LastWords {
     /// Reads all of it, so the program never waits to write. The receiver hears when it has ended.
-    pub fn of(mut from: impl Read + Send + 'static) -> (Self, Receiver<()>) {
+    /// With `shows`, all of it also goes to the standard error of the app.
+    pub fn of(mut from: impl Read + Send + 'static, shows: bool) -> (Self, Receiver<()>) {
         let words = Self::default();
         let (line, (done, ended)) = (words.line.clone(), channel());
         std::thread::spawn(move || {
             let (mut now, mut bytes) = (Vec::new(), [0; 4096]);
             while let Ok(read @ 1..) = from.read(&mut bytes) {
+                if shows {
+                    show(&bytes[..read]);
+                }
                 for byte in &bytes[..read] {
                     if *byte != b'\n' {
                         if now.len() < WORDS {
@@ -121,6 +125,11 @@ impl LastWords {
             (true, None) => "it ended".to_owned(),
         }
     }
+}
+
+/// Writes to the standard error of the app. An app without one loses only these words.
+pub(super) fn show(bytes: &[u8]) {
+    let _ = stderr().write_all(bytes);
 }
 
 fn keep(line: &Mutex<String>, now: &mut Vec<u8>) {
