@@ -2181,7 +2181,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-accounts"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "argon2",
  "axum",
@@ -2204,11 +2204,11 @@ dependencies = [
 
 [[package]]
 name = "sokkel-highlight"
-version = "0.11.5"
+version = "0.12.0"
 
 [[package]]
 name = "sokkel-jobs"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "chrono",
  "serde",
@@ -2221,7 +2221,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-ledger"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "chrono",
  "sokkel-money",
@@ -2232,7 +2232,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-live"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -2246,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-markdown"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "entities",
  "serde_json",
@@ -2255,7 +2255,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-money"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "iso_currency",
  "serde",
@@ -2265,7 +2265,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-plugins"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "rustix",
  "serde",
@@ -2275,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-problems"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "axum",
  "http",
@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-roads"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-settings"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "saphyr",
  "serde",
@@ -2312,7 +2312,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-settings-derive"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2323,7 +2323,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-telemetry"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "axum",
  "opentelemetry",
@@ -2340,7 +2340,7 @@ dependencies = [
 
 [[package]]
 name = "sokkel-webapps"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "axum",
  "http",
