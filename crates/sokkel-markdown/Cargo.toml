@@ -1,0 +1,23 @@
+[package]
+name = "sokkel-markdown"
+version.workspace = true
+description = "Reads CommonMark, GitHub-flavored Markdown and dollar math into a typed tree, with the place of each node in the text and in linear time"
+keywords = ["markdown", "commonmark", "gfm", "mdast", "parser"]
+categories = ["text-processing", "parser-implementations"]
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The 2,125 names of HTML characters (`&amp;`), as a table and no code. CommonMark needs all of them.
+entities = "1"
+# Tells which characters that are not ASCII are punctuation. The rules for emphasis need it.
+unicode-general-category = "1"
+
+[dev-dependencies]
+# Reads the expected trees in tests/data.
+serde_json = "1"
+
+[lints]
+workspace = true
