@@ -45,8 +45,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.4", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.4" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.5", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.11.5" }
 ```
 
 To try a change to the crates in a product before the change has a tag, point Cargo at a checkout:
@@ -57,8 +57,18 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is. Depend on
-`"@winterop-com/sokkel-api": "0.11.4"`, and point the `@winterop-com` scope at
+`"@winterop-com/sokkel-api": "0.11.5"`, and point the `@winterop-com` scope at
 `https://npm.pkg.github.com`.
+
+## Upgrading to 0.11.5
+
+There are no migrations, and the template does not change. A project that exists needs no change, with one
+exception: if it makes a `sokkel_plugins::Settings` with every field, end it with `..Settings::default()`.
+
+- **`Plugins::output` gives what a plugin prints, as bytes.** It is for a plugin that prints plain text. `ask`
+  still reads JSON.
+- **`Settings::shows_errors` sends all errors of a plugin to the standard error of the app.** It is for a
+  person who writes a plugin. It is off by default.
 
 ## Upgrading to 0.11.4
 
