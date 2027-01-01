@@ -10,6 +10,25 @@ use serde_json::Value;
 /// refused.
 pub const PROTOCOL: u32 = 1;
 
+/// The JSON Schema (draft 7) of the common part of a `plugin.json`, as text.
+///
+/// It is for the authors of plugins: an editor shows the keys and marks a mistake.
+/// [`Manifest::parse`] does not use it. An app adds its own section to `properties`, and gives the
+/// result to its authors. It can also keep the full schema in a file, and compare the common part
+/// in a test.
+///
+/// ```
+/// use serde_json::{Value, json};
+///
+/// let mut schema: Value = serde_json::from_str(sokkel_plugins::MANIFEST_SCHEMA).unwrap();
+/// schema["properties"]["launcher"] = json!({
+///     "type": "object",
+///     "properties": {"keyword": {"type": "string"}},
+/// });
+/// assert_eq!(schema["properties"]["name"]["type"], "string");
+/// ```
+pub const MANIFEST_SCHEMA: &str = include_str!("../schemas/plugin.schema.json");
+
 /// How a plugin's program runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -158,6 +177,8 @@ pub fn is_id(id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -173,6 +194,51 @@ mod tests {
             let said = Manifest::parse(json).unwrap_err();
             assert!(said.contains(says), "{said}");
         }
+    }
+
+    #[test]
+    fn the_schema_has_the_keys_of_the_manifest() {
+        let schema: Value = serde_json::from_str(MANIFEST_SCHEMA).unwrap();
+        let keys = |value: &Value| -> Vec<String> {
+            let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+        // a new field does not compile here, and then it must also go into the schema
+        let full = serde_json::to_value(Manifest {
+            name: "a".to_owned(),
+            version: "1".to_owned(),
+            description: "b".to_owned(),
+            run: vec!["x".to_owned()],
+            mode: Mode::Once,
+            protocol: PROTOCOL,
+            permissions: BTreeMap::from([("network".to_owned(), "c".to_owned())]),
+            offers: vec![Method {
+                name: "find".to_owned(),
+                description: "d".to_owned(),
+            }],
+            calls: vec!["other.find".to_owned()],
+            sections: BTreeMap::new(),
+        })
+        .unwrap();
+        let mut in_schema = keys(&schema["properties"]);
+        in_schema.retain(|key| key != "$schema");
+        assert_eq!(in_schema, keys(&full));
+        let method = &schema["properties"]["offers"]["items"]["properties"];
+        assert_eq!(keys(method), keys(&full["offers"][0]));
+
+        for key in keys(&full) {
+            let mut without = full.clone();
+            without.as_object_mut().unwrap().remove(&key);
+            let required = schema["required"].as_array().unwrap().contains(&json!(key));
+            let read = Manifest::parse(&without.to_string());
+            assert_eq!(read.is_err(), required, "{key}");
+        }
+        assert_eq!(schema["properties"]["protocol"]["enum"], json!([PROTOCOL]));
+        assert_eq!(
+            schema["properties"]["mode"]["enum"],
+            json!([Mode::Once, Mode::Session])
+        );
     }
 
     #[test]
