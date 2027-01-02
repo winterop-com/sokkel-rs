@@ -84,6 +84,11 @@ its `distance_m` along the streets and its `duration_s` at the speed of each
 segment. `RoadGraph::path(a, b)` is the line of the shortest route, or the
 straight line when there is no route.
 
+`RoadGraph::route_avoiding(from, to, metric, avoid, within_m)` goes around
+places, such as a toll gate or a closed bridge. It uses no segment within
+`within_m` meters of them, except where the route starts and ends. It gives
+`None` when there is no such route.
+
 ## Snapping and street names
 
 `snap(p)` gives the nearest point of any street, its distance and the name of

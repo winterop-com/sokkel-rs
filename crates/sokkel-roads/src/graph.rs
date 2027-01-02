@@ -2,7 +2,7 @@
 //! point, snapping to the nearest street, and routes by A*.
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::position::{LatLng, Path};
 
@@ -621,9 +621,86 @@ impl RoadGraph {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn route(&self, from: LatLng, to: LatLng, metric: Metric) -> Option<Route> {
+        self.route_without(from, to, metric, &HashSet::new())
+    }
+
+    /// The best route from `from` to `to`, as [`RoadGraph::route`], that
+    /// uses no street segment within `within_m` meters of a place in
+    /// `avoid`. Use it to go around a toll gate or a closed bridge.
+    ///
+    /// The segments where the route starts and ends are always used. Thus a
+    /// route from a place beside an avoided one can still pass it: measure
+    /// the route if that matters.
+    ///
+    /// `None` when there is no such route, and when [`RoadGraph::route`]
+    /// gives none.
+    ///
+    /// ```
+    /// # let town = { let mut b = sokkel_roads::osm::GraphBuilder::default(); b.add(sokkel_roads::osm::Response::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/town.json")))?.elements); b.build() };
+    /// use sokkel_roads::{Metric, ll};
+    ///
+    /// let (a, b) = (ll(45.0, 7.0), ll(45.0, 7.006));
+    /// let short = town.route(a, b, Metric::Distance).expect("connected");
+    /// let gate = short.path.at(short.distance_m / 2.0);
+    /// let around = town
+    ///     .route_avoiding(a, b, Metric::Distance, &[gate], 10.0)
+    ///     .expect("another way");
+    /// assert!(around.distance_m > short.distance_m);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn route_avoiding(
+        &self,
+        from: LatLng,
+        to: LatLng,
+        metric: Metric,
+        avoid: &[LatLng],
+        within_m: f64,
+    ) -> Option<Route> {
+        let mut closed = HashSet::new();
+        for &p in avoid {
+            self.close_near(p, within_m, &mut closed);
+        }
+        self.route_without(from, to, metric, &closed)
+    }
+
+    /// Put the segments within `within_m` meters of `p` into `closed`.
+    fn close_near(&self, p: LatLng, within_m: f64, closed: &mut HashSet<u32>) {
+        if !p.is_valid() || within_m.is_nan() || within_m < 0.0 {
+            return;
+        }
+        let (x, y) = self.project(p);
+        let pxy = (x as f32, y as f32);
+        let (low, high) = (
+            cell(x - within_m, y - within_m),
+            cell(x + within_m, y + within_m),
+        );
+        // No further than the grid, so a large distance costs no more.
+        let ((lx, ly), (hx, hy)) = self.extent;
+        for gx in low.0.max(lx)..=high.0.min(hx) {
+            for gy in low.1.max(ly)..=high.1.min(hy) {
+                for &i in self.grid.get(&(gx, gy)).into_iter().flatten() {
+                    let s = &self.segs[i as usize];
+                    let (a, b) = (self.xy[s.raw.from as usize], self.xy[s.raw.to as usize]);
+                    if f64::from(to_segment(pxy, a, b).1) <= within_m {
+                        closed.insert(i);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The best route between two places that uses no segment in `closed`,
+    /// except where it starts and ends.
+    fn route_without(
+        &self,
+        from: LatLng,
+        to: LatLng,
+        metric: Metric,
+        closed: &HashSet<u32>,
+    ) -> Option<Route> {
         let start = self.snap(from)?;
         let end = self.snap(to)?;
-        let pieces = self.search(&start, &end, metric)?;
+        let pieces = self.search(&start, &end, metric, closed)?;
         let mut pts = vec![from];
         let (mut distance_m, mut duration_s) = (0.0, 0.0);
         for &(a, b, seg) in &pieces {
@@ -678,12 +755,14 @@ impl RoadGraph {
     }
 
     /// The pieces of the best route between two snapped points, each a
-    /// stretch of one segment.
+    /// stretch of one segment. It goes along no segment in `closed`, except
+    /// those of the two points.
     fn search(
         &self,
         start: &Snap<'_>,
         end: &Snap<'_>,
         metric: Metric,
+        closed: &HashSet<u32>,
     ) -> Option<Vec<(LatLng, LatLng, u32)>> {
         let (ss, es) = (
             &self.segs[start.segment as usize],
@@ -776,6 +855,9 @@ impl RoadGraph {
             );
             for e in lo..hi {
                 let seg = self.arc_seg[e];
+                if closed.contains(&seg) {
+                    continue;
+                }
                 relax(
                     self.arc_to[e],
                     gn + self.cost(seg, 1.0, metric),

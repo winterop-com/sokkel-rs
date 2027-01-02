@@ -280,3 +280,30 @@ fn a_street_is_found_within_any_distance() {
         );
     }
 }
+
+#[test]
+fn a_route_goes_around_the_places_it_avoids() {
+    let town = town();
+    let (a, b) = (ll(45.0, 7.0), ll(45.0, 7.006));
+    let free = town.route(a, b, Metric::Distance).unwrap();
+    let gate = free.path.at(free.distance_m / 2.0);
+    let around = town
+        .route_avoiding(a, b, Metric::Distance, &[gate], 10.0)
+        .unwrap();
+    assert!(around.distance_m > free.distance_m);
+    let passes = |r: &sokkel_roads::Route| {
+        (0..=(r.distance_m as u32)).any(|m| r.path.at(f64::from(m)).distance_m(gate) <= 10.0)
+    };
+    assert!(passes(&free));
+    assert!(!passes(&around));
+    // Nothing to avoid, or only a place far from each street: the usual route.
+    let far = gate.offset_m(5_000.0, 0.0);
+    for avoid in [&[][..], &[far], &[ll(f64::NAN, 0.0)]] {
+        assert_eq!(
+            town.route_avoiding(a, b, Metric::Distance, avoid, 10.0),
+            Some(free.clone())
+        );
+    }
+    // Each street of the town is closed.
+    assert_eq!(town.route_avoiding(a, b, Metric::Time, &[gate], 1e7), None);
+}
