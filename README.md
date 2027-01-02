@@ -46,8 +46,8 @@ The crates are not on crates.io. Depend on them from this repository at a tag:
 
 ```toml
 [dependencies]
-sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.12.1", features = ["utoipa"] }
-sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.12.1" }
+sokkel-problems = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.12.2", features = ["utoipa"] }
+sokkel-settings = { git = "https://github.com/winterop-com/sokkel-rs", tag = "v0.12.2" }
 ```
 
 To try a change to the crates in a product before the change has a tag, point Cargo at a checkout:
@@ -58,8 +58,13 @@ sokkel-problems = { path = "../sokkel-rs/crates/sokkel-problems" }
 ```
 
 `@winterop-com/sokkel-api` is published to GitHub Packages, as sokkel-ui is. Depend on
-`"@winterop-com/sokkel-api": "0.12.1"`, and point the `@winterop-com` scope at
+`"@winterop-com/sokkel-api": "0.12.2"`, and point the `@winterop-com` scope at
 `https://npm.pkg.github.com`.
+
+## Upgrading to 0.12.2
+
+Nothing breaks. `sokkel-roads` has a new function, `RoadGraph::route_avoiding`. It gives the best route that goes around
+some places, for example a toll gate or a closed bridge.
 
 ## Upgrading to 0.12.1
 
